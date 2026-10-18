@@ -19,10 +19,15 @@ from vocab.vocab import Item, Vocab
 
 from .schema import Action, Exposure, Observation, Patient, Policy, Readout, Story, NO_POLICY, STOP_DRUG
 
+import os
+
 DT = 0.25
-MODEL_SIGMA_FLOOR_LOG = 0.2
-OBS_SIGMA_LOG = 0.12
+# 峰值范围宽度折成偏移尺度的除数：4 = 把范围当 95% 区间；2 = 当作约 70% 区间（LLM 给的"典型范围"更接近后者）。
+RANGE_DIV = float(os.environ.get("VESMED_RANGE_DIV", "4"))
+MODEL_SIGMA_FLOOR_LOG = 0.2 * (4.0 / RANGE_DIV)
+OBS_SIGMA_LOG = float(os.environ.get("VESMED_OBS_SIGMA_LOG", "0.12"))
 OBS_SIGMA_LIN_FRAC = 0.25  # 线性项测量噪声 = 健康尺度的这个倍数
+DEV_FRAC = float(os.environ.get("VESMED_DEV_FRAC", "0.5"))  # 形状偏离尺度 = 持久偏移尺度 × 这个倍数
 
 
 # ---------------------------------------------------------------- 空格
@@ -52,9 +57,13 @@ def apply_policy(patient: Patient, policy: Policy) -> Patient:
     return Patient(patient.case_id, patient.observations, tuple(exposures), tuple(actions), patient.now_day, patient.unmapped)
 
 
+def _relief_days(story: Story, patient: Patient) -> list[float]:
+    return sorted(a.day for a in patient.actions if a.action_id in story.relieving_actions)
+
+
 def _relief_day(story: Story, patient: Patient) -> float | None:
-    days = [a.day for a in patient.actions if a.action_id in story.relieving_actions]
-    return min(days) if days else None
+    days = _relief_days(story, patient)
+    return days[0] if days else None
 
 
 def _drive(story: Story, patient: Patient, free: dict[str, float], t: np.ndarray) -> np.ndarray:
@@ -71,10 +80,15 @@ def _drive(story: Story, patient: Patient, free: dict[str, float], t: np.ndarray
             a[t >= relief + carry] = 0.0
     elif story.driver == "persistent_lesion":
         onset = free["onset_day"]
-        a[t >= onset] = 1.0
-        relief = _relief_day(story, patient)
-        if relief is not None:
-            a[t >= relief] = 0.0
+        reliefs = _relief_days(story, patient)
+        if not reliefs:
+            a[t >= onset] = 1.0
+        else:
+            # 第一次解除之前病灶在；之后每一次重复的解除动作说明病灶在上一次解除后复发了——
+            # 复发时间不可知，取两次动作的中点（记录在案的假设，不是从病例学来的参数）。
+            a[(t >= onset) & (t < reliefs[0])] = 1.0
+            for prev, nxt in zip(reliefs[:-1], reliefs[1:]):
+                a[(t >= 0.5 * (prev + nxt)) & (t < nxt)] = 1.0
     elif story.driver == "self_limited":
         onset = free["onset_day"]
         a[(t >= onset) & (t < onset + story.plateau())] = 1.0
@@ -128,9 +142,9 @@ def model_sigma(item: Item, ro: Readout | None) -> float:
         return item.healthy_sigma()
     lo, hi = ro.peak_value_range.low, ro.peak_value_range.high
     if item.log_scale:
-        width = math.log(max(hi, 1e-9)) - math.log(max(lo, 1e-9))
-        return max(MODEL_SIGMA_FLOOR_LOG, width / 4.0)
-    return max(item.healthy_sigma() * 0.5, (hi - lo) / 4.0)
+        width = item.transform(hi) - item.transform(lo)
+        return max(MODEL_SIGMA_FLOOR_LOG, width / RANGE_DIV)
+    return max(item.healthy_sigma() * 0.5, (hi - lo) / RANGE_DIV)
 
 
 def total_sigma_story(item: Item, ro: Readout | None) -> float:
@@ -278,8 +292,9 @@ def rollout(story: Story, vocab: Vocab, patient: Patient, free: dict[str, float]
     return Rollout(t=t, z=out)
 
 
-def sample_observations(story: Story, vocab: Vocab, patient: Patient, free: dict[str, float], item_days: dict[str, np.ndarray], rng: np.random.Generator, policy: Policy = NO_POLICY) -> tuple[Observation, ...]:
-    """按故事生成带测量噪声的观察（合成自检用；不是病例）。"""
+def sample_observations(story: Story, vocab: Vocab, patient: Patient, free: dict[str, float], item_days: dict[str, np.ndarray], rng: np.random.Generator, policy: Policy = NO_POLICY, noise_scale: float = 0.5) -> tuple[Observation, ...]:
+    """按故事生成带噪声的观察（合成自检用；不是病例）。
+    噪声结构和似然一致：每项一个病人级持久偏移（模型噪声）+ 逐日小抖动（测量噪声），都按 noise_scale 缩小。"""
     out: list[Observation] = []
     t1 = max([float(np.max(d)) for d in item_days.values() if len(d)] + [patient.now()]) + 1.0
     c = curves(story, vocab, patient, free, policy, t1=t1)
@@ -292,8 +307,14 @@ def sample_observations(story: Story, vocab: Vocab, patient: Patient, free: dict
                 out.append(Observation(item, float(d), float(rng.random() < pp)))
         else:
             z = c.at_z(item, days)
-            sigma = 0.5 * total_sigma_story(it, story.readout(item))
-            for d, zz in zip(days, z):
-                v = zz + sigma * rng.standard_normal()
-                out.append(Observation(item, float(d), float(math.exp(v)) if it.log_scale else float(v)))
+            ro = story.readout(item)
+            s_off = model_sigma(it, ro)
+            off = noise_scale * s_off * rng.standard_normal()
+            dt = np.abs(days[:, None] - days[None, :])
+            L_dev = np.linalg.cholesky(np.exp(-dt / 5.0) + 1e-9 * np.eye(len(days)))
+            dev = noise_scale * DEV_FRAC * s_off * (L_dev @ rng.standard_normal(len(days)))
+            jit = noise_scale * obs_sigma(it) * rng.standard_normal(len(days))
+            for d, zz, dv, j in zip(days, z, dev, jit):
+                v = zz + off + dv + j
+                out.append(Observation(item, float(d), float(it.untransform(v)) if it.log_scale else float(v)))
     return tuple(out)

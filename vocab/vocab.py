@@ -133,7 +133,10 @@ class Vocab:
 
 
 def _norm_unit(u: str) -> str:
-    return u.strip().lower().replace("µ", "u").replace("μ", "u").replace(" ", "")
+    s = u.strip().lower().replace("µ", "u").replace("μ", "u").replace(" ", "")
+    if s.startswith("iu/"):  # IU/L ≡ U/L for enzymes
+        s = "u/" + s[3:]
+    return s
 
 
 # ---------------------------------------------------------------- 加载 / 校验

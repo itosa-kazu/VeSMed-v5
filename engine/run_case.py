@@ -46,7 +46,12 @@ def format_report(patient: Patient, stories: dict[str, Story], vocab: Vocab, pos
         cont = [r[3] for r in fit.residuals if vocab.items[r[0]].kind != "binary"]
         rms = math.sqrt(np.mean(np.square(cont))) if cont else float("nan")
         lines.append(f"  {story_label(stories[sid])}")
-        lines.append(f"      后验 {p:5.2f}   拟合检验 p={fit.ppc_p:.3f} ({ok})   最佳填空：{blanks}   连续项残差 RMS={rms:.2f}   logL={fit.map_log_lik:.1f}")
+        worst = f"，最差项 {fit.worst_claimed_item} p={fit.ppc_p_by_item.get(fit.worst_claimed_item, float('nan')):.3f}" if fit.worst_claimed_item else ""
+        lines.append(f"      后验 {p:5.2f}   比'未知'好 log BF={fit.log_bf_vs_unknown():6.1f} ({ok})   拟合检验 声称项 p={fit.ppc_p_claimed:.3f}{worst}，全局 p={fit.ppc_p:.3f}   最佳填空：{blanks}   残差 RMS={rms:.2f}")
+        if fit.ppc_p_by_item:
+            lines.append("      按项拟合检验 p：" + "  ".join(f"{k}={v:.2f}" for k, v in sorted(fit.ppc_p_by_item.items(), key=lambda kv: kv[1])))
+        if fit.unexplained:
+            lines.append("      故事外的残余发现：" + ", ".join(f"{u[0]}(z={u[2]:+.1f})" if math.isfinite(u[2]) else u[0] for u in fit.unexplained[:8]))
     lines.append(f"  判决：{post.verdict}  —— {post.reason_cn}")
     lines.append("")
     lines.append("【治疗：停药还是继续】")

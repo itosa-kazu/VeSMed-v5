@@ -44,9 +44,11 @@ def main(argv=None):
             if args.now is not None:
                 pt = pt.upto(args.now)
             post = posterior(stories, vocab, pt, rng=np.random.default_rng(args.seed), ppc_n=args.ppc)
-            top3 = "  ".join(f"{sid}={pr:.2f}(p={post.fits[sid].ppc_p:.2f})" for sid, pr in post.ranked()[:3])
+            top3 = "  ".join(f"{sid}={pr:.2f}(lbf={post.fits[sid].log_bf_vs_unknown():.0f},p={post.fits[sid].ppc_p_claimed:.2f})" for sid, pr in post.ranked()[:3])
             name = Path(p).stem.replace("v5_case_", "")[:56]
-            print(f"{name:<58} {post.verdict:<12} {top3}   obs={len(pt.observations)} unmapped={len(pt.unmapped)}")
+            top = post.top()[0]
+            unexp = ",".join(sorted({u[0] for u in post.fits[top].unexplained}))
+            print(f"{name:<58} {post.verdict:<12} {top3}   obs={len(pt.observations)} unmapped={len(pt.unmapped)} unexplained=[{unexp}]")
         except Exception as e:  # noqa: BLE001
             print(f"{Path(p).stem[:56]:<58} ERROR {type(e).__name__}: {e}")
 
