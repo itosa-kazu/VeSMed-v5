@@ -68,6 +68,8 @@ Real courses vary several-fold between patients, so give WIDE ranges (the engine
 Rules:
 - Continuous items take `up`/`down` with `peak_value_range`; binary items take `present` with `p_present`. Never mix.
 - Give wide ranges when uncertain; use `fraction_affected` < 1 for items that are abnormal only in a subset. Do not skip an item because you are unsure.
+- `lag_days` shifts an item's whole response in time, both when the driver turns on and when a treatment turns it off. A readout without lag starts falling the moment the driver stops, which real patients do not do. Use it for anything known to lag: acute-phase reactants (CRP, procalcitonin, ESR, fibrinogen, ferritin) peak 1–2 days after the driver changes; imaging opacities lag days; antibodies lag 1–3 weeks.
+- `peak_value_range` should span the patients who get admitted with this disease, including the severe end, not only the median patient; the engine treats the range as roughly a 95% interval and rejects a story whose claimed items fall far outside it.
 - Nonspecific symptoms (fever, fatigue, nausea, anorexia...) belong in `readouts` with honest probabilities when the disease commonly causes them.
 - Context items (pregnancy, diabetes, immunosuppression, catheters...): `present` with `p_present` = how common that context is among patients with this disease, only if it is enriched relative to the general population; otherwise `unaffected`.
 - Imaging items: `present` with the probability the finding is seen when imaging is done during active disease.
