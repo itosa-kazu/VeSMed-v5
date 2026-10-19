@@ -135,8 +135,13 @@ def test_free_grid_has_three_blanks(env):
     vocab, stories, _ = env
     for s in stories.values():
         g = free_grid(s)
-        assert set(g[0]) == {s.onset_name(), "recovery_half_life_days", "severity"}
-        assert len(g) == len(s.onset_grid()) * len(s.recovery_grid()) * len(s.severity_grid)
+        names = {s.onset_name(), "recovery_half_life_days", "severity"}
+        n = len(s.onset_grid()) * len(s.recovery_grid()) * len(s.severity_grid)
+        if s.driver == "self_limited":  # 自限型多一个空格：自限持续期
+            names.add("plateau_days")
+            n *= len(s.plateau_grid())
+        assert set(g[0]) == names
+        assert len(g) == n
 
 
 # ---------------------------------------------------------------- 认得回来

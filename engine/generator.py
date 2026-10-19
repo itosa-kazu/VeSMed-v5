@@ -34,8 +34,12 @@ DEV_FRAC = float(os.environ.get("VESMED_DEV_FRAC", "0.5"))  # 形状偏离尺度
 
 
 def free_grid(story: Story) -> list[dict[str, float]]:
-    names = (story.onset_name(), "recovery_half_life_days", "severity")
-    grids = (story.onset_grid(), story.recovery_grid(), story.severity_grid)
+    """空格：起病时间、恢复速度、幅度；自限型故事再加"自限持续期"（否则它固定取中点，范围给宽了也接不住真实病人）。"""
+    names = [story.onset_name(), "recovery_half_life_days", "severity"]
+    grids = [story.onset_grid(), story.recovery_grid(), story.severity_grid]
+    if story.driver == "self_limited":
+        names.append("plateau_days")
+        grids.append(story.plateau_grid())
     return [dict(zip(names, combo)) for combo in itertools.product(*grids)]
 
 
@@ -91,7 +95,8 @@ def _drive(story: Story, patient: Patient, free: dict[str, float], t: np.ndarray
                 a[(t >= 0.5 * (prev + nxt)) & (t < nxt)] = 1.0
     elif story.driver == "self_limited":
         onset = free["onset_day"]
-        a[(t >= onset) & (t < onset + story.plateau())] = 1.0
+        plateau = free.get("plateau_days", story.plateau())
+        a[(t >= onset) & (t < onset + plateau)] = 1.0
     # 只压一部分的动作（抗菌薬 on 胆管炎、マクロライド on 非定型肺炎）：动作之后驱动力乘以剩余比例
     for act in patient.actions:
         f = story.partial_factor(act.action_id)

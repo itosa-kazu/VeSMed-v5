@@ -145,6 +145,9 @@ class Story:
     def recovery_grid(self) -> tuple[float, ...]:
         return self.recovery_half_life_days.grid(6, log=True)
 
+    def plateau_grid(self) -> tuple[float, ...]:
+        return self.plateau_days.grid(4, log=True) if self.plateau_days else ()
+
     def onset_name(self) -> str:
         return "onset_lag_days" if self.driver == "exposure" else "onset_day"
 

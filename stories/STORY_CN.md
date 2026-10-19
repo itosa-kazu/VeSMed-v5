@@ -62,7 +62,7 @@
 
 ### 空格（每个病人自己填的，引擎决定，故事不写）
 
-最多三个：`severity`（幅度，所有指标一起缩放）、起病时间（`onset_lag_days` 或 `onset_day`）、`recovery_half_life_days`。网格由引擎从上面的范围生成。**不允许按指标各开空格**。
+三个：`severity`（幅度，所有指标一起缩放）、起病时间（`onset_lag_days` 或 `onset_day`）、`recovery_half_life_days`；自限型故事再加第四个 `plateau_days`（自限持续期，2026-10-19 起）。网格由引擎从上面的范围生成。`rise_days`、`lag_days`、`carryover` 取范围中点，不参与拟合。**不允许按指标各开空格**。
 
 ### readouts（每个词表项的反应）
 
