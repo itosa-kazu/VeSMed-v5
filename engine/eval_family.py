@@ -36,6 +36,8 @@ def evaluate(case_paths, truth, stories, vocab, now=None, ppc=200, seed=0):
         cid = pt.case_id
         t = truth.get(cid) or truth.get(Path(p).stem) or {}
         t_leaf, t_parent = t.get("leaf"), t.get("parent")
+        # 真叶可以是列表（论文诊断落在两叶之间时，任一叶排第一都算对）
+        t_leaves = [l for l in (t_leaf if isinstance(t_leaf, list) else [t_leaf]) if l]
         post = _run(stories, vocab, pt, seed, ppc)
         top_leaf, p_leaf = post.top()
         top_group, p_group = post.top_group()
@@ -47,15 +49,17 @@ def evaluate(case_paths, truth, stories, vocab, now=None, ppc=200, seed=0):
             lbf_top=round(post.fits[top_leaf].log_bf_vs_unknown(), 1), ppc_top=round(post.fits[top_leaf].ppc_p_claimed, 3),
             rank_truth=None, leaf_ok=None, parent_ok=None, false_crown=None, removed_verdict=None, removed_top=None,
         )
-        if t_leaf in stories:
+        on_list = [l for l in t_leaves if l in stories]
+        if on_list:
             ranked = [s for s, _ in post.ranked()]
-            row["rank_truth"] = ranked.index(t_leaf) + 1
-            row["leaf_ok"] = top_leaf == t_leaf
-            row["parent_ok"] = top_group == (t_parent or stories[t_leaf].group())
-            row["false_crown"] = post.verdict == "identified" and top_leaf != t_leaf
-            row["false_crown_group"] = post.verdict_group == "identified" and top_group != (t_parent or stories[t_leaf].group())
+            row["rank_truth"] = min(ranked.index(l) + 1 for l in on_list)
+            row["leaf_ok"] = top_leaf in on_list
+            t_group = t_parent or stories[on_list[0]].group()
+            row["parent_ok"] = top_group == t_group
+            row["false_crown"] = post.verdict == "identified" and top_leaf not in on_list
+            row["false_crown_group"] = post.verdict_group == "identified" and top_group != t_group
             # 删掉真故事所在的整组：应判 expand_list
-            grp = stories[t_leaf].group()
+            grp = stories[on_list[0]].group()
             without = {k: v for k, v in stories.items() if v.group() != grp}
             if without:
                 post2 = _run(without, vocab, pt, seed, ppc)
@@ -98,8 +102,10 @@ def to_markdown(rows, stories, tree):
         first = f"{r['top_leaf']} ({r['p_leaf']})"
         mark = "" if r["leaf_ok"] is None else ("对" if r["leaf_ok"] else "错")
         crown = "**假加冕**" if r.get("false_crown") else ""
-        rm = "" if r["removed_verdict"] is None else f"{r['removed_verdict']}" + (" **假加冕**" if r.get("removed_false_crown") else "")
-        lines.append(f"| {r['case']} | {r['truth_leaf'] or '（不在名单）'} | {r['verdict']} {crown} | {r['verdict_group']} | {first} {mark} | {r['rank_truth'] or '-'} | {'' if r['parent_ok'] is None else ('对' if r['parent_ok'] else '错')} | {rm} |")
+        rm = "" if r["removed_verdict"] is None else f"{r['removed_verdict']}" + (f" **假加冕 → {r['removed_top']}**" if r.get("removed_false_crown") else "")
+        tl = r["truth_leaf"]
+        tl = " / ".join(tl) if isinstance(tl, list) else (tl or "（不在名单）")
+        lines.append(f"| {r['case']} | {tl} | {r['verdict']} {crown} | {r['verdict_group']} | {first} {mark} | {r['rank_truth'] or '-'} | {'' if r['parent_ok'] is None else ('对' if r['parent_ok'] else '错')} | {rm} |")
     return "\n".join(lines)
 
 
