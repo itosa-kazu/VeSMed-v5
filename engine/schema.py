@@ -10,7 +10,10 @@ from vocab.vocab import Vocab
 
 DRIVERS = ("exposure", "persistent_lesion", "self_limited")
 EFFECTS = ("up", "down", "present", "none")
-SEVERITY_GRID = (0.5, 0.75, 1.0, 1.25, 1.5)
+# 幅度空格的网格。上限 3.0 是 2026-10-19 用 engine/sweep.py 在合成自检 + 19 份校准病例上扫出来的
+# （stories/sweep_2026-10-19.md）：1.5 → 3.0 让感染校准集叶层排第一 9/10 → 10/10、删真组后 expand 9/10 → 10/10，
+# 其余数字不变；RANGE_DIV 保持 4（2 和 3 都在肝病集上多出删真组后的假加冕）。
+SEVERITY_GRID = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0)
 STOP_DRUG = "stop_suspected_drug"
 
 # 医生动作（推球的手）。故事的 relieving_actions 和病例的 actions 都只能用这些 id，两边才对得上。
