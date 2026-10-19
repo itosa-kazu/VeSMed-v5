@@ -1,0 +1,1220 @@
+{
+  "story_id": "viral_pneumonia",
+  "name_en": "Viral pneumonia (influenza, COVID-19, RSV)",
+  "name_ja": "ウイルス性肺炎（インフルエンザ・COVID-19・RSウイルス）",
+  "parent": "pneumonia",
+  "vocab_version": "0.1",
+  "distilled_from": "disease name only; vocab/core_vocab.json 0.1; 2026-10-19",
+  "driver": "self_limited",
+  "timing": {
+    "onset_window_days": [
+      -14,
+      0
+    ],
+    "rise_days": [
+      1.5,
+      8
+    ],
+    "plateau_days": [
+      3,
+      14
+    ],
+    "recovery_half_life_days": [
+      2,
+      10
+    ]
+  },
+  "relieving_actions": [],
+  "partial_actions": {
+    "start_antivirals": 0.7
+  },
+  "readouts": {
+    "body_temperature": {
+      "effect": "up",
+      "peak_value_range": [
+        37.8,
+        39.8
+      ],
+      "fraction_affected": 0.85,
+      "rise_scale": 0.3,
+      "adapt_half_life_days": [
+        4,
+        14
+      ],
+      "decay_scale": 0.6,
+      "mechanism": "viral replication / interferon-cytokine fever; may defervesce while lung injury persists"
+    },
+    "heart_rate": {
+      "effect": "up",
+      "peak_value_range": [
+        95,
+        125
+      ],
+      "fraction_affected": 0.7,
+      "rise_scale": 0.6,
+      "mechanism": "fever, hypoxemia, sympathetic drive"
+    },
+    "respiratory_rate": {
+      "effect": "up",
+      "peak_value_range": [
+        22,
+        34
+      ],
+      "fraction_affected": 0.85,
+      "rise_scale": 1.2,
+      "mechanism": "alveolar-interstitial injury, hypoxemia"
+    },
+    "systolic_blood_pressure": {
+      "effect": "down",
+      "peak_value_range": [
+        80,
+        98
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        0,
+        4
+      ],
+      "mechanism": "septic-like shock / dehydration in severe disease"
+    },
+    "diastolic_blood_pressure": {
+      "effect": "down",
+      "peak_value_range": [
+        42,
+        58
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        0,
+        4
+      ],
+      "mechanism": "vasodilatory shock / dehydration in severe disease"
+    },
+    "mean_arterial_pressure": {
+      "effect": "down",
+      "peak_value_range": [
+        52,
+        66
+      ],
+      "fraction_affected": 0.15,
+      "lag_days": [
+        0,
+        4
+      ],
+      "mechanism": "vasodilatory shock in severe disease"
+    },
+    "oxygen_saturation": {
+      "effect": "down",
+      "peak_value_range": [
+        78,
+        93
+      ],
+      "fraction_affected": 0.9,
+      "rise_scale": 1.3,
+      "decay_scale": 1.3,
+      "mechanism": "V/Q mismatch and shunt from diffuse alveolar-interstitial injury"
+    },
+    "urine_output": {
+      "effect": "down",
+      "peak_value_range": [
+        0.15,
+        0.48
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        0,
+        4
+      ],
+      "mechanism": "prerenal / AKI in severe disease"
+    },
+    "glasgow_coma_scale": {
+      "effect": "down",
+      "peak_value_range": [
+        9,
+        14
+      ],
+      "fraction_affected": 0.12,
+      "lag_days": [
+        0,
+        3
+      ],
+      "mechanism": "delirium / hypoxemic encephalopathy in elderly or severe"
+    },
+    "white_blood_cell_count": {
+      "effect": "down",
+      "peak_value_range": [
+        2.5,
+        3.9
+      ],
+      "fraction_affected": 0.25,
+      "mechanism": "viral leukopenia (mainly lymphopenia); most patients stay normal"
+    },
+    "absolute_neutrophil_count": {
+      "effect": "up",
+      "peak_value_range": [
+        7.5,
+        13
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        2,
+        7
+      ],
+      "mechanism": "neutrophilia late in severe disease / hyperinflammation"
+    },
+    "neutrophil_fraction": {
+      "effect": "up",
+      "peak_value_range": [
+        76,
+        90
+      ],
+      "fraction_affected": 0.6,
+      "mechanism": "relative neutrophilia from lymphopenia"
+    },
+    "absolute_lymphocyte_count": {
+      "effect": "down",
+      "peak_value_range": [
+        0.35,
+        0.95
+      ],
+      "fraction_affected": 0.75,
+      "decay_scale": 1.2,
+      "mechanism": "lymphocyte redistribution and apoptosis in viral infection"
+    },
+    "lymphocyte_fraction": {
+      "effect": "down",
+      "peak_value_range": [
+        5,
+        18
+      ],
+      "fraction_affected": 0.75,
+      "decay_scale": 1.2,
+      "mechanism": "lymphopenia"
+    },
+    "platelet_count": {
+      "effect": "down",
+      "peak_value_range": [
+        80,
+        145
+      ],
+      "fraction_affected": 0.25,
+      "lag_days": [
+        1,
+        4
+      ],
+      "mechanism": "virus-associated consumption / marrow suppression"
+    },
+    "atypical_lymphocyte_fraction": {
+      "effect": "up",
+      "peak_value_range": [
+        6,
+        12
+      ],
+      "fraction_affected": 0.15,
+      "lag_days": [
+        3,
+        8
+      ],
+      "mechanism": "reactive / plasmacytoid lymphocytes in recovery phase"
+    },
+    "serum_crp": {
+      "effect": "up",
+      "peak_value_range": [
+        15,
+        160
+      ],
+      "fraction_affected": 0.95,
+      "lag_days": [
+        0,
+        1
+      ],
+      "decay_scale": 0.8,
+      "mechanism": "IL-6 driven acute-phase response; usually lower than in bacterial pneumonia"
+    },
+    "erythrocyte_sedimentation_rate": {
+      "effect": "up",
+      "peak_value_range": [
+        25,
+        70
+      ],
+      "fraction_affected": 0.55,
+      "rise_scale": 2.0,
+      "decay_scale": 2.5,
+      "mechanism": "acute-phase proteins (fibrinogen)"
+    },
+    "serum_procalcitonin": {
+      "effect": "up",
+      "peak_value_range": [
+        0.12,
+        0.5
+      ],
+      "fraction_affected": 0.35,
+      "mechanism": "interferon suppresses procalcitonin; mild rise only in severe disease or co-infection"
+    },
+    "serum_ferritin": {
+      "effect": "up",
+      "peak_value_range": [
+        300,
+        1500
+      ],
+      "fraction_affected": 0.6,
+      "lag_days": [
+        1,
+        4
+      ],
+      "decay_scale": 1.5,
+      "mechanism": "macrophage activation / hyperinflammation"
+    },
+    "serum_il6": {
+      "effect": "up",
+      "peak_value_range": [
+        10,
+        80
+      ],
+      "fraction_affected": 0.8,
+      "lag_days": [
+        0,
+        3
+      ],
+      "mechanism": "cytokine response; highest in severe disease"
+    },
+    "serum_amyloid_a": {
+      "effect": "up",
+      "peak_value_range": [
+        40,
+        500
+      ],
+      "fraction_affected": 0.9,
+      "mechanism": "acute-phase response, strong in viral infection"
+    },
+    "serum_creatinine": {
+      "effect": "up",
+      "peak_value_range": [
+        1.3,
+        2.5
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        0,
+        4
+      ],
+      "mechanism": "prerenal / AKI in severe disease"
+    },
+    "blood_urea_nitrogen": {
+      "effect": "up",
+      "peak_value_range": [
+        21,
+        40
+      ],
+      "fraction_affected": 0.3,
+      "lag_days": [
+        0,
+        3
+      ],
+      "mechanism": "dehydration, catabolism, AKI"
+    },
+    "serum_sodium": {
+      "effect": "down",
+      "peak_value_range": [
+        128,
+        134
+      ],
+      "fraction_affected": 0.25,
+      "mechanism": "SIADH / hypovolemia in pneumonia"
+    },
+    "serum_potassium": {
+      "effect": "down",
+      "peak_value_range": [
+        3.0,
+        3.4
+      ],
+      "fraction_affected": 0.2,
+      "mechanism": "renal potassium loss, GI loss, respiratory alkalosis"
+    },
+    "serum_bicarbonate": {
+      "effect": "down",
+      "peak_value_range": [
+        17,
+        21
+      ],
+      "fraction_affected": 0.2,
+      "mechanism": "renal compensation of respiratory alkalosis; lactic acidosis in shock"
+    },
+    "serum_calcium": {
+      "effect": "down",
+      "peak_value_range": [
+        7.6,
+        8.4
+      ],
+      "fraction_affected": 0.35,
+      "lag_days": [
+        0,
+        3
+      ],
+      "mechanism": "hypocalcemia of critical illness and hypoalbuminemia"
+    },
+    "serum_phosphate": {
+      "effect": "down",
+      "peak_value_range": [
+        1.6,
+        2.4
+      ],
+      "fraction_affected": 0.2,
+      "mechanism": "respiratory alkalosis shifts phosphate into cells"
+    },
+    "serum_glucose": {
+      "effect": "up",
+      "peak_value_range": [
+        150,
+        260
+      ],
+      "fraction_affected": 0.35,
+      "mechanism": "stress hyperglycemia, enriched diabetes"
+    },
+    "serum_ast": {
+      "effect": "up",
+      "peak_value_range": [
+        45,
+        120
+      ],
+      "fraction_affected": 0.4,
+      "lag_days": [
+        0,
+        4
+      ],
+      "mechanism": "hepatocyte / muscle injury in systemic viral illness"
+    },
+    "serum_alt": {
+      "effect": "up",
+      "peak_value_range": [
+        60,
+        150
+      ],
+      "fraction_affected": 0.25,
+      "lag_days": [
+        1,
+        5
+      ],
+      "mechanism": "mild hepatocellular injury"
+    },
+    "serum_gamma_glutamyl_transferase": {
+      "effect": "up",
+      "peak_value_range": [
+        55,
+        150
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        2,
+        7
+      ],
+      "mechanism": "mild cholestatic-pattern liver injury"
+    },
+    "serum_albumin": {
+      "effect": "down",
+      "peak_value_range": [
+        2.6,
+        3.4
+      ],
+      "fraction_affected": 0.6,
+      "rise_scale": 1.5,
+      "decay_scale": 2.0,
+      "mechanism": "negative acute-phase reactant, capillary leak"
+    },
+    "serum_total_protein": {
+      "effect": "down",
+      "peak_value_range": [
+        5.2,
+        5.9
+      ],
+      "fraction_affected": 0.3,
+      "rise_scale": 1.5,
+      "decay_scale": 2.0,
+      "mechanism": "hypoalbuminemia"
+    },
+    "serum_creatine_kinase": {
+      "effect": "up",
+      "peak_value_range": [
+        250,
+        1500
+      ],
+      "fraction_affected": 0.25,
+      "lag_days": [
+        0,
+        3
+      ],
+      "decay_scale": 0.7,
+      "mechanism": "viral myositis (influenza) / rhabdomyolysis"
+    },
+    "serum_ldh": {
+      "effect": "up",
+      "peak_value_range": [
+        250,
+        550
+      ],
+      "fraction_affected": 0.75,
+      "lag_days": [
+        0,
+        3
+      ],
+      "decay_scale": 1.5,
+      "mechanism": "diffuse alveolar and tissue injury"
+    },
+    "serum_troponin": {
+      "effect": "up",
+      "peak_value_range": [
+        0.05,
+        0.3
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        1,
+        5
+      ],
+      "mechanism": "myocardial injury: demand ischemia, myocarditis"
+    },
+    "brain_natriuretic_peptide": {
+      "effect": "up",
+      "peak_value_range": [
+        110,
+        500
+      ],
+      "fraction_affected": 0.25,
+      "lag_days": [
+        1,
+        5
+      ],
+      "mechanism": "myocardial strain, RV load, decompensation"
+    },
+    "nt_pro_bnp": {
+      "effect": "up",
+      "peak_value_range": [
+        200,
+        2500
+      ],
+      "fraction_affected": 0.35,
+      "lag_days": [
+        1,
+        5
+      ],
+      "mechanism": "myocardial strain, RV load, decompensation"
+    },
+    "serum_lactate": {
+      "effect": "up",
+      "peak_value_range": [
+        2.1,
+        4.0
+      ],
+      "fraction_affected": 0.2,
+      "lag_days": [
+        0,
+        3
+      ],
+      "mechanism": "hypoperfusion / hypoxemia in severe disease"
+    },
+    "serum_myoglobin": {
+      "effect": "up",
+      "peak_value_range": [
+        80,
+        400
+      ],
+      "fraction_affected": 0.25,
+      "lag_days": [
+        0,
+        3
+      ],
+      "decay_scale": 0.6,
+      "mechanism": "viral myositis / rhabdomyolysis"
+    },
+    "serum_haptoglobin": {
+      "effect": "up",
+      "peak_value_range": [
+        210,
+        320
+      ],
+      "fraction_affected": 0.4,
+      "lag_days": [
+        1,
+        3
+      ],
+      "mechanism": "acute-phase reactant"
+    },
+    "cd4_t_cell_count": {
+      "effect": "down",
+      "peak_value_range": [
+        150,
+        450
+      ],
+      "fraction_affected": 0.6,
+      "decay_scale": 1.2,
+      "mechanism": "T-cell lymphopenia of acute viral infection"
+    },
+    "prothrombin_time_inr": {
+      "effect": "up",
+      "peak_value_range": [
+        1.25,
+        1.5
+      ],
+      "fraction_affected": 0.15,
+      "lag_days": [
+        2,
+        6
+      ],
+      "mechanism": "mild coagulopathy in severe disease"
+    },
+    "prothrombin_time_seconds": {
+      "effect": "up",
+      "peak_value_range": [
+        14,
+        16.5
+      ],
+      "fraction_affected": 0.15,
+      "lag_days": [
+        2,
+        6
+      ],
+      "mechanism": "mild coagulopathy in severe disease"
+    },
+    "serum_fibrinogen": {
+      "effect": "up",
+      "peak_value_range": [
+        420,
+        750
+      ],
+      "fraction_affected": 0.6,
+      "lag_days": [
+        1,
+        3
+      ],
+      "decay_scale": 1.5,
+      "mechanism": "acute-phase reactant, hypercoagulable state"
+    },
+    "d_dimer": {
+      "effect": "up",
+      "peak_value_range": [
+        0.6,
+        3.0
+      ],
+      "fraction_affected": 0.6,
+      "lag_days": [
+        1,
+        5
+      ],
+      "decay_scale": 1.5,
+      "mechanism": "endothelial injury, immunothrombosis"
+    },
+    "arterial_ph": {
+      "effect": "up",
+      "peak_value_range": [
+        7.46,
+        7.52
+      ],
+      "fraction_affected": 0.4,
+      "mechanism": "respiratory alkalosis from hypoxemic hyperventilation"
+    },
+    "arterial_paco2": {
+      "effect": "down",
+      "peak_value_range": [
+        27,
+        34
+      ],
+      "fraction_affected": 0.55,
+      "mechanism": "hypoxemic hyperventilation"
+    },
+    "arterial_pao2": {
+      "effect": "down",
+      "peak_value_range": [
+        48,
+        75
+      ],
+      "fraction_affected": 0.85,
+      "rise_scale": 1.3,
+      "decay_scale": 1.3,
+      "mechanism": "shunt and V/Q mismatch"
+    },
+    "pao2_fio2_ratio": {
+      "effect": "down",
+      "peak_value_range": [
+        90,
+        300
+      ],
+      "fraction_affected": 0.85,
+      "rise_scale": 1.3,
+      "decay_scale": 1.3,
+      "mechanism": "shunt and V/Q mismatch (ARDS range in severe)"
+    },
+    "base_excess": {
+      "effect": "down",
+      "peak_value_range": [
+        -6,
+        -2.5
+      ],
+      "fraction_affected": 0.2,
+      "mechanism": "compensation of respiratory alkalosis; lactic acidosis in shock"
+    },
+    "urine_rbc_per_hpf": {
+      "effect": "up",
+      "peak_value_range": [
+        3,
+        15
+      ],
+      "fraction_affected": 0.2,
+      "mechanism": "microscopic hematuria in systemic viral illness / AKI"
+    },
+    "urine_protein_dipstick": {
+      "effect": "up",
+      "peak_value_range": [
+        1,
+        2
+      ],
+      "fraction_affected": 0.3,
+      "mechanism": "febrile / tubular proteinuria"
+    },
+    "urine_protein_creatinine_ratio": {
+      "effect": "up",
+      "peak_value_range": [
+        0.2,
+        0.8
+      ],
+      "fraction_affected": 0.25,
+      "mechanism": "febrile / tubular proteinuria"
+    },
+    "urine_protein_24h": {
+      "effect": "up",
+      "peak_value_range": [
+        0.2,
+        0.8
+      ],
+      "fraction_affected": 0.2,
+      "mechanism": "febrile / tubular proteinuria"
+    },
+    "urine_ketone": {
+      "effect": "present",
+      "p_present": 0.2,
+      "mechanism": "starvation ketosis from poor oral intake"
+    },
+    "fever_history": {
+      "effect": "present",
+      "p_present": 0.85,
+      "rise_scale": 0.3,
+      "mechanism": "systemic viral illness"
+    },
+    "chills_rigors": {
+      "effect": "present",
+      "p_present": 0.45,
+      "rise_scale": 0.3,
+      "adapt_half_life_days": [
+        2,
+        7
+      ],
+      "mechanism": "abrupt febrile onset (influenza)"
+    },
+    "night_sweats": {
+      "effect": "present",
+      "p_present": 0.15,
+      "mechanism": "fever"
+    },
+    "diaphoresis": {
+      "effect": "present",
+      "p_present": 0.2,
+      "mechanism": "fever / defervescence"
+    },
+    "fatigue_malaise": {
+      "effect": "present",
+      "p_present": 0.85,
+      "rise_scale": 0.4,
+      "decay_scale": 2.5,
+      "mechanism": "systemic cytokine response"
+    },
+    "anorexia_poor_oral_intake": {
+      "effect": "present",
+      "p_present": 0.5,
+      "mechanism": "systemic illness"
+    },
+    "headache": {
+      "effect": "present",
+      "p_present": 0.45,
+      "rise_scale": 0.3,
+      "adapt_half_life_days": [
+        3,
+        8
+      ],
+      "mechanism": "systemic viral prodrome"
+    },
+    "altered_mental_status": {
+      "effect": "present",
+      "p_present": 0.12,
+      "lag_days": [
+        0,
+        3
+      ],
+      "mechanism": "delirium in elderly / hypoxemia"
+    },
+    "agitation": {
+      "effect": "present",
+      "p_present": 0.06,
+      "lag_days": [
+        0,
+        3
+      ],
+      "mechanism": "delirium / hypoxemia"
+    },
+    "dyspnea": {
+      "effect": "present",
+      "p_present": 0.8,
+      "rise_scale": 1.3,
+      "decay_scale": 1.5,
+      "mechanism": "alveolar-interstitial injury"
+    },
+    "cough": {
+      "effect": "present",
+      "p_present": 0.85,
+      "rise_scale": 0.5,
+      "decay_scale": 2.5,
+      "mechanism": "airway epithelial infection; post-viral cough persists"
+    },
+    "purulent_sputum": {
+      "effect": "present",
+      "p_present": 0.2,
+      "mechanism": "mostly dry cough; sputum in some (or bacterial superinfection)"
+    },
+    "hemoptysis": {
+      "effect": "present",
+      "p_present": 0.04,
+      "mechanism": "blood-streaked sputum from hemorrhagic tracheobronchitis"
+    },
+    "chest_pain": {
+      "effect": "present",
+      "p_present": 0.3,
+      "mechanism": "cough-related / pleuritic / myocardial"
+    },
+    "pleuritic_chest_pain": {
+      "effect": "present",
+      "p_present": 0.12,
+      "mechanism": "pleural involvement"
+    },
+    "palpitations": {
+      "effect": "present",
+      "p_present": 0.08,
+      "mechanism": "tachycardia"
+    },
+    "abdominal_pain": {
+      "effect": "present",
+      "p_present": 0.1,
+      "mechanism": "gastrointestinal viral involvement"
+    },
+    "nausea": {
+      "effect": "present",
+      "p_present": 0.25,
+      "mechanism": "gastrointestinal viral involvement / systemic illness"
+    },
+    "vomiting": {
+      "effect": "present",
+      "p_present": 0.15,
+      "mechanism": "gastrointestinal viral involvement"
+    },
+    "diarrhea": {
+      "effect": "present",
+      "p_present": 0.2,
+      "mechanism": "enteric viral involvement"
+    },
+    "myalgia": {
+      "effect": "present",
+      "p_present": 0.55,
+      "rise_scale": 0.3,
+      "adapt_half_life_days": [
+        3,
+        10
+      ],
+      "mechanism": "interferon-cytokine myalgia / viral myositis"
+    },
+    "arthralgia": {
+      "effect": "present",
+      "p_present": 0.3,
+      "rise_scale": 0.3,
+      "adapt_half_life_days": [
+        3,
+        10
+      ],
+      "mechanism": "systemic viral illness"
+    },
+    "back_pain": {
+      "effect": "present",
+      "p_present": 0.15,
+      "rise_scale": 0.3,
+      "adapt_half_life_days": [
+        3,
+        10
+      ],
+      "mechanism": "myalgia of systemic viral illness"
+    },
+    "sore_throat": {
+      "effect": "present",
+      "p_present": 0.4,
+      "rise_scale": 0.2,
+      "adapt_half_life_days": [
+        2,
+        6
+      ],
+      "mechanism": "upper airway infection preceding pneumonia"
+    },
+    "shock": {
+      "effect": "present",
+      "p_present": 0.08,
+      "lag_days": [
+        0,
+        4
+      ],
+      "mechanism": "vasodilatory shock in severe disease"
+    },
+    "cyanosis": {
+      "effect": "present",
+      "p_present": 0.1,
+      "mechanism": "severe hypoxemia"
+    },
+    "dehydration_signs": {
+      "effect": "present",
+      "p_present": 0.25,
+      "mechanism": "fever, tachypnea, poor intake"
+    },
+    "conjunctivitis": {
+      "effect": "present",
+      "p_present": 0.06,
+      "mechanism": "conjunctival viral involvement"
+    },
+    "crackles": {
+      "effect": "present",
+      "p_present": 0.65,
+      "decay_scale": 1.5,
+      "mechanism": "alveolar filling / interstitial involvement"
+    },
+    "decreased_breath_sounds": {
+      "effect": "present",
+      "p_present": 0.3,
+      "decay_scale": 1.5,
+      "mechanism": "consolidation / effusion"
+    },
+    "pulmonary_consolidation": {
+      "effect": "present",
+      "p_present": 0.5,
+      "lag_days": [
+        1,
+        5
+      ],
+      "decay_scale": 3.0,
+      "mechanism": "evolving organizing pneumonia pattern / dense alveolar filling"
+    },
+    "pulmonary_infiltrate": {
+      "effect": "present",
+      "p_present": 0.9,
+      "rise_scale": 1.2,
+      "decay_scale": 3.0,
+      "mechanism": "bilateral multifocal opacities"
+    },
+    "ground_glass_opacity": {
+      "effect": "present",
+      "p_present": 0.85,
+      "rise_scale": 1.2,
+      "decay_scale": 3.0,
+      "mechanism": "bilateral peripheral / diffuse ground-glass opacity on CT"
+    },
+    "pulmonary_nodule": {
+      "effect": "present",
+      "p_present": 0.15,
+      "decay_scale": 2.0,
+      "mechanism": "centrilobular nodules / tree-in-bud from bronchiolitis (RSV, influenza)"
+    },
+    "pleural_effusion": {
+      "effect": "present",
+      "p_present": 0.12,
+      "lag_days": [
+        1,
+        5
+      ],
+      "decay_scale": 2.0,
+      "mechanism": "small effusion; uncommon in pure viral pneumonia"
+    },
+    "pulmonary_edema": {
+      "effect": "present",
+      "p_present": 0.08,
+      "lag_days": [
+        1,
+        6
+      ],
+      "decay_scale": 2.0,
+      "mechanism": "permeability edema (ARDS) read as edema"
+    },
+    "mediastinal_lymphadenopathy": {
+      "effect": "present",
+      "p_present": 0.08,
+      "decay_scale": 3.0,
+      "mechanism": "reactive mediastinal nodes"
+    },
+    "interstitial_lung_disease": {
+      "effect": "present",
+      "p_present": 0.5,
+      "lag_days": [
+        0,
+        4
+      ],
+      "decay_scale": 3.0,
+      "mechanism": "interstitial / reticular pattern, crazy paving"
+    },
+    "left_ventricular_ejection_fraction": {
+      "effect": "down",
+      "peak_value_range": [
+        30,
+        50
+      ],
+      "fraction_affected": 0.08,
+      "lag_days": [
+        1,
+        6
+      ],
+      "decay_scale": 2.0,
+      "mechanism": "viral myocarditis / stress cardiomyopathy"
+    },
+    "right_ventricular_dysfunction": {
+      "effect": "present",
+      "p_present": 0.1,
+      "lag_days": [
+        1,
+        6
+      ],
+      "decay_scale": 2.0,
+      "mechanism": "hypoxic vasoconstriction, ARDS, pulmonary embolism"
+    },
+    "pulmonary_hypertension_on_echo": {
+      "effect": "present",
+      "p_present": 0.08,
+      "lag_days": [
+        1,
+        6
+      ],
+      "decay_scale": 2.0,
+      "mechanism": "hypoxic vasoconstriction, ARDS, microthrombi"
+    },
+    "deep_venous_thrombosis": {
+      "effect": "present",
+      "p_present": 0.06,
+      "lag_days": [
+        3,
+        10
+      ],
+      "decay_scale": 3.0,
+      "mechanism": "inflammation-associated hypercoagulability, immobility"
+    },
+    "pulmonary_embolus_on_cta": {
+      "effect": "present",
+      "p_present": 0.1,
+      "lag_days": [
+        3,
+        10
+      ],
+      "decay_scale": 3.0,
+      "mechanism": "immunothrombosis / venous thromboembolism"
+    },
+    "sinusitis_on_imaging": {
+      "effect": "present",
+      "p_present": 0.15,
+      "mechanism": "concurrent viral rhinosinusitis"
+    },
+    "immunosuppression": {
+      "effect": "present",
+      "p_present": 0.15,
+      "mechanism": "risk factor for severe viral lower respiratory infection"
+    },
+    "diabetes_mellitus": {
+      "effect": "present",
+      "p_present": 0.28,
+      "mechanism": "risk factor for severe influenza / COVID-19"
+    },
+    "solid_organ_transplant": {
+      "effect": "present",
+      "p_present": 0.02,
+      "mechanism": "risk factor for severe viral lower respiratory infection"
+    },
+    "hemodialysis_access_present": {
+      "effect": "present",
+      "p_present": 0.01,
+      "mechanism": "end-stage kidney disease raises risk of severe disease"
+    },
+    "recent_antibiotic_exposure": {
+      "effect": "present",
+      "p_present": 0.2,
+      "mechanism": "outpatient antibiotics given for the viral prodrome"
+    }
+  },
+  "unaffected": [
+    "band_neutrophil_fraction",
+    "absolute_eosinophil_count",
+    "eosinophil_fraction",
+    "monocyte_fraction",
+    "basophil_fraction",
+    "hemoglobin",
+    "hematocrit",
+    "mean_corpuscular_volume",
+    "reticulocyte_percentage",
+    "reticulocyte_count",
+    "schistocyte_fraction",
+    "peripheral_blood_blast_fraction",
+    "serum_chloride",
+    "anion_gap",
+    "serum_magnesium",
+    "serum_osmolality",
+    "serum_uric_acid",
+    "hemoglobin_a1c",
+    "serum_alkaline_phosphatase",
+    "serum_bilirubin_total",
+    "serum_bilirubin_direct",
+    "serum_bilirubin_indirect",
+    "serum_ammonia",
+    "serum_lipase",
+    "serum_amylase",
+    "serum_triglycerides",
+    "thyroid_stimulating_hormone",
+    "free_thyroxine",
+    "activated_partial_thromboplastin_time",
+    "blood_ketone_positivity",
+    "ana_positivity",
+    "anti_dsdna_antibody_titer",
+    "rheumatoid_factor_titer",
+    "complement_c3",
+    "complement_c4",
+    "direct_coombs_positivity",
+    "cryoglobulin_positivity",
+    "gross_hematuria",
+    "urine_wbc_per_hpf",
+    "urine_leukocyte_esterase_positivity",
+    "urine_nitrite_positivity",
+    "urinary_casts",
+    "dark_urine",
+    "csf_wbc_count",
+    "csf_protein",
+    "csf_glucose",
+    "csf_neutrophil_fraction",
+    "csf_lymphocyte_fraction",
+    "csf_red_blood_cell_count",
+    "csf_opening_pressure",
+    "synovial_fluid_wbc_count",
+    "synovial_fluid_neutrophil_fraction",
+    "ascitic_fluid_pmn_count",
+    "blood_culture_positivity",
+    "gram_negative_bacteremia",
+    "urine_culture_positivity",
+    "csf_viral_pcr_positivity",
+    "weight_loss",
+    "photophobia",
+    "seizure",
+    "focal_neurologic_deficit",
+    "syncope",
+    "right_upper_quadrant_pain",
+    "epigastric_pain",
+    "right_lower_quadrant_pain",
+    "left_lower_quadrant_pain",
+    "lower_abdominal_pain",
+    "flank_pain",
+    "suprapubic_pain",
+    "pelvic_pain",
+    "bloody_diarrhea",
+    "gastrointestinal_bleeding",
+    "dysuria",
+    "urinary_frequency_urgency",
+    "urinary_retention",
+    "polyuria",
+    "polydipsia",
+    "pruritus",
+    "jaundice",
+    "visual_disturbance",
+    "diplopia",
+    "hearing_loss",
+    "dysphagia",
+    "vaginal_bleeding",
+    "vaginal_discharge",
+    "scrotal_pain_swelling",
+    "raynaud_phenomenon",
+    "abdominal_tenderness",
+    "peritoneal_signs",
+    "right_upper_quadrant_tenderness",
+    "cva_tenderness",
+    "abdominal_distension",
+    "hepatomegaly",
+    "splenomegaly",
+    "lymphadenopathy",
+    "generalized_lymphadenopathy",
+    "cervical_lymphadenopathy",
+    "pallor",
+    "petechiae_purpura",
+    "palpable_purpura",
+    "ecchymosis",
+    "mucosal_bleeding",
+    "rash",
+    "maculopapular_rash",
+    "urticarial_rash",
+    "vesicular_bullous_rash",
+    "pustular_rash",
+    "palmoplantar_rash",
+    "evanescent_rash",
+    "oral_ulcer",
+    "genital_ulcer",
+    "pharyngeal_exudate",
+    "cardiac_murmur",
+    "jugular_venous_distension",
+    "peripheral_edema",
+    "periorbital_edema",
+    "joint_swelling",
+    "joint_erythema",
+    "tenosynovitis",
+    "spinal_tenderness",
+    "muscle_weakness",
+    "neck_stiffness",
+    "cranial_nerve_palsy",
+    "papilledema",
+    "tremor",
+    "muscle_rigidity",
+    "skin_soft_tissue_infection_signs",
+    "pain_out_of_proportion",
+    "skin_ulcer_necrosis",
+    "cervical_motion_tenderness",
+    "uterine_tenderness",
+    "adnexal_tenderness",
+    "cavitary_pulmonary_lesion",
+    "pericardial_effusion",
+    "cardiomegaly",
+    "cardiac_vegetation",
+    "hepatic_abscess_collection",
+    "biliary_duct_dilation",
+    "gallbladder_wall_thickening",
+    "pericholecystic_fluid",
+    "pancreatic_inflammatory_change",
+    "intra_abdominal_abscess_collection",
+    "bowel_wall_thickening",
+    "ileus",
+    "ascites",
+    "hydronephrosis_urinary_obstruction",
+    "renal_abscess_collection",
+    "perinephric_collection",
+    "complex_adnexal_mass",
+    "pelvic_free_fluid",
+    "retained_products_of_conception",
+    "brain_mri_abnormality",
+    "ring_enhancing_lesion",
+    "temporal_lobe_lesion",
+    "brain_ct_acute_abnormality",
+    "cerebral_edema",
+    "spinal_epidural_collection",
+    "vertebral_osteomyelitis_on_imaging",
+    "joint_effusion",
+    "splenic_lesion",
+    "soft_tissue_gas",
+    "pregnancy_postpartum",
+    "harmful_alcohol_use",
+    "central_venous_catheter_present",
+    "indwelling_urinary_catheter_present",
+    "prosthetic_joint_present",
+    "recent_transfusion",
+    "endemic_area_exposure",
+    "recent_surgery_instrumentation",
+    "recent_sexual_exposure"
+  ]
+}
