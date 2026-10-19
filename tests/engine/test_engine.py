@@ -288,6 +288,34 @@ def test_adapter_maps_aliases_units_flags_and_unmapped(env, tmp_path):
     assert pt.exposures[0].stop_day is None
 
 
+def test_adapter_censored_strings_and_qualitative_low(env, tmp_path):
+    """">300" / "<0.5" 按阈值一侧的截断计分；连续项的 "decreased" 是低于 LLN，不是高于 ULN；没有 LLN 的项跳过。"""
+    vocab, stories, _ = env
+    case = {
+        "case_id": "adapter_censor_test",
+        "snapshot_day": 0,
+        "observations": [
+            {"axis_id": "serum_alt", "value": ">300", "unit": "U/L", "day": 0},
+            {"axis_id": "total_bilirubin", "value": "<0.5", "unit": "umol/L", "day": 1},
+            {"axis_id": "serum_sodium", "value": "low", "day": 2},
+            {"axis_id": "platelet_count", "value": "decreased", "day": 3},
+            {"axis_id": "serum_alt", "value": "decreased", "day": 4},
+            {"axis_id": "serum_alt", "value": "elevated", "day": 5},
+        ],
+    }
+    p = tmp_path / "case.json"
+    p.write_text(json.dumps(case), encoding="utf-8")
+    pt = load_case(p, vocab)
+    by = {(o.item, o.day): o for o in pt.observations}
+    assert by[("serum_alt", 0.0)].censor == ("above", 300.0)
+    assert by[("serum_bilirubin_total", 1.0)].censor[0] == "below" and abs(by[("serum_bilirubin_total", 1.0)].censor[1] - 0.5 * 0.05848) < 1e-6
+    assert by[("serum_sodium", 2.0)].censor == ("below", 135.0)
+    assert by[("platelet_count", 3.0)].censor == ("below", 150.0)
+    assert ("serum_alt", 4.0) not in by  # ALT 无 LLN："低"没有意义，跳过并告警
+    assert by[("serum_alt", 5.0)].censor == ("above", 56.0)
+    assert any("无 LLN" in w for w in pt.__dict__["_warnings"])
+
+
 # ---------------------------------------------------------------- 树：叶层 split、父层 identified
 
 
