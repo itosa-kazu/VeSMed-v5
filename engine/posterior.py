@@ -460,6 +460,13 @@ class PosteriorResult:
     fits_ok: dict[str, bool] = field(default_factory=dict)
     verdict: str = ""
     reason_cn: str = ""
+    # 树：叶子按 parent 分组（没有 parent 的叶子自成一组）。父层的后验 = 组内叶子后验之和；
+    # 父层 identified = 组后验 ≥ 0.9 且组内至少一叶通过两道检验。叶层 split 而父层 identified 就是"病定了、亚型没定"。
+    group_of: dict[str, str] = field(default_factory=dict)
+    group_post: dict[str, float] = field(default_factory=dict)
+    group_ok: dict[str, bool] = field(default_factory=dict)
+    verdict_group: str = ""
+    reason_group_cn: str = ""
 
     def entropy(self) -> float:
         return float(-sum(p * math.log(p) for p in self.story_post.values() if p > 0))
@@ -470,6 +477,16 @@ class PosteriorResult:
 
     def ranked(self) -> list[tuple[str, float]]:
         return sorted(self.story_post.items(), key=lambda kv: -kv[1])
+
+    def top_group(self) -> tuple[str, float]:
+        g = max(self.group_post, key=self.group_post.get)
+        return g, self.group_post[g]
+
+    def ranked_groups(self) -> list[tuple[str, float]]:
+        return sorted(self.group_post.items(), key=lambda kv: -kv[1])
+
+    def members(self, group: str) -> list[str]:
+        return [s for s, g in self.group_of.items() if g == group]
 
 
 def posterior(stories: dict[str, Story], vocab: Vocab, patient: Patient, story_prior: dict[str, float] | None = None, alpha: float = DEFAULT_ALPHA, rng: np.random.Generator | None = None, ppc_n: int = 200) -> PosteriorResult:
@@ -505,6 +522,24 @@ def posterior(stories: dict[str, Story], vocab: Vocab, patient: Patient, story_p
     else:
         res.verdict = "split"
         res.reason_cn = "几个故事都还说得通，后验没有集中；需要更多观察或检查" + extra
+    # 父层
+    res.group_of = {s: stories[s].group() for s in ids}
+    for s in ids:
+        g = res.group_of[s]
+        res.group_post[g] = res.group_post.get(g, 0.0) + res.story_post[s]
+        res.group_ok[g] = res.group_ok.get(g, False) or res.fits_ok[s]
+    if res.verdict != "split":
+        res.verdict_group, res.reason_group_cn = res.verdict, "同叶层"
+    else:
+        g, p_g = res.top_group()
+        mem = res.members(g)
+        if len(mem) > 1 and p_g >= 0.9 and res.group_ok[g]:
+            res.verdict_group = "identified"
+            parts = "，".join(f"{s} {res.story_post[s]:.2f}{'' if res.fits_ok[s] else '(不过)'}" for s in sorted(mem, key=lambda s: -res.story_post[s]))
+            res.reason_group_cn = f"父层 {g} 合计后验 {p_g:.2f}（{parts}），组内至少一叶通过检验；病定了，亚型没定"
+        else:
+            res.verdict_group = "split"
+            res.reason_group_cn = "父层也没有集中"
     return res
 
 

@@ -13,6 +13,18 @@ EFFECTS = ("up", "down", "present", "none")
 SEVERITY_GRID = (0.5, 0.75, 1.0, 1.25, 1.5)
 STOP_DRUG = "stop_suspected_drug"
 
+# 医生动作（推球的手）。故事的 relieving_actions 和病例的 actions 都只能用这些 id，两边才对得上。
+KNOWN_ACTIONS: dict[str, str] = {
+    "stop_suspected_drug": "被疑薬の中止 / stop the suspected drug",
+    "ercp_biliary_drainage": "ERCP・胆道ドレナージ / ERCP or biliary drainage",
+    "start_antibiotics": "有効な抗菌薬の開始 / start effective antibiotics",
+    "source_control_drainage": "膿瘍・膿胸・膿腎などのドレナージ / drainage or surgical source control",
+    "cholecystectomy_or_gallbladder_drainage": "胆嚢摘出・胆嚢ドレナージ / cholecystectomy or gallbladder drainage",
+    "urinary_obstruction_relief": "尿路閉塞の解除（ステント・腎瘻） / relief of urinary obstruction",
+    "start_antivirals": "抗ウイルス薬の開始 / start antivirals",
+    "valve_surgery": "弁手術 / valve surgery",
+}
+
 
 @dataclass(frozen=True)
 class Range:
@@ -90,10 +102,14 @@ class Story:
     severity_grid: tuple[float, ...] = SEVERITY_GRID
     source: str = ""
     path: str = ""
+    parent: str | None = None  # 树：同一父病名下的叶子共用这个 id；没有父的叶子自成一组
 
     def __post_init__(self) -> None:
         if self.driver not in DRIVERS:
             raise ValueError(f"{self.story_id}: driver {self.driver!r} not in {DRIVERS}")
+        bad = [a for a in self.relieving_actions if a not in KNOWN_ACTIONS]
+        if bad:
+            raise ValueError(f"{self.story_id}: relieving_actions {bad} not in KNOWN_ACTIONS {sorted(KNOWN_ACTIONS)}")
         if self.driver == "exposure" and self.onset_lag_days is None:
             raise ValueError(f"{self.story_id}: exposure story needs timing.onset_lag_days")
         if self.driver != "exposure" and self.onset_window_days is None:
@@ -112,6 +128,9 @@ class Story:
 
     def onset_name(self) -> str:
         return "onset_lag_days" if self.driver == "exposure" else "onset_day"
+
+    def group(self) -> str:
+        return self.parent or self.story_id
 
     def readout(self, item: str) -> Readout | None:
         return self.readouts.get(item)
@@ -176,6 +195,7 @@ def load_story(path: str | Path, vocab: Vocab) -> Story:
         severity_grid=tuple(raw.get("severity_grid") or SEVERITY_GRID),
         source=raw.get("distilled_from", ""),
         path=str(path),
+        parent=(raw.get("parent") or None),
     )
     if story.vocab_version != vocab.version:
         raise ValueError(f"{story.story_id}: answered vocab {story.vocab_version}, loaded vocab is {vocab.version}")
@@ -186,11 +206,34 @@ def load_stories(dir_or_paths, vocab: Vocab) -> dict[str, Story]:
     paths = sorted(Path(dir_or_paths).glob("*.json")) if isinstance(dir_or_paths, (str, Path)) else [Path(p) for p in dir_or_paths]
     out: dict[str, Story] = {}
     for p in paths:
+        if p.name == "tree.json":
+            continue
         s = load_story(p, vocab)
         if s.story_id in out:
             raise ValueError(f"duplicate story_id {s.story_id} ({p})")
         out[s.story_id] = s
+    for s in out.values():
+        if s.parent and s.parent in out:
+            raise ValueError(f"{s.story_id}: parent {s.parent!r} is itself a story_id; parents are group ids from stories/tree.json")
     return out
+
+
+def load_tree(stories_dir) -> dict[str, dict]:
+    """父病名（组）的名字：stories/tree.json，{group_id: {name_ja, name_en, note}}。没有文件就空。"""
+    p = Path(stories_dir) / "tree.json" if Path(stories_dir).is_dir() else None
+    if p is None or not p.exists():
+        return {}
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def group_label(group_id: str, stories: dict[str, "Story"], tree: dict[str, dict]) -> str:
+    if group_id in tree:
+        t = tree[group_id]
+        return f"{t.get('name_ja', group_id)} / {t.get('name_en', group_id)} / {group_id}"
+    s = stories.get(group_id)
+    if s is not None:
+        return f"{s.name_ja} / {s.name_en} / {s.story_id}"
+    return group_id
 
 
 # ---------------------------------------------------------------- 病人侧

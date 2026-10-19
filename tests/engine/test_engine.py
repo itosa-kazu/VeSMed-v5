@@ -281,3 +281,40 @@ def test_adapter_maps_aliases_units_flags_and_unmapped(env, tmp_path):
     assert by[("biliary_duct_dilation", 1.0)].value == 0.0
     assert pt.unmapped == ("some_unknown_axis_presence",)
     assert pt.exposures[0].stop_day is None
+
+
+# ---------------------------------------------------------------- 树：叶层 split、父层 identified
+
+
+def test_sibling_leaves_split_but_parent_identified(env, tmp_path):
+    vocab, stories, _ = env
+    sibs = {}
+    for sid in ("dili_a", "dili_b"):
+        raw = dict(DILI)
+        raw["story_id"] = sid
+        raw["parent"] = "dili_group"
+        p = tmp_path / f"{sid}.json"
+        p.write_text(json.dumps(raw), encoding="utf-8")
+        sibs[sid] = load_story(p, vocab)
+    exp = (Exposure("drug_x", -30.0, 0.0),)
+    pt = synth(vocab, stories["dili"], {"onset_lag_days": 7.0, "recovery_half_life_days": 3.0, "severity": 1.0}, exp, seed=1)
+    lst = {**sibs, "obstruction": stories["obstruction"], "viral": stories["viral"]}
+    post = posterior(lst, vocab, pt, ppc_n=PPC_N)
+    assert post.verdict == "split", (post.verdict, post.story_post)
+    assert post.verdict_group == "identified", (post.verdict_group, post.group_post, post.fits_ok)
+    assert post.top_group()[0] == "dili_group"
+    assert abs(post.story_post["dili_a"] - post.story_post["dili_b"]) < 1e-6
+    # 两叶的解除动作一样：停药决定在父层就能下
+    dec = decide_treatment(lst, vocab, pt, post, n_draws=60, rng=np.random.default_rng(11))
+    assert dec.status in ("select_stop", "equivalent", "not_applicable"), (dec.status, dec.reason_cn)
+
+
+def test_unknown_relieving_action_rejected(env, tmp_path):
+    vocab, _, _ = env
+    raw = dict(DILI)
+    raw["story_id"] = "bad_action"
+    raw["relieving_actions"] = ["wave_hands"]
+    p = tmp_path / "bad_action.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="KNOWN_ACTIONS"):
+        load_story(p, vocab)

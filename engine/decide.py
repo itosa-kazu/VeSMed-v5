@@ -15,7 +15,7 @@ from vocab.vocab import Vocab
 
 from .generator import NO_POLICY, curves, rollout, total_sigma_story
 from .posterior import P_CLAMP, PosteriorResult, update_with
-from .schema import STOP_DRUG, Action, Observation, Patient, Policy, Story
+from .schema import KNOWN_ACTIONS, STOP_DRUG, Action, Observation, Patient, Policy, Story
 
 
 def _sample_joint(post: PosteriorResult, n: int, rng: np.random.Generator) -> list[tuple[str, dict[str, float]]]:
@@ -44,18 +44,29 @@ class TreatmentDecision:
     reason_cn: str
     outcome_item: str = ""
     n_draws: int = 0
+    action_id: str = STOP_DRUG
 
 
-def decide_treatment(stories: dict[str, Story], vocab: Vocab, patient: Patient, post: PosteriorResult, outcome_item: str = "serum_alt", normal_value: float | None = None, horizon_days: float = 60.0, cost_of_stopping_days: float = 0.0, n_draws: int = 200, rng: np.random.Generator | None = None) -> TreatmentDecision:
+def decide_treatment(stories: dict[str, Story], vocab: Vocab, patient: Patient, post: PosteriorResult, outcome_item: str = "serum_alt", normal_value: float | None = None, horizon_days: float = 60.0, cost_of_stopping_days: float = 0.0, n_draws: int = 200, rng: np.random.Generator | None = None, action_id: str = STOP_DRUG) -> TreatmentDecision:
+    """"现在做动作 action_id" 与 "不做" 的配对比较。动作只对把它列为 relieving_action 的故事起作用；
+    对其他故事两条路一样，所以后验里那部分会自然拉低收益——这就是"答案取决于是哪个故事"的来源。"""
     rng = rng or np.random.default_rng(1)
     now = patient.now()
     it = vocab.items[outcome_item]
+    if action_id not in KNOWN_ACTIONS:
+        raise KeyError(f"unknown action {action_id!r}; known: {sorted(KNOWN_ACTIONS)}")
     if normal_value is None:
         normal_value = 2.0 * float(it.uln) if it.uln else float(it.healthy_range[1])
-    active = [e for e in patient.exposures if e.stop_day is None or e.stop_day > now]
-    if not active:
-        return TreatmentDecision("not_applicable", None, {}, float("nan"), 0.0, {}, cost_of_stopping_days, "当前没有在用的可疑药物，停药这个动作不适用", outcome_item, 0)
-    stop = Policy("stop_now", (Action(STOP_DRUG, now),))
+    base0 = dict(expected_days_to_normal={}, p_stop_better=float("nan"), mean_benefit_days=0.0, benefit_by_story={}, cost_of_stopping_days=cost_of_stopping_days, outcome_item=outcome_item, n_draws=0, action_id=action_id)
+    if action_id == STOP_DRUG:
+        active = [e for e in patient.exposures if e.stop_day is None or e.stop_day > now]
+        if not active:
+            return TreatmentDecision("not_applicable", None, reason_cn="当前没有在用的可疑药物，停药这个动作不适用", **base0)
+    elif any(a.action_id == action_id for a in patient.actions):
+        return TreatmentDecision("not_applicable", None, reason_cn=f"动作 {action_id} 已经做过", **base0)
+    elif not any(action_id in s.relieving_actions for s in stories.values()):
+        return TreatmentDecision("not_applicable", None, reason_cn=f"名单里没有故事把 {action_id} 列为解除动作", **base0)
+    stop = Policy("stop_now", (Action(action_id, now),))
     draws = _sample_joint(post, n_draws, rng)
     days = {"stop_now": [], "natural": []}
     benefit = []
@@ -78,18 +89,19 @@ def decide_treatment(stories: dict[str, Story], vocab: Vocab, patient: Patient, 
     p_same = float(np.mean(np.abs(arr) < 0.5))
     exp_days = {k: float(np.mean(v)) for k, v in days.items()}
     bbs = {k: float(np.mean(v)) for k, v in by_story.items()}
-    base = dict(expected_days_to_normal=exp_days, p_stop_better=p_better, mean_benefit_days=mean_b, benefit_by_story=bbs, cost_of_stopping_days=cost_of_stopping_days, outcome_item=outcome_item, n_draws=n_draws)
+    base = dict(expected_days_to_normal=exp_days, p_stop_better=p_better, mean_benefit_days=mean_b, benefit_by_story=bbs, cost_of_stopping_days=cost_of_stopping_days, outcome_item=outcome_item, n_draws=n_draws, action_id=action_id)
+    verb = "停药" if action_id == STOP_DRUG else f"做 {action_id}"
     if post.verdict == "expand_list":
         return TreatmentDecision("abstain_expand_list", None, reason_cn="名单里的故事都解释不了数据；在扩名单之前不对治疗下结论（数字只是名单内的假设推演）", **base)
     if p_same >= 0.8:
-        return TreatmentDecision("equivalent", None, reason_cn=f"在当前后验下停药与否对 {outcome_item} 恢复几乎没有差别", **base)
+        return TreatmentDecision("equivalent", None, reason_cn=f"在当前后验下{verb}与否对 {outcome_item} 恢复几乎没有差别", **base)
     if mean_b - cost_of_stopping_days > 0 and p_better >= 0.8:
-        return TreatmentDecision("select_stop", STOP_DRUG, reason_cn=f"停药平均提前 {mean_b:.1f} 天恢复，{p_better:.0%} 的后验样本里收益超过代价", **base)
+        return TreatmentDecision("select_stop", action_id, reason_cn=f"{verb}平均提前 {mean_b:.1f} 天恢复，{p_better:.0%} 的后验样本里收益超过代价", **base)
     if mean_b - cost_of_stopping_days < 0 and (1 - p_better) >= 0.8:
-        return TreatmentDecision("select_continue", "continue", reason_cn="停药的预期收益抵不过声明的代价", **base)
+        return TreatmentDecision("select_continue", "continue", reason_cn=f"{verb}的预期收益抵不过声明的代价", **base)
     signs = {k: (v > 0.5) for k, v in bbs.items()}
     if len(set(signs.values())) > 1:
-        return TreatmentDecision("abstain_split", None, reason_cn="停不停药的答案取决于到底是哪个故事，而后验还没分清；先做能区分故事的检查", **base)
+        return TreatmentDecision("abstain_split", None, reason_cn=f"{verb}不{verb[0]}的答案取决于到底是哪个故事，而后验还没分清；先做能区分故事的检查", **base)
     return TreatmentDecision("abstain_split", None, reason_cn="收益与代价接近，且不稳健", **base)
 
 

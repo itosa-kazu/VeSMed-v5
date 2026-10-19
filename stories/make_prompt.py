@@ -39,7 +39,9 @@ Every vocabulary item must be answered: either it appears in `readouts` (the dis
 - `persistent_lesion`: driven by a lesion/process that persists until relieved by an action (obstruction, abscess, ongoing infection). Active from `onset_window_days` (relative to presentation; negative = before) until a relieving action.
 - `self_limited`: switches on, stays on for `plateau_days`, then resolves on its own.
 
-Relieving actions the engine knows: `stop_suspected_drug`, `ercp_biliary_drainage`. Use `[]` if neither applies.
+Relieving actions the engine knows (use these ids only; `[]` if none applies):
+
+{actions}
 
 ## Timing (population ranges, every value `[low, high]`, days)
 
@@ -80,6 +82,7 @@ Rules:
   "story_id": "{story_id}",
   "name_en": "{disease}",
   "name_ja": "{disease_ja}",
+  "parent": {parent_json},
   "vocab_version": "{vocab_version}",
   "distilled_from": "disease name only; vocab/core_vocab.json {vocab_version}; {date}",
   "driver": "exposure | persistent_lesion | self_limited",
@@ -107,8 +110,12 @@ Name every disease, drug, and finding in the report in English and 日本語 (ne
 """
 
 
-def render(story_id: str, disease: str, disease_ja: str, out_json: str, date: str = "2026-10-18") -> str:
+def render(story_id: str, disease: str, disease_ja: str, out_json: str, date: str = "2026-10-18", parent: str | None = None) -> str:
+    from engine.schema import KNOWN_ACTIONS  # noqa: E402
+
     v = load_vocab()
+    actions = "\n".join(f"- `{k}`: {desc}" for k, desc in KNOWN_ACTIONS.items())
+    parent_json = f'"{parent}"' if parent else "null"
     rows = []
     for cat, items in v.by_category().items():
         rows.append(f"\n### {cat}")
@@ -120,7 +127,7 @@ def render(story_id: str, disease: str, disease_ja: str, out_json: str, date: st
             parent = f" [child of {it.parent}]" if it.parent else ""
             ja = f" / {it.name_ja}" if it.name_ja else ""
             rows.append(f"- `{it.id}` | {it.kind} | {it.unit or '-'} | {h} | {it.name_en}{ja}{parent}")
-    return TEMPLATE.format(disease=disease, disease_ja=disease_ja, story_id=story_id, out_json=out_json, vocab_version=v.version, n_items=len(v.items), table="\n".join(rows), date=date)
+    return TEMPLATE.format(disease=disease, disease_ja=disease_ja, story_id=story_id, out_json=out_json, vocab_version=v.version, n_items=len(v.items), table="\n".join(rows), date=date, actions=actions, parent_json=parent_json)
 
 
 def main():
@@ -128,12 +135,14 @@ def main():
     ap.add_argument("story_id")
     ap.add_argument("disease", help="English disease name")
     ap.add_argument("disease_ja", help="日本語病名")
+    ap.add_argument("--parent", default=None, help="父病名组 id（stories/tree.json 里的 key），叶子故事才给")
+    ap.add_argument("--date", default="2026-10-19")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
     out_md = Path(args.out) if args.out else ROOT / "stories" / "prompts" / f"{args.story_id}.md"
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_json = f"stories/{args.story_id}.json"
-    out_md.write_text(render(args.story_id, args.disease, args.disease_ja, out_json), encoding="utf-8")
+    out_md.write_text(render(args.story_id, args.disease, args.disease_ja, out_json, date=args.date, parent=args.parent), encoding="utf-8")
     print(out_md)
 
 
