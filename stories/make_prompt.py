@@ -1,8 +1,9 @@
 """生成"只给病名"的故事蒸馏 prompt。
 
-用法：python stories/make_prompt.py <story_id> "<Disease name>" [--out stories/prompts/<story_id>.md]
+用法：python stories/make_prompt.py <story_id> "<English disease name>" "<日本語病名>" [--out stories/prompts/<story_id>.md]
 
-prompt 里唯一的医学输入是病名。其余全是工程约束：词表、schema、驱动力定义、答全卷规则、校验命令。
+prompt 里唯一的医学输入是病名（英文 + 日文，两个都必须给）。其余全是工程约束：词表、schema、驱动力定义、答全卷规则、校验命令。
+词表每一项同时显示英文名和日文名。
 """
 from __future__ import annotations
 
@@ -15,10 +16,10 @@ sys.path.insert(0, str(ROOT))
 
 from vocab.vocab import load_vocab  # noqa: E402
 
-TEMPLATE = """# Story distillation: {disease}
+TEMPLATE = """# Story distillation: {disease} / {disease_ja}
 
 You are distilling the natural history of ONE disease into a "story" JSON for a diagnostic generator.
-The only medical input you receive is the disease name above. Use your own clinical knowledge.
+The only medical input you receive is the disease name above (English / 日本語). Use your own clinical knowledge.
 Do not read any case files, other story files, or disease distillations in the repository; do not search the web.
 
 Write the result to `{out_json}` and nothing else. Then validate it with the command at the end and fix every error.
@@ -78,7 +79,7 @@ Rules:
 {{
   "story_id": "{story_id}",
   "name_en": "{disease}",
-  "name_ja": "<Japanese disease name>",
+  "name_ja": "{disease_ja}",
   "vocab_version": "{vocab_version}",
   "distilled_from": "disease name only; vocab/core_vocab.json {vocab_version}; {date}",
   "driver": "exposure | persistent_lesion | self_limited",
@@ -91,7 +92,7 @@ Rules:
 
 ## Vocabulary ({vocab_version}; {n_items} items)
 
-Columns: id | kind | unit | healthy range or healthy prevalence | name
+Columns: id | kind | unit | healthy range or healthy prevalence | English name / 日本語名
 
 {table}
 
@@ -102,10 +103,11 @@ python -c "from vocab.vocab import load_vocab; from engine.schema import load_st
 ```
 
 Final report: driver chosen, number of readouts, the 10 items you consider most discriminating for this disease, and anything you were unsure about.
+Name every disease, drug, and finding in the report in English and 日本語 (never in Chinese).
 """
 
 
-def render(story_id: str, disease: str, out_json: str, date: str = "2026-10-18") -> str:
+def render(story_id: str, disease: str, disease_ja: str, out_json: str, date: str = "2026-10-18") -> str:
     v = load_vocab()
     rows = []
     for cat, items in v.by_category().items():
@@ -116,20 +118,22 @@ def render(story_id: str, disease: str, out_json: str, date: str = "2026-10-18")
             else:
                 h = f"{it.healthy_range[0]:g}-{it.healthy_range[1]:g}" + (f" (ULN {it.uln:g})" if it.uln is not None else "") + (f" (LLN {it.lln:g})" if it.lln is not None else "")
             parent = f" [child of {it.parent}]" if it.parent else ""
-            rows.append(f"- `{it.id}` | {it.kind} | {it.unit or '-'} | {h} | {it.name_en}{parent}")
-    return TEMPLATE.format(disease=disease, story_id=story_id, out_json=out_json, vocab_version=v.version, n_items=len(v.items), table="\n".join(rows), date=date)
+            ja = f" / {it.name_ja}" if it.name_ja else ""
+            rows.append(f"- `{it.id}` | {it.kind} | {it.unit or '-'} | {h} | {it.name_en}{ja}{parent}")
+    return TEMPLATE.format(disease=disease, disease_ja=disease_ja, story_id=story_id, out_json=out_json, vocab_version=v.version, n_items=len(v.items), table="\n".join(rows), date=date)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("story_id")
-    ap.add_argument("disease")
+    ap.add_argument("disease", help="English disease name")
+    ap.add_argument("disease_ja", help="日本語病名")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
     out_md = Path(args.out) if args.out else ROOT / "stories" / "prompts" / f"{args.story_id}.md"
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_json = f"stories/{args.story_id}.json"
-    out_md.write_text(render(args.story_id, args.disease, out_json), encoding="utf-8")
+    out_md.write_text(render(args.story_id, args.disease, args.disease_ja, out_json), encoding="utf-8")
     print(out_md)
 
 

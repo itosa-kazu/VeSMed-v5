@@ -4,8 +4,9 @@
 
 ## 语言与产物
 
-- 与用户交流用中文。
-- 向用户展示故事 / 疾病候选时，必须同时给 **日本語病名 + English name + story_id**。
+- 与用户交流用中文，但**所有医学名词（病名、亚型名、药名、检查名、所见名）一律写日本語 + English，不写中文译名**。用户读医学主要靠日文，中文医学译名看不懂。
+- 向用户展示故事 / 疾病候选时，必须同时给 **日本語病名 + English name + story_id**。结果表、失败分类、提交信息里的病名、药名同样如此。
+- 蒸馏 prompt 的病名用英文 + 日文（`make_prompt.py <id> "<English>" "<日本語>"`），词表每项同时显示英日名；故事 JSON 的 `name_ja` 与 `name_en` 都必填；蒸馏 / 结构化 agent 的汇报里医学名词用英日双语。
 - 医学病例必须来自真实文献，优先 PMC / Europe PMC 开放获取病例报告，记录 PMCID / PMID / URL / 许可。不用 synthetic case。
 - 派 subagent 时默认 `model: opus`（省 token）；做医学蒸馏、病例结构化、审查的 agent 用 `effort: xhigh`。
 
@@ -75,7 +76,7 @@ distillations/          旧 184 叶 atlas：参数矿，不再是产品；v5_joi
 
 ```powershell
 python vocab/vocab.py --coverage                 # 校验词表，报告病例覆盖率
-python stories/make_prompt.py <id> "<Disease>"   # 生成只给病名的蒸馏 prompt
+python stories/make_prompt.py <id> "<English name>" "<日本語病名>"   # 生成只给病名的蒸馏 prompt
 python -m engine.run_case <case.json> [--residuals]
 python -m engine.run_batch "research/liver_slice/cases/*.json"
 python -m pytest tests/engine tests/liver_slice -q   # 需要 pytest；默认 python 只有 numpy
