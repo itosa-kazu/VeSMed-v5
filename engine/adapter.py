@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from vocab.vocab import Vocab
@@ -44,6 +45,21 @@ RANKABLE_SECTIONS = (
 POSITIVE_WORDS = {"present", "positive", "yes", "true", "detected", "abnormal", "elevated", "high", "high_grade_fever", "low_grade_fever", "reduced", "decreased", "increased"}
 NEGATIVE_WORDS = {"absent", "negative", "no", "false", "not_detected", "normal", "none", "afebrile", "unremarkable"}
 GRADE_STRINGS = {"negative": 0.0, "neg": 0.0, "trace": 0.5, "1+": 1.0, "2+": 2.0, "3+": 3.0, "4+": 4.0, "+": 1.0, "++": 2.0, "+++": 3.0, "++++": 4.0}
+# 连续项的定性"低"：按低于 LLN 的截断区间计分（"decreased" 在 POSITIVE_WORDS 里是给二值项用的，如 decreased breath sounds = present）
+LOW_WORDS = {"low", "reduced", "decreased", "depressed", "diminished", "below_normal", "subnormal"}
+# 连续项的截断数值字符串：">300"、"<0.5"、"≥ 2"、"<=10"
+_CENSOR_RE = re.compile(r"^\s*(>=|<=|>|<|≥|≤)\s*([0-9]*\.?[0-9]+)\s*$")
+
+
+def _censored_number(value) -> tuple[str, float] | None:
+    """'>300' → ('above', 300.0)；'<0.5' → ('below', 0.5)；其他 → None。"""
+    if not isinstance(value, str):
+        return None
+    m = _CENSOR_RE.match(value)
+    if not m:
+        return None
+    rule = "above" if m.group(1) in (">", ">=", "≥") else "below"
+    return rule, float(m.group(2))
 
 
 def _records(item, section):
@@ -143,8 +159,21 @@ def load_case(path: str | Path, vocab: Vocab, exposures: tuple[Exposure, ...] = 
                     if isinstance(value, str) and (it.unit or "").startswith("grade_") and value.strip().lower() in GRADE_STRINGS:
                         value = GRADE_STRINGS[value.strip().lower()]
                     if not isinstance(value, (int, float)) or isinstance(value, bool):
+                        cen = _censored_number(value)
+                        if cen is not None:
+                            # ">300" / "<0.5"：只知道在阈值一侧，按截断区间计分（阈值先换算单位）
+                            if (target, d) not in numeric_seen:
+                                obs.append(Observation(target, d, None, censor=(cen[0], vocab.convert(target, cen[1], unit)), source_text=src))
+                            continue
+                        word = value.strip().lower().replace(" ", "_") if isinstance(value, str) else ""
                         q = _qual(value)
-                        if q is not None:
+                        if word in LOW_WORDS:
+                            # 连续项的"低"：低于 LLN；没有 LLN 的项（如 CRP）说"低"没有意义，跳过
+                            if it.lln is not None:
+                                pending_flags.append((f"__below__{target}", 1.0, d, src))
+                            else:
+                                warnings.append(f"{axis_id}: 定性'低'但该项无 LLN，跳过 {value!r}")
+                        elif q is not None:
                             # 连续项只有定性记录：按"高于/低于健康范围"的截断处理
                             if q == 1.0 and it.uln is not None:
                                 pending_flags.append((f"__above__{target}", 1.0, d, src))
@@ -168,6 +197,12 @@ def load_case(path: str | Path, vocab: Vocab, exposures: tuple[Exposure, ...] = 
             if (target, d) in numeric_seen:
                 continue
             obs.append(Observation(target, d, None, censor=("above", float(vocab.items[target].uln)), source_text=src))
+            continue
+        if flag.startswith("__below__"):
+            target = flag[len("__below__") :]
+            if (target, d) in numeric_seen:
+                continue
+            obs.append(Observation(target, d, None, censor=("below", float(vocab.items[target].lln)), source_text=src))
             continue
         if flag.startswith("__within__"):
             continue  # "正常"的定性记录：信息弱，先不计分
