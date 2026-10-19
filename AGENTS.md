@@ -20,11 +20,20 @@
 
 ```text
 vocab/core_vocab.json   封闭词表 v0.1（277 项），先于任何故事冻结；修订只能追加
-stories/<id>.json       故事：一个病怎么让词表每一项随时间动；只凭病名蒸馏；必须答全卷
-engine/                 生成器：曲线 ↔ 观察 → 后验 → 停药 / 下一项检查
+stories/<id>.json       故事（叶）：一个病怎么让词表每一项随时间动；只凭病名蒸馏；必须答全卷
+stories/tree.json       父病名（组）：叶子用 parent 指到这里；父层后验 = 组内叶子之和
+stories/subtypes/       每个家族的分型记录：哪些分成叶、哪些是叶内模式、哪些没分及为什么
+stories/ROSTER.md       常见危重病名单：先做 common critical，按家族推进
+engine/                 生成器：曲线 ↔ 观察 → 后验（叶层 + 父层）→ 动作 / 下一项检查
 research/liver_slice/   2026-08 的原型（已封存）与肝病真实病例
 distillations/          旧 184 叶 atlas：参数矿，不再是产品；v5_joint_sde_case_test.py 封存为对照组，不再修改
 ```
+
+**优先级（用户 2026-10-19）：先把常见且危重的病做掉、做好，再做少见病。** 病例报告天然偏向罕见病，收常见病病例时必须要求典型表现（见 `stories/ROSTER.md`）。
+
+**亚型怎么分（树）**：故事是叶，大病名是组。只有轨迹走法不同、且词表看得见差别的表型才分成叶；不按病原体分；驱动力和解除动作相同、只是哪几项动不同的变体是叶内模式，不是叶；合并症不是叶；宿主背景改先验不改叶。判决按层报：叶层 split 而父层 identified = "病定了、亚型没定"，治疗若两叶动作相同就在父层下决定。分型由只拿父病名的 agent 提议，记录在 `stories/subtypes/`。
+
+**医生动作**：`engine/schema.py` 的 `KNOWN_ACTIONS` 是封闭列表（停药、ERCP 引流、抗菌薬开始、ソースコントロール引流、胆嚢摘出/引流、尿路閉塞解除、抗ウイルス薬、弁手術）。故事的 `relieving_actions` 和病例的 `actions` 都只能用这些 id；加新动作先加这里。
 
 五个对象的说法保留：病人 = 球，病 = 山坡低洼，治疗 = 推球的手，risk factor = 球的属性，噪声 = 风。落地方式变了：
 
@@ -45,7 +54,7 @@ distillations/          旧 184 叶 atlas：参数矿，不再是产品；v5_joi
 
 ## 故事蒸馏规则
 
-- 给 LLM 的医学输入只有病名（`stories/make_prompt.py <story_id> "<Disease name>"`）。不给病例、不给 mimic、不给它该考虑什么。
+- 给 LLM 的医学输入只有病名（`stories/make_prompt.py <story_id> "<English>" "<日本語>" [--parent <group>]`）。不给病例、不给 mimic、不给它该考虑什么。
 - 一个故事一个 agent，写入范围只有 `stories/<id>.json`。蒸馏 agent 不得读任何病例、其他故事、旧 distillation。
 - 第一层按病名分故事；教科书上稳定的临床表型可以分开蒸（如免疫过敏型 DILI 与迟发特异质型 DILI），但不能把病例里看到的限定词塞进病名。
 - 不写 `first_line` / `preferred` / 任何治疗偏好标签。
@@ -77,8 +86,8 @@ distillations/          旧 184 叶 atlas：参数矿，不再是产品；v5_joi
 ```powershell
 python vocab/vocab.py --coverage                 # 校验词表，报告病例覆盖率
 python stories/make_prompt.py <id> "<English name>" "<日本語病名>"   # 生成只给病名的蒸馏 prompt
-python -m engine.run_case <case.json> [--residuals]
-python -m engine.run_batch "research/liver_slice/cases/*.json"
+python -m engine.run_case <case.json> [--residuals] [--action start_antibiotics --outcome-item c_reactive_protein]
+python -m engine.run_batch "research/liver_slice/cases/*.json"   # 每份一行：叶层判决、父层判决、前三名
 python -m pytest tests/engine tests/liver_slice -q   # 需要 pytest；默认 python 只有 numpy
 ```
 
