@@ -123,18 +123,18 @@ class Story:
                 raise ValueError(f"{self.story_id}: {a} is both relieving and partial")
             if not (0.0 <= f <= 1.0):
                 raise ValueError(f"{self.story_id}: partial_actions[{a}] must be in [0,1], got {f}")
-
-    def partial_factor(self, action_id: str) -> float | None:
-        for a, f in self.partial_actions:
-            if a == action_id:
-                return f
-        return None
         if self.driver == "exposure" and self.onset_lag_days is None:
             raise ValueError(f"{self.story_id}: exposure story needs timing.onset_lag_days")
         if self.driver != "exposure" and self.onset_window_days is None:
             raise ValueError(f"{self.story_id}: {self.driver} story needs timing.onset_window_days")
         if self.driver == "self_limited" and self.plateau_days is None:
             raise ValueError(f"{self.story_id}: self_limited story needs timing.plateau_days")
+
+    def partial_factor(self, action_id: str) -> float | None:
+        for a, f in self.partial_actions:
+            if a == action_id:
+                return f
+        return None
 
     # 空格网格（引擎生成；故事只给范围）
     def onset_grid(self) -> tuple[float, ...]:
