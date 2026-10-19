@@ -17,7 +17,10 @@ STOP_DRUG = "stop_suspected_drug"
 KNOWN_ACTIONS: dict[str, str] = {
     "stop_suspected_drug": "被疑薬の中止 / stop the suspected drug",
     "ercp_biliary_drainage": "ERCP・胆道ドレナージ / ERCP or biliary drainage",
-    "start_antibiotics": "有効な抗菌薬の開始 / start effective antibiotics",
+    "start_antibiotics": "抗菌薬の開始・種類不明または有効と判明 / start antibiotics (class not named, or known to be effective for this disease)",
+    "start_betalactam_antibiotics": "β-ラクタム系薬の開始 / start a beta-lactam (penicillin, cephalosporin, carbapenem)",
+    "start_atypical_coverage": "マクロライド・テトラサイクリン・キノロン系薬の開始 / start a macrolide, tetracycline or fluoroquinolone (atypical coverage)",
+    "start_anti_pneumocystis_therapy": "ST合剤の開始 / start sulfamethoxazole-trimethoprim",
     "source_control_drainage": "膿瘍・膿胸・膿腎などのドレナージ / drainage or surgical source control",
     "cholecystectomy_or_gallbladder_drainage": "胆嚢摘出・胆嚢ドレナージ / cholecystectomy or gallbladder drainage",
     "urinary_obstruction_relief": "尿路閉塞の解除（ステント・腎瘻） / relief of urinary obstruction",
@@ -103,6 +106,9 @@ class Story:
     source: str = ""
     path: str = ""
     parent: str | None = None  # 树：同一父病名下的叶子共用这个 id；没有父的叶子自成一组
+    # 只压一部分的动作：{action_id: 动作之后驱动力还剩的比例}（0 = 完全解除，等于 relieving_actions；1 = 没用）。
+    # 例：急性胆管炎 抗菌薬 0.5（真正解除靠 ERCP）；非定型肺炎 マクロライド 0.3（自限期提前结束）。
+    partial_actions: tuple[tuple[str, float], ...] = ()
 
     def __post_init__(self) -> None:
         if self.driver not in DRIVERS:
@@ -110,6 +116,19 @@ class Story:
         bad = [a for a in self.relieving_actions if a not in KNOWN_ACTIONS]
         if bad:
             raise ValueError(f"{self.story_id}: relieving_actions {bad} not in KNOWN_ACTIONS {sorted(KNOWN_ACTIONS)}")
+        for a, f in self.partial_actions:
+            if a not in KNOWN_ACTIONS:
+                raise ValueError(f"{self.story_id}: partial_actions {a!r} not in KNOWN_ACTIONS {sorted(KNOWN_ACTIONS)}")
+            if a in self.relieving_actions:
+                raise ValueError(f"{self.story_id}: {a} is both relieving and partial")
+            if not (0.0 <= f <= 1.0):
+                raise ValueError(f"{self.story_id}: partial_actions[{a}] must be in [0,1], got {f}")
+
+    def partial_factor(self, action_id: str) -> float | None:
+        for a, f in self.partial_actions:
+            if a == action_id:
+                return f
+        return None
         if self.driver == "exposure" and self.onset_lag_days is None:
             raise ValueError(f"{self.story_id}: exposure story needs timing.onset_lag_days")
         if self.driver != "exposure" and self.onset_window_days is None:
@@ -192,6 +211,7 @@ def load_story(path: str | Path, vocab: Vocab) -> Story:
         carryover_after_stop_days=_rng(t["carryover_after_stop_days"], "timing.carryover") if t.get("carryover_after_stop_days") is not None else None,
         plateau_days=_rng(t["plateau_days"], "timing.plateau_days") if t.get("plateau_days") is not None else None,
         relieving_actions=tuple(raw.get("relieving_actions") or ()),
+        partial_actions=tuple((str(k), float(v)) for k, v in (raw.get("partial_actions") or {}).items()),
         severity_grid=tuple(raw.get("severity_grid") or SEVERITY_GRID),
         source=raw.get("distilled_from", ""),
         path=str(path),

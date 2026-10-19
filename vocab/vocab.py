@@ -275,6 +275,7 @@ if __name__ == "__main__":
     ap.add_argument("--path", default=str(DEFAULT_PATH))
     ap.add_argument("--coverage", action="store_true", help="对全部病例算覆盖率")
     ap.add_argument("--show-miss", type=int, default=0, help="打印前 N 份盲测病例漏掉的 axis_id")
+    ap.add_argument("--cases", default=None, help="只对这个 glob 的病例算覆盖率并逐份打印漏掉的 axis_id（如 research/infection_family/cases/*.json）")
     args = ap.parse_args()
     v = load_vocab(args.path)
     probs = validate(v)
@@ -287,6 +288,12 @@ if __name__ == "__main__":
             print("  -", p)
     else:
         print("validation: OK")
+    if args.cases:
+        paths = [Path(p) for p in sorted(glob.glob(args.cases))]
+        rep = coverage_report(v, paths)
+        print(f"coverage {args.cases}: n={rep['n_cases']} mean={rep['mean']} median={rep['median']} min={rep['min']}")
+        for r in rep["rows"]:
+            print(f"  {r['case']}: {r['n_hit']}/{r['n_axes']} miss={r['miss']}")
     if args.coverage:
         for label, g in (("blind", "research/blind_vs_llm/cases/v5_case_*.json"), ("dev", "distillations/cases/v5_case_*.json")):
             paths = [Path(p) for p in sorted(glob.glob(str(ROOT / g)))]

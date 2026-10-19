@@ -39,16 +39,23 @@ Every vocabulary item must be answered: either it appears in `readouts` (the dis
 - `persistent_lesion`: driven by a lesion/process that persists until relieved by an action (obstruction, abscess, ongoing infection). Active from `onset_window_days` (relative to presentation; negative = before) until a relieving action.
 - `self_limited`: switches on, stays on for `plateau_days`, then resolves on its own.
 
-Relieving actions the engine knows (use these ids only; `[]` if none applies):
+Actions the engine knows (use these ids only):
 
 {actions}
+
+Two ways an action can enter a story:
+- `relieving_actions`: a list of action ids that switch the driver OFF (e.g. biliary drainage for cholangitis, debridement for necrotizing infection, effective antibiotics for a bacterial infection that antibiotics alone cure). `[]` if none.
+- `partial_actions`: an object `{{"<action_id>": <fraction of the drive that REMAINS after the action>}}` for actions that only damp the disease (e.g. antibiotics in cholangitis before drainage, macrolides shortening a self-limited atypical pneumonia). 0.0 would equal full relief, 1.0 means no effect; use values in between. Omit or `{{}}` if none.
+An action may appear in only one of the two.
 
 ## Timing (population ranges, every value `[low, high]`, days)
 
 - `onset_lag_days` (exposure only) or `onset_window_days` (other drivers; e.g. `[-21, 0]` = started up to three weeks before presentation)
-- `rise_days`: time constant for an item to climb once the driver is on (default for all items; per-item `rise_scale` multiplies it)
-- `recovery_half_life_days`: half-life of recovery once the driver is off (per-item `decay_scale` multiplies it)
+- `rise_days`: days from driver-on until an item reaches most of its peak (default for all items; per-item `rise_scale` multiplies it)
+- `recovery_half_life_days`: days for the abnormality to halve once the driver is off (per-item `decay_scale` multiplies it)
 - `carryover_after_stop_days` (exposure only), `plateau_days` (self_limited only)
+
+Real courses vary several-fold between patients, so give WIDE ranges (the engine fits one value per patient inside your range). A range that is too narrow makes the story reject real patients; a range that is too wide only costs a little discrimination.
 
 ## Readouts (one entry per affected vocabulary item)
 
@@ -88,6 +95,7 @@ Rules:
   "driver": "exposure | persistent_lesion | self_limited",
   "timing": {{ ... }},
   "relieving_actions": [ ... ],
+  "partial_actions": {{ ... }},
   "readouts": {{ ... }},
   "unaffected": [ ... ]
 }}

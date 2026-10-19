@@ -45,7 +45,8 @@ These diseases are common and dangerous; the generator must first work on their 
   ],
   "observations": [
     {"axis_id": "body_temperature", "value": 39.4, "unit": "C", "day": 0, "source_text_value": "..."},
-    {"axis_id": "productive_cough", "value": 1, "day": 0, "source_text_value": "..."},
+    {"axis_id": "cough", "value": 1, "day": 0, "source_text_value": "..."},
+    {"axis_id": "purulent_sputum", "value": 1, "day": 0, "source_text_value": "..."},
     {"axis_id": "neck_stiffness", "value": 0, "day": 0, "source_text_value": "no meningeal signs"}
   ],
   "imaging": [
@@ -72,7 +73,8 @@ Rules:
 - Continuous items: numeric `value` with the article's `unit`; keep the original unit (the engine converts the units it knows; if the unit is unusual, say so in `quality_warnings`). If only a qualitative statement exists ("leukocytosis", "elevated CRP"), record `"value": "elevated"` and the quote; do not invent numbers.
 - Vitals, symptoms, physical signs, bedside tests, labs and imaging at presentation and during the course go in `lab_trajectories` (serial numeric labs), `observations` (everything else, one record per finding per day), `imaging` (one record per imaging finding per day, positive and negative).
 - Culture species, PCR, serology, antigen tests that confirm the diagnosis, pathology, and the response to treatment go in `confirmatory_evidence` / `treatment_and_outcome` (not scored). Gram stain, urine dipstick, CSF cell counts, procalcitonin at presentation are ordinary findings and ARE scored (use their vocabulary ids).
-- `actions[].action_id` must be one of `KNOWN_ACTIONS` in `engine/schema.py` (`start_antibiotics`, `source_control_drainage`, `ercp_biliary_drainage`, `cholecystectomy_or_gallbladder_drainage`, `urinary_obstruction_relief`, `start_antivirals`, `valve_surgery`, `stop_suspected_drug`). Record every one that happened, with its day.
+- `actions[].action_id` must be one of `KNOWN_ACTIONS` in `engine/schema.py` (`start_antibiotics`, `start_betalactam_antibiotics`, `start_atypical_coverage`, `start_anti_pneumocystis_therapy`, `source_control_drainage`, `ercp_biliary_drainage`, `cholecystectomy_or_gallbladder_drainage`, `urinary_obstruction_relief`, `start_antivirals`, `valve_surgery`, `stop_suspected_drug`). Record every one that happened, with its day.
+- Antibiotics: record what the doctors did, not what turned out to work. When the article names the agent, use the class id: `start_betalactam_antibiotics` (penicillins, cephalosporins, carbapenems), `start_atypical_coverage` (macrolide / tetracycline / fluoroquinolone), `start_anti_pneumocystis_therapy` (sulfamethoxazole-trimethoprim). Use plain `start_antibiotics` only when the article does not name the class. A switch of agents is a second action record on its own day (e.g. ceftriaxone day 0 = `start_betalactam_antibiotics`; azithromycin added day 3 = `start_atypical_coverage`). Put the agent name and dose in `source_text_value`.
 - `exposures` = drugs/toxins relevant as a driver (usually empty for infections; fill it if the article blames a drug).
 - Keep `source_text_value` quotes short but verbatim. Do not alter evidence to make the case look cleaner.
 

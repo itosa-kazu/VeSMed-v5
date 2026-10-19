@@ -16,9 +16,9 @@ import pytest
 
 from engine.adapter import load_case
 from engine.decide import decide_treatment, rank_next_tests
-from engine.generator import free_grid, sample_observations
+from engine.generator import curves, free_grid, sample_observations
 from engine.posterior import fit_story, posterior
-from engine.schema import Exposure, Observation, Patient, load_story
+from engine.schema import Action, Exposure, Observation, Patient, load_story
 from vocab.vocab import load_vocab, validate
 
 MINI_VOCAB = {
@@ -318,3 +318,24 @@ def test_unknown_relieving_action_rejected(env, tmp_path):
     p.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="KNOWN_ACTIONS"):
         load_story(p, vocab)
+
+
+def test_partial_action_damps_the_driver(env, tmp_path):
+    vocab, stories, _ = env
+    raw = dict(OBSTRUCTION)
+    raw["story_id"] = "obstruction_partial"
+    raw["partial_actions"] = {"start_antibiotics": 0.4}
+    p = tmp_path / "obstruction_partial.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    s = load_story(p, vocab)
+    free = {"onset_day": -3.0, "recovery_half_life_days": 4.0, "severity": 1.0}
+    base = Patient("x", (), (), (), now_day=10.0)
+    treated = Patient("x", (), (), (Action("start_antibiotics", 0.0),), now_day=10.0)
+    day = np.array([8.0])
+    z0 = float(curves(s, vocab, base, free, t1=10.0).at_z("serum_alkaline_phosphatase", day)[0])
+    z1 = float(curves(s, vocab, treated, free, t1=10.0).at_z("serum_alkaline_phosphatase", day)[0])
+    assert 0 < z1 < z0, (z0, z1)
+    # 完全解除（ERCP）比部分解除压得更低
+    relieved = Patient("x", (), (), (Action("ercp_biliary_drainage", 0.0),), now_day=10.0)
+    z2 = float(curves(s, vocab, relieved, free, t1=10.0).at_z("serum_alkaline_phosphatase", day)[0])
+    assert z2 < z1

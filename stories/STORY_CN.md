@@ -47,6 +47,12 @@
 - `persistent_lesion`：由持续病灶驱动（梗阻、脓肿、持续感染）。从 `onset_window_days` 内的某天起一直在，直到 `relieving_actions` 里的动作发生。
 - `self_limited`：自限。起病后持续 `plateau_days`，然后自行恢复。
 
+### 动作（推球的手）
+
+- `relieving_actions`：把驱动力完全关掉的动作 id 列表（`engine/schema.py` 的 `KNOWN_ACTIONS`）。
+- `partial_actions`：只压一部分的动作，`{"start_antibiotics": 0.5}` 表示动作之后驱动力只剩一半（0 = 完全解除，1 = 没用）。例：急性胆管炎 / acute cholangitis 的抗菌薬在 ERCP 之前只压一部分；非定型肺炎 / atypical pneumonia 的マクロライド让自限期提前结束。同一个动作不能同时出现在两处。
+- 故事和病例用同一套动作 id；病例里记录的动作日期是驱动力的输入。
+
 ### timing（人群范围，全是 `[low, high]`）
 
 - `onset_lag_days`（exposure）或 `onset_window_days`（其余；相对就诊日，负数 = 就诊前）

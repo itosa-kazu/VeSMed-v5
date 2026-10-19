@@ -92,6 +92,11 @@ def _drive(story: Story, patient: Patient, free: dict[str, float], t: np.ndarray
     elif story.driver == "self_limited":
         onset = free["onset_day"]
         a[(t >= onset) & (t < onset + story.plateau())] = 1.0
+    # 只压一部分的动作（抗菌薬 on 胆管炎、マクロライド on 非定型肺炎）：动作之后驱动力乘以剩余比例
+    for act in patient.actions:
+        f = story.partial_factor(act.action_id)
+        if f is not None:
+            a[t >= act.day] *= f
     return a
 
 
