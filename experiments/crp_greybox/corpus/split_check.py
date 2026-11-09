@@ -5,7 +5,7 @@
     python experiments/crp_greybox/corpus/split_check.py --sealed-root <封存目录 r1> [--sealed-root-r2 <封存目录 r2>] [--r1r2-root <封存目录 r1r2>]
 
 它从封存目录的 all/ 读全部病例（用 greybox/fixture.py 的读取器真加载），按分法重新分一遍，再逐项核对：
-仓库 corpus/practice/ 的文件与哈希、仓库 corpus/sealed_manifest.json（练习集、保留集计数、匿名 id、文件哈希、
+仓库 corpus/practice/（r1 的 26 例，三臂评估前冻结）与 corpus/practice_r2/（r2 的练习例）的文件与哈希、仓库 corpus/sealed_manifest.json（练习集、保留集计数、匿名 id、文件哈希、
 holdout_manifest.json 的哈希；r1 另核 v1 哈希 = 去掉入院时严重度两行后的文件）、封存目录 holdout/（r2 另有
 holdout_nobox/）的文件、r1r2 并集目录。任何一项对不上就以退出码 1 结束。
 分配全对之后再扫整个仓库（路径与内容），看保留集的 PMCID / PMID / J-STAGE 编号 / DOI 有没有出现在任何地方：
@@ -76,7 +76,11 @@ OVERLAP_RULINGS = {"r1": "known_overlap_r1", "r2": "known_overlap_r2"}  # 轮 �
 # 封存目录内的布局（目录本身只经命令行传入，代码里不写死路径）
 ALL_DIR, HOLDOUT_DIR, HOLDOUT_MANIFEST, SALT_FILE = "all", "holdout", "holdout_manifest.json", "salt.txt"
 HOLDOUT_NOBOX_DIR, HOLDOUT_MANIFEST_V1 = "holdout_nobox", "holdout_manifest_v1.json"
-PRACTICE_DIR = os.path.join(HERE, "practice")
+PRACTICE_DIR = os.path.join(HERE, "practice")  # r1 的 26 例；三臂评估前冻结
+# r2 的练习例（工头 2026-11-10 01:4x 裁定：A1 写手与 B 臂都是对 r1 26 例练习的，三臂评估前练习集不许变）
+PRACTICE_R2_DIR = os.path.join(HERE, "practice_r2")
+PRACTICE_R2_LOCATION = "corpus/practice_r2/"
+PRACTICE_R2_NOTE = "三臂评估前练习集冻结为 r1 26 例，r2 练习例从下一轮写手起用"
 SEALED_MANIFEST = os.path.join(HERE, "sealed_manifest.json")
 PRACTICE, HOLDOUT, NOBOX_SET = "practice", "holdout", "holdout_nobox"
 
@@ -243,12 +247,13 @@ def _read_manifest() -> dict:
         return json.load(fh)
 
 
-def _practice_on_disk() -> list:
-    return sorted(n[:-5] for n in os.listdir(PRACTICE_DIR) if n.endswith(".json"))
+def _practice_on_disk(practice_dir: str) -> list:
+    return sorted(n[:-5] if n.endswith(".json") else n for n in os.listdir(practice_dir))
 
 
-def _check_round(sealed_root: str, part: dict, salt: str, r1_v1: bool) -> tuple:
-    """一轮的核对（r1 用 manifest 顶层，r2 用 manifest["r2"]）。返回 (problems, cases, split)。"""
+def _check_round(sealed_root: str, part: dict, salt: str, r1_v1: bool, practice_dir: str) -> tuple:
+    """一轮的核对（r1 用 manifest 顶层、练习例在 practice/；r2 用 manifest["r2"]、练习例在 practice_r2/）。
+    返回 (problems, cases, split)。"""
     problems = []
     all_dir = os.path.join(sealed_root, ALL_DIR)
     cases = load_dir(all_dir)
@@ -263,7 +268,7 @@ def _check_round(sealed_root: str, part: dict, salt: str, r1_v1: bool) -> tuple:
         problems.append("practice case list in sealed_manifest differs from recomputed split")
     for cid in practice:
         h_all = file_sha256(os.path.join(all_dir, cid + ".json"))
-        p_path = os.path.join(PRACTICE_DIR, cid + ".json")
+        p_path = os.path.join(practice_dir, cid + ".json")
         entry = man_practice.get(cid, {})
         if not os.path.exists(p_path) or file_sha256(p_path) != h_all or entry.get("sha256") != h_all:
             problems.append(f"practice file hash mismatch: {cid}")
@@ -319,12 +324,12 @@ def check(sealed_root: str, staging_cases: str | None = None) -> tuple:
     problems = []
     if man["split_rule"] != SPLIT_RULE:
         problems.append("sealed_manifest split_rule differs from split_check.SPLIT_RULE")
-    p, cases, split = _check_round(sealed_root, man, read_salt(sealed_root), r1_v1=man.get("manifest_version") == 2)
+    p, cases, split = _check_round(sealed_root, man, read_salt(sealed_root), r1_v1=man.get("manifest_version") == 2,
+                                   practice_dir=PRACTICE_DIR)
     problems += p
-    r2_practice = sorted(e["case_id"] for e in man.get("r2", {}).get("practice", []))
     r1_practice = sorted(cid for cid, s in split.items() if s == PRACTICE)
-    if _practice_on_disk() != sorted(r1_practice + r2_practice):
-        problems.append("corpus/practice/ file list differs from r1 + r2 practice")
+    if _practice_on_disk(PRACTICE_DIR) != r1_practice:
+        problems.append("corpus/practice/ file list differs from the r1 practice (frozen at r1 until the three-arm evaluation)")
     if staging_cases is not None:
         all_dir = os.path.join(sealed_root, ALL_DIR)
         st = sorted(n for n in os.listdir(staging_cases) if n.endswith(".json"))
@@ -348,7 +353,12 @@ def check_r2(sealed_root_r2: str, sealed_root_r1: str) -> tuple:
     salt = read_salt(sealed_root_r2)
     if salt != read_salt(sealed_root_r1):
         problems.append("r2 salt.txt differs from the r1 salt (r2 reuses it)")
-    p, cases, split = _check_round(sealed_root_r2, part, salt, r1_v1=False)
+    p, cases, split = _check_round(sealed_root_r2, part, salt, r1_v1=False, practice_dir=PRACTICE_R2_DIR)
+    r2_practice = sorted(cid for cid, s in split.items() if s == PRACTICE)
+    if _practice_on_disk(PRACTICE_R2_DIR) != r2_practice:
+        problems.append("corpus/practice_r2/ file list differs from the r2 practice")
+    if part.get("practice_location") != PRACTICE_R2_LOCATION or part.get("practice_note") != PRACTICE_R2_NOTE:
+        problems.append("sealed_manifest r2 practice_location / practice_note differ from split_check")
     r1_ids = {n[:-5] for n in os.listdir(os.path.join(sealed_root_r1, ALL_DIR)) if n.endswith(".json")}
     if r1_ids & set(split):
         problems.append("a case id appears in both r1 and r2")

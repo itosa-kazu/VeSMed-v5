@@ -254,7 +254,7 @@
 
 修饰：トシリズマブ使用中 / on tocilizumab 练习 2（r1 1、r2 1）、保留 2（r2 的 2 例肺炎）、无盒 9；肝 修饰 r2 没有新例。
 
-**放在哪**：r2 练习 1 例追加在 `corpus/practice/`；仓库外 `vesmed_crp_sealed\r2\`（`all\` 15、`holdout\` 5、`holdout_nobox\` 9、`holdout_manifest.json`、`salt.txt`、`format_fixes.log`）；并集 `vesmed_crp_sealed\r1r2\`（`holdout\` 30 例复制件、`holdout_manifest.json` 带 r1 / r2 两份来源 manifest 的哈希）。仓库里 `sealed_manifest.json` 只多 `r2`、`r1r2`、`known_overlap_r1` 三段（计数、匿名 id、文件哈希、manifest 哈希），不含保留集的 PMCID、DOI、文件名或原文。
+**放在哪**：r2 练习 1 例（細菌性肺炎 / bacterial pneumonia，トシリズマブ使用中 / on tocilizumab）在 `corpus/practice_r2/`：00:10 封存时写进了 `corpus/practice/`，工头 2026-11-10 01:4x 裁"A1 写手与 B 臂都是对 26 例练习的，三臂评估前练习集冻结为 r1 26 例，r2 练习例从下一轮写手起用"，随即 `git mv` 到 `corpus/practice_r2/`（文件内容不变；`seal_r2.py` 的目标目录同步改成 practice_r2、脚本不重跑；`sealed_manifest.json` 的 r2 段加 `practice_location` 与 `practice_note`；`split_check` 复算 r2 分配时从 `practice_r2/` 读，r1 仍从 `practice/` 读）。`corpus/practice/` 恰 26 个文件，文件名与 main 上的 26 个逐一相同；仓库外 `vesmed_crp_sealed\r2\`（`all\` 15、`holdout\` 5、`holdout_nobox\` 9、`holdout_manifest.json`、`salt.txt`、`format_fixes.log`）；并集 `vesmed_crp_sealed\r1r2\`（`holdout\` 30 例复制件、`holdout_manifest.json` 带 r1 / r2 两份来源 manifest 的哈希）。仓库里 `sealed_manifest.json` 只多 `r2`、`r1r2`、`known_overlap_r1` 三段（计数、匿名 id、文件哈希、manifest 哈希），不含保留集的 PMCID、DOI、文件名或原文。
 
 **仓库里能查到的保留集例（重叠）：**
 - r1 的 6 例：工头 2026-11-09 20:4x 裁 (a)+(c)，原文："写手读取范围已限定在 experiments/crp_greybox/（任务书里写死、事后 grep 会话记录），结果里这 6 例单列（C 臂那位正在给 compare 加 --exclude-overlap）。split_check.py 把这项从'LEAK、退出码 2、待裁'改成'已裁 (a)+(c)、已知重叠 N 例、退出码 0'，仍只打计数不打例名。" 匿名 id 登记在 `sealed_manifest.json` 的 `known_overlap_r1`；`split_check` 只对这 6 例给退出码 0。

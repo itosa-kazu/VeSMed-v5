@@ -1,4 +1,4 @@
-"""封存 r2（只跑一次）：暂存 r2 的病例 → 练习例追加进仓库 corpus/practice/，保留集与无盒保留进仓库外的封存目录 r2，
+"""封存 r2（只跑一次）：暂存 r2 的病例 → 练习例进仓库 corpus/practice_r2/，保留集与无盒保留进仓库外的封存目录 r2，
 再建 r1 ∪ r2 保留集的并集目录 r1r2（复制件，带自己的 manifest 与两份来源 manifest 的哈希）。
 
     python experiments/crp_greybox/corpus/seal_r2.py --staging-cases <暂存 r2\\cases> --sealed-root-r1 <封存目录 r1>
@@ -8,6 +8,9 @@
 盐复用 r1 的 salt.txt（原样复制进 r2，写进 manifest）。r1 的分配一例不动。
 任一目标已存在（封存目录、并集目录、仓库里同名练习文件、sealed_manifest 已有 r2 段）就报错停下，不覆盖。
 暂存目录只读不写。仓库里只写 r2 练习例文件和 sealed_manifest.json 的 r2 / r1r2 段（不含保留集的 PMCID、DOI、文件名或原文）。
+
+2026-11-10 00:10 实跑时练习例写进的是 corpus/practice/；工头 01:4x 裁定"三臂评估前练习集冻结为 r1 26 例"，
+那 1 例随后 git mv 到 corpus/practice_r2/，这里的目标目录同步改成 practice_r2（脚本不重跑，代码与产物一致）。
 """
 from __future__ import annotations
 
@@ -59,8 +62,8 @@ def seal(staging_cases: str, sealed_root_r1: str, sealed_root_r2: str, r1r2_root
     existing = [p for p in targets if os.path.exists(p)]
     cases = S.load_dir(staging_cases)  # 任何一例加载失败就整体停下
     split = S.split_cases(cases)
-    existing += [os.path.join(S.PRACTICE_DIR, c.case_id + ".json") for c in cases
-                 if os.path.exists(os.path.join(S.PRACTICE_DIR, c.case_id + ".json"))]
+    existing += [os.path.join(S.PRACTICE_R2_DIR, c.case_id + ".json") for c in cases
+                 if os.path.exists(os.path.join(S.PRACTICE_R2_DIR, c.case_id + ".json"))]
     if existing:
         raise FileExistsError(f"already sealed, refusing to overwrite: {existing}")
 
@@ -83,8 +86,9 @@ def seal(staging_cases: str, sealed_root_r1: str, sealed_root_r2: str, r1r2_root
     _copy(sorted(by_id), staging_cases, all_dir)
     _copy(holdout, all_dir, os.path.join(sealed_root_r2, S.HOLDOUT_DIR))
     _copy(nobox, all_dir, os.path.join(sealed_root_r2, S.HOLDOUT_NOBOX_DIR))
+    os.makedirs(S.PRACTICE_R2_DIR, exist_ok=True)  # 同名文件已在上面拒绝过
     for cid in practice:
-        shutil.copyfile(os.path.join(all_dir, cid + ".json"), os.path.join(S.PRACTICE_DIR, cid + ".json"))
+        shutil.copyfile(os.path.join(all_dir, cid + ".json"), os.path.join(S.PRACTICE_R2_DIR, cid + ".json"))
     shutil.copyfile(os.path.join(sealed_root_r1, S.SALT_FILE), os.path.join(sealed_root_r2, S.SALT_FILE))
     with open(os.path.join(sealed_root_r2, "format_fixes.log"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(FORMAT_FIXES_HEADER)
@@ -133,6 +137,8 @@ def seal(staging_cases: str, sealed_root_r1: str, sealed_root_r2: str, r1r2_root
         "anon_id_rule": S.ANON_ID_RULE_R2,
         "salt_note": SALT_NOTE,
         "practice": [{"case_id": c, "sha256": S.file_sha256(os.path.join(all_dir, c + ".json"))} for c in practice],
+        "practice_location": S.PRACTICE_R2_LOCATION,
+        "practice_note": S.PRACTICE_R2_NOTE,
         "holdout_counts": S.counts_by_diagnosis([by_id[c] for c in holdout]),
         "holdout": S.anon_entries([by_id[c] for c in holdout], salt, all_dir),
         "nobox_counts": S.counts_by_diagnosis([by_id[c] for c in nobox]),

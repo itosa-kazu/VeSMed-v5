@@ -38,6 +38,15 @@ def test_holdout_scoring_registers_side_report_three_before_any_evaluation():
     assert "待工头裁" not in _section(log, 11) and "新发现的 1 例重叠" not in _section(log, 13)
 
 
+def test_docs_say_practice_frozen_at_r1_and_r2_practice_elsewhere():
+    """工头 11-10 01:4x：三臂评估前练习集冻结为 r1 26 例，r2 练习例在 corpus/practice_r2/。"""
+    readme = open(os.path.join(os.path.dirname(CORPUS), "README.md"), encoding="utf-8").read()
+    s11 = _section(_read("CORPUS_LOG.md"), 11)
+    for text in (readme, s11):
+        assert "corpus/practice_r2/" in text and "冻结为 r1 26 例" in text
+    assert "r2 练习 1 例追加在 `corpus/practice/`" not in s11
+
+
 def test_schema_points_to_addendum_and_addendum_defines_admission_once():
     schema = _read("SCHEMA.md")
     assert "SCHEMA_ADDENDUM.md" in schema.split("---")[0]  # 开头就指过去

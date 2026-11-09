@@ -107,13 +107,23 @@ def test_sealed_manifest_shape_and_no_holdout_pmcid(sc):
 
 
 def test_practice_dir_matches_manifest(sc):
+    """练习集冻结在 r1 的 26 例（三臂评估前不许变）；r2 的练习例单放 corpus/practice_r2/，从下一轮写手起用。"""
     man = _manifest()
-    pdir = os.path.join(CORPUS, "practice")
-    on_disk = sorted(n[:-5] for n in os.listdir(pdir) if n.endswith(".json"))
-    entries = man["practice"] + man.get("r2", {}).get("practice", [])
-    assert on_disk == sorted(p["case_id"] for p in entries)
-    for p in entries:
-        assert sc.file_sha256(os.path.join(pdir, p["case_id"] + ".json")) == p["sha256"]
+    for dirname, entries in (("practice", man["practice"]), ("practice_r2", man["r2"]["practice"])):
+        pdir = os.path.join(CORPUS, dirname)
+        on_disk = sorted(n for n in os.listdir(pdir))
+        assert on_disk == sorted(p["case_id"] + ".json" for p in entries)
+        for p in entries:
+            assert sc.file_sha256(os.path.join(pdir, p["case_id"] + ".json")) == p["sha256"]
+    assert len(os.listdir(os.path.join(CORPUS, "practice"))) == 26
+    assert sc.PRACTICE_R2_DIR == os.path.join(CORPUS, "practice_r2") and sc.PRACTICE_DIR == os.path.join(CORPUS, "practice")
+
+
+def test_seal_r2_writes_practice_to_practice_r2():
+    """seal_r2.py 不重跑，但代码与产物一致：练习例的目标目录是 practice_r2。"""
+    with open(os.path.join(CORPUS, "seal_r2.py"), encoding="utf-8") as fh:
+        src = fh.read()
+    assert "S.PRACTICE_R2_DIR" in src and "S.PRACTICE_DIR" not in src
 
 
 def test_r1_practice_files_gained_only_the_admission_fields(sc):
@@ -176,8 +186,10 @@ def test_r2_section_shape_and_counts(sc):
     man = _manifest()
     r2 = man["r2"]
     assert set(r2) == {"round", "sealed_at", "split_rule", "file_sha256_rule", "anon_id_rule", "salt_note", "practice",
-                       "holdout_counts", "holdout", "nobox_counts", "nobox", "holdout_manifest_sha256"}
+                       "practice_location", "practice_note", "holdout_counts", "holdout", "nobox_counts", "nobox",
+                       "holdout_manifest_sha256"}
     assert r2["split_rule"] == sc.SPLIT_RULE_R2 and r2["round"] == 2
+    assert r2["practice_location"] == "corpus/practice_r2/" and r2["practice_note"] == sc.PRACTICE_R2_NOTE
     for h in r2["holdout"] + r2["nobox"]:
         assert set(h) == {"anon_id", "file_sha256"} and re.fullmatch(r"[0-9a-f]{12}", h["anon_id"])
     assert set(r2["nobox_counts"]) <= set(sc.NOBOX) and not set(r2["holdout_counts"]) & set(sc.NOBOX)
