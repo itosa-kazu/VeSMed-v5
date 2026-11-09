@@ -1,0 +1,63 @@
+{
+  "case_id": "CRP_INFLUENZA_COVID19_PMC7559384",
+  "source_pmcid": "PMC7559384",
+  "source_pmid": "32635353",
+  "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7559384/",
+  "license": "This article is an open access article distributed under the terms and conditions of the Creative Commons Attribution (CC BY) license (http://creativecommons.org/licenses/by/4.0/).",
+  "diagnosis": {
+    "key": "influenza_covid19",
+    "name_ja": "COVID-19",
+    "name_en": "COVID-19",
+    "source_text": "He had reportedly tested positive for COVID-19 before arrival at our hospital. ... To confirm SARS-CoV-2 infection, we conducted a nasopharyngeal swab test. The real-time reverse-transcriptase polymerase chain reaction (RT-PCR) assay results later revealed a positive result on day 5. ... A chest X-ray revealed infiltrates visible as bilateral hazy opacities"
+  },
+  "modifiers": {
+    "tocilizumab": {
+      "on": false,
+      "last_dose_hours_before_onset": null,
+      "source_text": "A 48-year-old male cruise ship worker with no significant past medical history presented to our hospital with shortness of breath and the production of sputum. (tocilizumab first given on the night of hospital day 1 as COVID-19 treatment)"
+    },
+    "liver": {
+      "grade": "none",
+      "source_text": "A 48-year-old male cruise ship worker with no significant past medical history (admission AST 58, ALT 34, acute)"
+    }
+  },
+  "onset": {
+    "hour_zero_definition": "Acute onset of illness on the cruise ship, seven days before arrival; hospital day 1 = hour 168; day n = hour 168 + (n-1) x 24.",
+    "precision_hours": 24,
+    "source_text": "He described having felt sick for seven days while on a cruise ship, with an initial acute onset of symptoms that developed over the course of a day and rapid progression to dyspnea on exertion."
+  },
+  "severity": {
+    "score": 0.8,
+    "rubric_version": "v1",
+    "evidence": "I4a: ICU care with non-rebreather mask then BiPAP with 100% oxygen on days 2-3, intubation averted, no vasopressor; transferred out of the ICU on day 7, discharged day 17; quote: \"Because the patient had not improved on the non-rebreather mask, he was switched to BiPAP with 100% oxygen.\""
+  },
+  "crp_series": [
+    {"hours_since_onset": 168, "hours_precision": 24, "raw_value": "> 16", "raw_unit": "mg/dL", "mg_per_L": 160, "location": "P9 (day 1); Fig. 2C", "figure_read": false},
+    {"hours_since_onset": 192, "hours_precision": 24, "raw_value": "> 16", "raw_unit": "mg/dL", "mg_per_L": 160, "location": "P12 (day 2); Fig. 2C", "figure_read": false},
+    {"hours_since_onset": 216, "hours_precision": 24, "raw_value": 14.4, "raw_unit": "mg/dL", "mg_per_L": 144, "location": "P13 (day 3)", "figure_read": false},
+    {"hours_since_onset": 240, "hours_precision": 24, "raw_value": 4.7, "raw_unit": "mg/dL", "mg_per_L": 47, "location": "P14 (day 4)", "figure_read": false},
+    {"hours_since_onset": 264, "hours_precision": 24, "raw_value": 3.6, "raw_unit": "mg/dL", "mg_per_L": 36, "location": "P15 (day 5)", "figure_read": false},
+    {"hours_since_onset": 288, "hours_precision": 24, "raw_value": 1.5, "raw_unit": "mg/dL", "mg_per_L": 15, "location": "P16 (day 6)", "figure_read": false},
+    {"hours_since_onset": 312, "hours_precision": 24, "raw_value": 1.1, "raw_unit": "mg/dL", "mg_per_L": 11, "location": "P17 (day 7)", "figure_read": false}
+  ],
+  "treatments": [
+    {"name_ja": "トシリズマブ（1回目 500 mg）", "name_en": "tocilizumab (dose 1, 500 mg)", "kind": "tocilizumab", "start_hours_since_onset": 168, "stop_hours_since_onset": 168},
+    {"name_ja": "トシリズマブ（2回目 500 mg）", "name_en": "tocilizumab (dose 2, 500 mg)", "kind": "tocilizumab", "start_hours_since_onset": 192, "stop_hours_since_onset": 192},
+    {"name_ja": "ヒドロキシクロロキン", "name_en": "hydroxychloroquine", "kind": "other", "start_hours_since_onset": null, "stop_hours_since_onset": null},
+    {"name_ja": "アジスロマイシン", "name_en": "azithromycin", "kind": "antibiotic", "start_hours_since_onset": null, "stop_hours_since_onset": null},
+    {"name_ja": "メロペネム", "name_en": "meropenem", "kind": "antibiotic", "start_hours_since_onset": null, "stop_hours_since_onset": null},
+    {"name_ja": "セフェピム", "name_en": "cefepime", "kind": "antibiotic", "start_hours_since_onset": null, "stop_hours_since_onset": null},
+    {"name_ja": "デキサメタゾン", "name_en": "dexamethasone", "kind": "steroid", "start_hours_since_onset": null, "stop_hours_since_onset": null},
+    {"name_ja": "メチルプレドニゾロン", "name_en": "methylprednisolone", "kind": "steroid", "start_hours_since_onset": null, "stop_hours_since_onset": null}
+  ],
+  "quality_warnings": [
+    "CRP unit not printed anywhere in the article; mg/dL inferred because the authors call 1.1 'elevated' on day 7 and the upper-limit-of-normal line in Fig. 2C lies near zero on a 0-20 axis",
+    "censored value at 168 h ('> 16') and at 192 h ('> 16'): lower bounds only (assay upper reporting limit)",
+    "onset from 'felt sick for seven days' before arrival (day-level)",
+    "tocilizumab given as COVID-19 treatment (500 mg x2, night of day 1 and morning of day 2), not the modifier",
+    "dexamethasone, methylprednisolone, hydroxychloroquine, azithromycin, meropenem and cefepime listed without dates (start/stop null); steroids may contribute to the CRP fall",
+    "productive cough with yellow sputum and leukocytosis from day 3; no bacterial pathogen reported",
+    "SARS-CoV-2 confirmed by outside test before arrival and by in-hospital RT-PCR resulted on day 5"
+  ],
+  "notes": "On day 7, the patient's condition further improved. The acute phase reactants had mostly further improved; CRP (1.1), D-dimer (811), and ferritin (538.3) remained at elevated levels"
+}

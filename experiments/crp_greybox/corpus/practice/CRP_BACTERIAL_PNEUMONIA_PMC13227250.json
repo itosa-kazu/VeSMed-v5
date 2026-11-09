@@ -1,0 +1,59 @@
+{
+  "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC13227250",
+  "source_pmcid": "PMC13227250",
+  "source_pmid": "42238901",
+  "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13227250/",
+  "license": "This is an open access article under the CC BY-NC-ND license (http://creativecommons.org/licenses/by-nc-nd/4.0/).",
+  "diagnosis": {
+    "key": "bacterial_pneumonia",
+    "name_ja": "レジオネラ肺炎（重症市中肺炎）",
+    "name_en": "Legionella pneumophila pneumonia (severe community-acquired pneumonia)",
+    "source_text": "BALF-mNGS (MGISEQ-200, Wuhan MGI Tech Co., Ltd) detected 2530 sequences of Legionella pneumophila DNA. The Legionella antigen (Legionella Urinary Antigen Rapid Test Kit, Binax NOW) in the midstream urine was positive. The final diagnosis was severe pneumonia (Legionella pneumophila)."
+  },
+  "modifiers": {
+    "tocilizumab": {
+      "on": false,
+      "last_dose_hours_before_onset": null,
+      "source_text": "The patient had no genetic disorders or chronic diseases such as hypertension or diabetes."
+    },
+    "liver": {
+      "grade": "none",
+      "source_text": "The patient had no genetic disorders or chronic diseases such as hypertension or diabetes. ... Hepatitis C antibody was positive, while hepatitis C virus RNA was below the detection limit. ... On August 15, ... liver function, serum electrolytes, and albumin was normal."
+    }
+  },
+  "onset": {
+    "hour_zero_definition": "day of sudden generalized weakness and fever (ER visit) = July 20, 2024 = 2 days before admission on July 22, 2024 (admission = hour 48)",
+    "precision_hours": 24,
+    "source_text": "A 59-year-old male was admitted to the hospital with the chief complaint of \"fever accompanied by generalized weakness for two days\". Two days prior to admission, the patient suddenly experienced generalized weakness and limb paralysis without obvious case. (Fig. 3: 'July 20th to 21st, 2024 Symptoms: Fever and generalized weakness')"
+  },
+  "severity": {
+    "score": 0.75,
+    "rubric_version": "v1",
+    "evidence": "I3: high-flow oxygen device (FiO2 85%, 45 L/min) on July 25 after nasal-catheter oxygen 5 L/min; +0.05 for a second new organ dysfunction (CNS: confusion at admission), capped at 0.75 below I4a; no ICU, vasopressor or ventilation reported; quote: \"High-flow oxygen therapy device applied, FiO2: 85%, oxygen flow rate: 45 L/min\"; \"PaO2/FiO2 ratio ≤250, multilobe involvement on CT, and confusion at admission\""
+  },
+  "crp_series": [
+    {"hours_since_onset": 48, "hours_precision": 24, "raw_value": 200.7, "raw_unit": "mg/L", "mg_per_L": 200.7, "location": "Table 2, 07/22/2024 (P5: 200.74 mg/L on admission)", "figure_read": false},
+    {"hours_since_onset": 216, "hours_precision": 24, "raw_value": 160.0, "raw_unit": "mg/L", "mg_per_L": 160.0, "location": "Table 2, 07/29/2024", "figure_read": false},
+    {"hours_since_onset": 288, "hours_precision": 24, "raw_value": 72.7, "raw_unit": "mg/L", "mg_per_L": 72.7, "location": "Table 2, 08/01/2024", "figure_read": false},
+    {"hours_since_onset": 384, "hours_precision": 24, "raw_value": 12.0, "raw_unit": "mg/L", "mg_per_L": 12.0, "location": "Table 2, 08/05/2024", "figure_read": false},
+    {"hours_since_onset": 456, "hours_precision": 24, "raw_value": 3.73, "raw_unit": "mg/L", "mg_per_L": 3.73, "location": "Table 2, 08/08/2024", "figure_read": false},
+    {"hours_since_onset": 552, "hours_precision": 24, "raw_value": 2.13, "raw_unit": "mg/L", "mg_per_L": 2.13, "location": "Table 2, 08/12/2024", "figure_read": false},
+    {"hours_since_onset": 624, "hours_precision": 24, "raw_value": 9.7, "raw_unit": "mg/L", "mg_per_L": 9.7, "location": "Table 2, 08/15/2024", "figure_read": false}
+  ],
+  "treatments": [
+    {"name_ja": "ネモノキサシン", "name_en": "nemonoxacin", "kind": "antibiotic", "start_hours_since_onset": 48, "stop_hours_since_onset": 624},
+    {"name_ja": "セフタジジム・アビバクタム", "name_en": "ceftazidime-avibactam", "kind": "antibiotic", "start_hours_since_onset": 48, "stop_hours_since_onset": 120},
+    {"name_ja": "オマダサイクリン", "name_en": "omadacycline", "kind": "antibiotic", "start_hours_since_onset": 120, "stop_hours_since_onset": 624},
+    {"name_ja": "メチルプレドニゾロン", "name_en": "methylprednisolone (40 mg/day)", "kind": "steroid", "start_hours_since_onset": 384, "stop_hours_since_onset": 552}
+  ],
+  "quality_warnings": [
+    "treatment dates (antibiotic start July 22, switch July 25, methylprednisolone August 5 to 13, antibiotics stopped August 15) read from the Fig. 3 timeline image (text labels, not a plot)",
+    "admission date taken as July 22, 2024 (first laboratory and blood-gas date; matches the admission CRP 200.74 mg/L); onset July 20 from 'two days' and Fig. 3",
+    "confounder: methylprednisolone 40 mg/day from 384 h to 552 h for suspected secondary organizing pneumonia; CRP points at 456, 552 and 624 h are under or after steroid",
+    "atypical: severe refractory course with initial empirical failure; positive anti-PL-7 / anti-PM-Scl antibodies and creatine kinase 4667 U/L at admission (not further explained); hepatitis C antibody positive with undetectable RNA",
+    "treatment site (ward vs ICU) not stated; severity_level_uncertain: ICU admission not reported",
+    "CNS dysfunction ('confusion at admission') stated only in the discussion; the case section mentions 'limb paralysis'",
+    "Table 2 ESR row is 120 at every time point (as printed)"
+  ],
+  "notes": "Initial empirical treatment with nemonoxacin 0.5g ivgtt and ceftazidime-avibactam 2.5g q8h ivgtt for anti-infection was ineffective. The patient's respiratory failure did not improve (Table 1), and the inflammatory markers did not decline. | After the adjustment, the peripheral blood inflammatory markers decreased (Table 2) | On August 15, the patient's inflammatory markers including WBC, CRP, and PCT were normal"
+}

@@ -1,0 +1,273 @@
+{
+ "round": 1,
+ "sealed_at": "2026-11-09T19:28:09+09:00",
+ "split_rule": "Stratify by diagnosis.key. For each case compute sha256 of the UTF-8 bytes of its source_pmcid string exactly as written in the fixture (upper-case prefix followed by the digits), as a lowercase hex string. Within one diagnosis sort the cases by that hex string ascending; the first floor(0.6 * n) cases are practice, the rest holdout. Diagnoses bacterial_pneumonia, acute_pyelonephritis, influenza_covid19, adult_onset_still are split this way; sle_active_no_infection and sle_with_bacterial_infection go entirely to holdout. Modifiers (tocilizumab, liver) are not stratified. The 2 thin cases (3 CRP points after onset) are not sealed. Implemented in corpus/split_check.py assign().",
+ "file_sha256_rule": "sha256 of the file bytes after normalising CRLF to LF (git may rewrite line endings on Windows)",
+ "anon_id_rule": "first 12 hex chars of sha256(UTF-8 bytes of salt + source_pmcid); the salt exists only outside the repo",
+ "practice": [
+  {
+   "case_id": "CRP_ACUTE_PYELONEPHRITIS_PMC10602843",
+   "sha256": "04bf6db8cb42d0ed473883bb3b7a315f0b73fee896e1c6221d314d19d39eaef5"
+  },
+  {
+   "case_id": "CRP_ACUTE_PYELONEPHRITIS_PMC12580336",
+   "sha256": "b49c00c35a12c13924ac636eb6c0fe8c40e54b9cfbfe33e3cd3799e25c3f8551"
+  },
+  {
+   "case_id": "CRP_ACUTE_PYELONEPHRITIS_PMC12584081",
+   "sha256": "db96e0c1457c525406508435b3bc263f3de198f8ba0a6f9e1addffc25c838533"
+  },
+  {
+   "case_id": "CRP_ACUTE_PYELONEPHRITIS_PMC9807351",
+   "sha256": "8bfd57a3ffcde86665549b1167159667049ad9305d5b6e7b0f4e9be2f1a8001e"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC13271067",
+   "sha256": "aa5c28f76e00c94a697773436bd52f8da7fa680c3bae1db309ba4038c31afe11"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC13627597",
+   "sha256": "2a96bf4cca84662f7b867ebddd2d720aa41bd8ca926759f47a9ea0f5798defee"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC13632789",
+   "sha256": "e5b06df2f57edbb28647427079b099a2c9048f21ca3acb65ba6926d5f9eaf2d2"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC3957001",
+   "sha256": "3d8129f67dd912d5b907d2e4c4dcd3873d2d8b54ba831c527ee6d3515c060a5f"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC4307634",
+   "sha256": "a176def6e396ad9fcd0f3f1359107b188526c05041a06d2cfc9b8cbf0d4557b0"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC5027298",
+   "sha256": "587d6ad56f19bf7423dd5fcad57b955c5b742db1fed2475ff037a2d021d0d495"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC5919867",
+   "sha256": "3b8da9f444390d28653bb941d3dd5df02ea47a275dde394cd774a546bfb3ede8"
+  },
+  {
+   "case_id": "CRP_ADULT_ONSET_STILL_PMC9312864",
+   "sha256": "4003e384f1b363fe6434570e27c519f09bb05ad9968ec0fe842616f280d7fbcf"
+  },
+  {
+   "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC10224678",
+   "sha256": "41ee340005d3ae6a533293a93abc51ea63b6aa00bca547d8cec0319c1c035253"
+  },
+  {
+   "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC11537182",
+   "sha256": "f38fd85d97f133639a1a3ac87c55c6b462edc22bf5388e8ab13e852d45826392"
+  },
+  {
+   "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC11668538",
+   "sha256": "5dbde3648fcefc3baea8a78a2a0a39f119dbe9c87c971e84387807d70b4881ff"
+  },
+  {
+   "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC11799771",
+   "sha256": "9a0f3309d28a962be8b2cef4b32831dcd7d6b8b81da3fef4460ea4121bc1db31"
+  },
+  {
+   "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC11948154",
+   "sha256": "7a30f65c201b94de2a7e176b42f7a60e6cbab64c5a79da34d85db16f38d8ae6c"
+  },
+  {
+   "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC13227250",
+   "sha256": "6d2da49cf86e6300d1d317978e1082fbbc4070eba036b72459b13049deb7bb08"
+  },
+  {
+   "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC5216147",
+   "sha256": "55b8f8b76acee0029742b026fae1a2f3701948ccf0c95a114bc5b8efb351358f"
+  },
+  {
+   "case_id": "CRP_INFLUENZA_COVID19_PMC4700760",
+   "sha256": "f020b7d96e2fda29adc0e4dbd400b9d614ae34997e41ff305f830d8231513b1f"
+  },
+  {
+   "case_id": "CRP_INFLUENZA_COVID19_PMC7279948",
+   "sha256": "535c702da25ee249be3a44b0fb9933fc457333484dccca358661fe0e383fd0fc"
+  },
+  {
+   "case_id": "CRP_INFLUENZA_COVID19_PMC7308141",
+   "sha256": "b479d72c24c69c66be0ff860e671e721001b12ec8ce357894e022c5068d0f2e1"
+  },
+  {
+   "case_id": "CRP_INFLUENZA_COVID19_PMC7362677",
+   "sha256": "a28eb6b6a8940e931bda51f5d375991b57397d4b5737cd47bd151d22195709f1"
+  },
+  {
+   "case_id": "CRP_INFLUENZA_COVID19_PMC7559384",
+   "sha256": "658dfcfb8f18c6c59d4a67ca7c393b7440e836ed5fbd36006caad7a958e2fe59"
+  },
+  {
+   "case_id": "CRP_INFLUENZA_COVID19_PMC7675634",
+   "sha256": "4fc3df7ef7ffdf53ef66bf1cc92b8bd5dcf237d7fc092ff8f003278e06078f11"
+  },
+  {
+   "case_id": "CRP_INFLUENZA_COVID19_PMC7725631",
+   "sha256": "893cd76d0869315835444b3fc344dad4c336dec11387f73977c57732f9687d01"
+  }
+ ],
+ "holdout_counts": {
+  "acute_pyelonephritis": {
+   "n": 3,
+   "tocilizumab_on": 0,
+   "tocilizumab_as_treatment": 0,
+   "liver_grade": {
+    "not_mentioned": 3
+   }
+  },
+  "adult_onset_still": {
+   "n": 6,
+   "tocilizumab_on": 0,
+   "tocilizumab_as_treatment": 1,
+   "liver_grade": {
+    "none": 4,
+    "not_mentioned": 2
+   }
+  },
+  "bacterial_pneumonia": {
+   "n": 6,
+   "tocilizumab_on": 0,
+   "tocilizumab_as_treatment": 0,
+   "liver_grade": {
+    "acute_liver_failure": 1,
+    "none": 4,
+    "not_mentioned": 1
+   }
+  },
+  "influenza_covid19": {
+   "n": 5,
+   "tocilizumab_on": 0,
+   "tocilizumab_as_treatment": 2,
+   "liver_grade": {
+    "acute_liver_failure": 2,
+    "cirrhosis_compensated": 1,
+    "none": 2
+   }
+  },
+  "sle_active_no_infection": {
+   "n": 3,
+   "tocilizumab_on": 0,
+   "tocilizumab_as_treatment": 0,
+   "liver_grade": {
+    "none": 2,
+    "not_mentioned": 1
+   }
+  },
+  "sle_with_bacterial_infection": {
+   "n": 2,
+   "tocilizumab_on": 0,
+   "tocilizumab_as_treatment": 0,
+   "liver_grade": {
+    "none": 1,
+    "not_mentioned": 1
+   }
+  }
+ },
+ "holdout": [
+  {
+   "anon_id": "2f196090880c",
+   "file_sha256": "afd9aeeeff70de621dc0442f85f37cd56c58bdc035aff502620ba9185f0321cd"
+  },
+  {
+   "anon_id": "402985271c4b",
+   "file_sha256": "251115eb2e47f6bf7ee796a04a475961cdf5d74d9cde2dd7c4e01503e0e14abd"
+  },
+  {
+   "anon_id": "40ea27c41c0b",
+   "file_sha256": "29670f7184c32c54a7b64a19f57a2a7a1b7a8bad07b59380f8504714c5c6dc78"
+  },
+  {
+   "anon_id": "4eb54aa37676",
+   "file_sha256": "3f8adf981e8dd85aba6038434b1560c848e07361deaa66cdaf99e57135075644"
+  },
+  {
+   "anon_id": "61c3604b32b1",
+   "file_sha256": "4379895c4b636df53910e8bb2fef2b471a3086b41fc8cf1e5c79a4d913e11c1f"
+  },
+  {
+   "anon_id": "67f2a5288c46",
+   "file_sha256": "f47b2a76f3ff8a89e0543d7fd1bf8b32652d567d67fa74fcedc85d130374cd1d"
+  },
+  {
+   "anon_id": "6aa4ac038167",
+   "file_sha256": "b845660699eb9c27d520d555ea9f678c288209a6bb4df9ca5bd76df6512aaacf"
+  },
+  {
+   "anon_id": "7bda4ba3f319",
+   "file_sha256": "7cec9180a8718feb1eb58d64f580a88609528ffc96b95120183a88536ab6ce3a"
+  },
+  {
+   "anon_id": "7bf8863cc65c",
+   "file_sha256": "b8323dc64321d96c8c870aafc45dacfa6fce3cc34cbb9d0cde445ed04ca3c9c8"
+  },
+  {
+   "anon_id": "81d4431e28e0",
+   "file_sha256": "acd07fd21c34650c3a38102b1826a548c5d6b140866b8458060825af262c74ad"
+  },
+  {
+   "anon_id": "8772a25a7c49",
+   "file_sha256": "bea5f36d6d29881e8bd2f197e65e424ffc31981721920a22f9c5c2604dd13933"
+  },
+  {
+   "anon_id": "8d38b5a9cf4c",
+   "file_sha256": "7df681e6a15879b663331bee209c1045ffa2b2c37dba04ee3801e7927c7de531"
+  },
+  {
+   "anon_id": "8d47fc36ea81",
+   "file_sha256": "00e25d1caacdf83196aa6b8bbd2a5a67c1814b68f0af16412348070cefbe6131"
+  },
+  {
+   "anon_id": "8fbfb332b1a5",
+   "file_sha256": "f6adc3730a82c60383a260fda7c23452882095a84baccd756fbcbd013a91a06d"
+  },
+  {
+   "anon_id": "a96813417b23",
+   "file_sha256": "3be1e4482dd2a2d2393a52c6c55d10be5ae51c7843f20b29764003ce275d2952"
+  },
+  {
+   "anon_id": "b011b06acf9e",
+   "file_sha256": "27fc492e54bd20f28436317fcdc3bd2536d7a2b396880639be93d6aee7764445"
+  },
+  {
+   "anon_id": "b2d82a780022",
+   "file_sha256": "9087c17ce1adae677ae98780d1ad15e502b919fc5ab7dabb4fa6a90a35a9a82a"
+  },
+  {
+   "anon_id": "b9043600c4e2",
+   "file_sha256": "974f8058bb5e4d1ebf98f8db4c0ffc395dd878f5f8eff7360e698caa55ab750b"
+  },
+  {
+   "anon_id": "c46ad5b15984",
+   "file_sha256": "34ed3ac316e6cbaebe3e80de8aa727966715feb52886c3c260021746325d0f3a"
+  },
+  {
+   "anon_id": "d04e797688cb",
+   "file_sha256": "63f3002db8fff9efafc74787e22ab57ded603c1456d5c4b844e502faf50f7178"
+  },
+  {
+   "anon_id": "d3367d9e555f",
+   "file_sha256": "8078f09e0c7fc8bc64b65b684b4eaaea21fc6a080fb089bcce69d4888feb9716"
+  },
+  {
+   "anon_id": "e139a8670aa9",
+   "file_sha256": "b670fce9a74a02a5f69245e12154784cbd8d0df2648de9f292fca6f8d1e62f20"
+  },
+  {
+   "anon_id": "ee807ee18d1d",
+   "file_sha256": "05b7a325528dd455faf10792de869bd28672c3fa1fbe2b00ebb4d0d5bfcec6e1"
+  },
+  {
+   "anon_id": "fa1d01d45daa",
+   "file_sha256": "6bd77cc5884141b5c96313a1acc3cc0c332af4561a38a52591519ebf9e2a64d1"
+  },
+  {
+   "anon_id": "fcfd9f5f2211",
+   "file_sha256": "d41c0bbdbf56a0be0b800586078294470d50db7f1d41ed034beb516a589ae5b9"
+  }
+ ],
+ "holdout_manifest_sha256": "694e818956051ec1987778edfbdc06245e60a7f522daa278c0d54c596de96579"
+}

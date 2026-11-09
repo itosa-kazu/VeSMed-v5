@@ -1,0 +1,53 @@
+{
+  "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC11537182",
+  "source_pmcid": "PMC11537182",
+  "source_pmid": "39502308",
+  "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11537182/",
+  "license": "This work is published and licensed by Dove Medical Press Limited. The full terms of this license are available at https://www.dovepress.com/terms.php and incorporate the Creative Commons Attribution – Non Commercial (unported, v3.0) License (http://creativecommons.org/licenses/by-nc/3.0/). By accessing the work you hereby accept the Terms. Non-commercial uses of the work are permitted without any further permission from Dove Medical Press Limited, provided the work is properly attributed.",
+  "diagnosis": {
+    "key": "bacterial_pneumonia",
+    "name_ja": "細菌性肺炎（市中肺炎・右上葉、急性腎障害・横紋筋融解症を伴う）",
+    "name_en": "bacterial community-acquired pneumonia (right upper lobe) with acute kidney injury and rhabdomyolysis",
+    "source_text": "Chest radiography was performed immediately and showed right upper lobe consolidation (Figure 1). The patient was admitted to the ward with community-acquired pneumonia and acute kidney injury (AKI) ... A 10th days on admission a chest X-ray was performed and showed normal (Figure 2)"
+  },
+  "modifiers": {
+    "tocilizumab": {
+      "on": false,
+      "last_dose_hours_before_onset": null,
+      "source_text": "He had no significant history or chronic illness."
+    },
+    "liver": {
+      "grade": "none",
+      "source_text": "He had no significant history or chronic illness. (Table 1: ALT 36.0 U/L on admission, 23.3 U/L on ward discharge)"
+    }
+  },
+  "onset": {
+    "hour_zero_definition": "day the intermittent high-grade fever started = 2 days before the emergency department presentation / ward admission (admission = hour 48)",
+    "precision_hours": 24,
+    "source_text": "A 67-Year-old male presented to the emergency department with complaints of intermittent high-grade fever that started two days ago relieved by antipyretics prior to admission, which was associated with productive cough and shortness of breath."
+  },
+  "severity": {
+    "score": 0.83,
+    "rubric_version": "v1",
+    "evidence": "I4a: transferred to the ICU 12 h after admission for hypoxia (SpO2 80% on a 6 L/min simple mask), no vasopressor or mechanical ventilation; +0.05 steps for further new organ dysfunctions (renal: admission creatinine 2.1 then 2.5 mg/dL with unknown baseline; CNS: GCS 13, confused), capped at 0.83 below I4b; quote: \"After 12 hours, the patient's condition deteriorated and developed respiratory distress and hypoxia with oxygen saturation 80% on a simple mask of 6L/hour, and was transferred to the intensive care unit (ICU)\""
+  },
+  "crp_series": [
+    {"hours_since_onset": 48, "hours_precision": 24, "raw_value": 230.73, "raw_unit": "mg/L", "mg_per_L": 230.73, "location": "Table 1, On ward Admission; P5", "figure_read": false},
+    {"hours_since_onset": 84, "hours_precision": 24, "raw_value": 300.73, "raw_unit": "mg/L", "mg_per_L": 300.73, "location": "Table 1, During ICU; P6 ('24 hours later in the ICU', ICU transfer 12 h after admission)", "figure_read": false},
+    {"hours_since_onset": 204, "hours_precision": 48, "raw_value": 11.3, "raw_unit": "mg/L", "mg_per_L": 11.3, "location": "Table 1, On ICU Discharge (P6: 'After six days in the ICU')", "figure_read": false},
+    {"hours_since_onset": 264, "hours_precision": 48, "raw_value": 7.4, "raw_unit": "mg/L", "mg_per_L": 7.4, "location": "Table 1, On Ward Discharge (P8: chest X-ray and normal laboratory investigations on the 10th day of admission)", "figure_read": false}
+  ],
+  "treatments": [
+    {"name_ja": "セフトリアキソン", "name_en": "ceftriaxone", "kind": "antibiotic", "start_hours_since_onset": 48, "stop_hours_since_onset": 84},
+    {"name_ja": "ピペラシリン・タゾバクタム", "name_en": "piperacillin-tazobactam", "kind": "antibiotic", "start_hours_since_onset": 84, "stop_hours_since_onset": null},
+    {"name_ja": "モキシフロキサシン", "name_en": "moxifloxacin", "kind": "antibiotic", "start_hours_since_onset": 84, "stop_hours_since_onset": null}
+  ],
+  "quality_warnings": [
+    "atypical: authors call the combination of CAP with acute kidney injury and rhabdomyolysis a rare presentation (paper's focus); creatine kinase 4450 U/L in the ICU",
+    "no microbiological work-up reported (no pathogen); diagnosis rests on right upper lobe consolidation that resolved on antibiotics",
+    "CRP times approximate: 'During ICU' placed 36 h after admission (ICU transfer at 12 h + '24 hours later'); 'On ICU Discharge' placed about 6.5 days after admission; 'On Ward Discharge' placed on the 10th day of admission (the text implies but does not state that the day-10 labs are the discharge column)",
+    "ceftriaxone stop and piperacillin-tazobactam/moxifloxacin start assumed at the change of plan in the ICU (about 36 h after admission); stop dates not given",
+    "antipyretics before admission (not recorded); renal baseline unknown (no prior creatinine)"
+  ],
+  "notes": "After six days in the ICU, the patient improved and was switched to a nasal oxygen cannula, and laboratory investigations improved."
+}
