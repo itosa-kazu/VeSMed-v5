@@ -143,7 +143,13 @@ def examine_start(k: int, out_root: str, cases) -> dict:
     except constraints.HardConstraintViolation as exc:
         out["scan"] = None
         out["scan_error"] = str(exc)
-    tests = run_unit_tests(box_dir)
+    try:
+        tests = run_unit_tests(box_dir)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
+        # 考题子进程起不来或输出读不出：这个起点记 FAIL 带原因（不当 PASS、不丢），其余起点照查。
+        out["status"] = "FAIL"
+        out["reason"] = f"frozen tests could not be run: {type(exc).__name__}: {exc}".replace("\n", " ")
+        return out
     out["pytest_exit"] = tests["exit_code"]
     out["failed_tests"] = failed_tests(tests["stdout"])
     out["soft"] = tests["soft"]

@@ -55,6 +55,16 @@ def test_pack_unpack_roundtrip(v000):
     np.testing.assert_array_equal(bs.liver.push_points, v000.liver.push_points)
 
 
+def test_run_unit_tests_output_is_text_whatever_the_parent_locale(monkeypatch):
+    # 2026-11-10 起点 1：编排器环境 PYTHONIOENCODING=utf-8 → 考题子进程写 UTF-8，父进程按 locale（cp936）解码，
+    # 解码错误发生在 subprocess 的读线程里，CPython 于是把 stdout 置 None。起点 1 的终点有挂掉的考题，输出带非 GBK 字节。
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    tests = run_unit_tests(os.path.join(ARM_B, "weights", "start_1"))
+    assert isinstance(tests["stdout"], str) and isinstance(tests["stderr"], str)
+    assert tests["exit_code"] != 0
+    assert any(ln.startswith("FAILED ") for ln in tests["stdout"].splitlines())
+
+
 def test_bounds_come_from_loader_and_hold(v000):
     x, bounds, names = fit.pack(v000)
     for v, (lo, hi), n in zip(x, bounds, names):
