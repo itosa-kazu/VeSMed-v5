@@ -1,0 +1,32 @@
+{
+ "box": "disease",
+ "form": "control_points",
+ "disease_key": "bacterial_pneumonia",
+ "description": "A1 v000 disease box for 細菌性肺炎 / bacterial pneumonia, written from mechanism and the frozen tests only (no case seen). Output = IL-6-like push (0-1) and IFN-alpha-like brake (0-1) against hours since symptom onset, for the severity-0.5 reference patient; the curve stands for the typical treated course, because the skeleton has no treatment input (FACTS.md item 4). Push: push_h0 = 0 (nothing before the inflammatory event); push_h6 = 0.05, push_h12 = 0.16, push_h24 = 0.40, push_h36 = 0.50 (peak): IL-6 rises within hours and the hepatic CRP output follows, chosen so that CRP crosses 2x baseline at about 6 h, doubles every 5-8 h and peaks at 36-50 h (U3: StatPearls Acute Renal Colic NBK431091, Acute Inflammatory Response NBK556083, Pepys 2003 PMID 12813013); push_h48 = 0.30, push_h72 = 0.14, push_h96 = 0.07, push_h120 = 0.035, push_h168 = 0.015, push_h240 = 0.005: the drive roughly halves every day after the peak, standing for antibiotics started around day 1-2 and the focus being controlled (design choice; IL-6 falls within a day of effective therapy, cf. Fernandez-Serrano 2011 PMID 21406101 placebo arm 489.7 to 219 pg/mL in 24 h). Brake: all brake_h* = 0, a bacterial infection is not an IFN-alpha-dominated response (design choice). severity_peak_gain = 2.6: each 0.5 step of severity multiplies push by 2.6, so severity 0.5 peaks at about 91 mg/L (inside U4's 40-200 band) and severity 1.0 at about 212 mg/L (U4: > 200 in severe bacterial infection, NBK556083); push is clipped at 1 so the severe course is a plateau rather than a taller spike. severity_peak_shift_h = 0: no literature number for how much earlier a severe pneumonia peaks, and severe courses both rise faster and last longer, which a single shift cannot draw. [v001] push_h240 0.005 -> 0.0: treated pneumonia has no IL-6 drive left by day 10; the 0.005 tail is held forever after 240 h and z1 scaled it into a false 19 mg/L floor while observed CRP went back to 0.2-2 mg/L [v002] push_h48 0.3 -> 0.36, push_h72 0.14 -> 0.22, push_h96 0.07 -> 0.14, push_h120 0.035 -> 0.09, push_h168 0.015 -> 0.04, push_h240 0.0 -> 0.01: v001 showed the post-peak fall was too fast: treated pneumonias in practice fall with a CRP half-life of about 30-100 h (e.g. 523 -> 222 mg/L over 120 h; 160 -> 73 -> 12 over 168 h), not the 20-25 h the v000 push implied; push now halves about every 40-48 h after the peak (antibiotic response is gradual, focus resolves over days) [v003] push_h240 0.01 -> 0.0: keep the slower day-2-to-7 fall from v002 but end the drive by day 10: the value at 240 h is held for ever, and a held 0.01 scaled by z1 put a 26 mg/L floor under cases whose CRP returned to 0.2-9 mg/L by day 13-86",
+ "params": {
+  "push_h0": 0.0,
+  "push_h6": 0.05,
+  "push_h12": 0.16,
+  "push_h24": 0.4,
+  "push_h36": 0.5,
+  "push_h48": 0.36,
+  "push_h72": 0.22,
+  "push_h96": 0.14,
+  "push_h120": 0.09,
+  "push_h168": 0.04,
+  "push_h240": 0.0,
+  "brake_h0": 0.0,
+  "brake_h6": 0.0,
+  "brake_h12": 0.0,
+  "brake_h24": 0.0,
+  "brake_h36": 0.0,
+  "brake_h48": 0.0,
+  "brake_h72": 0.0,
+  "brake_h96": 0.0,
+  "brake_h120": 0.0,
+  "brake_h168": 0.0,
+  "brake_h240": 0.0,
+  "severity_peak_gain": 2.6,
+  "severity_peak_shift_h": 0.0
+ }
+}
