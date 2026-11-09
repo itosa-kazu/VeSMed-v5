@@ -3,6 +3,7 @@
 
     python arm_b/run_fit.py --maxiter N --deadline 2026-11-10T06:30:00+09:00 [--out-root DIR] [--starts 0,1,...]
     python arm_b/run_fit.py --worker K --maxiter N --deadline ... --out-root DIR   （由上面那条自己起，不手动跑）
+    python arm_b/run_fit.py <同上第一条的参数> --examine-only   （不拟合：只把已有的拟合产物查评、选终版、写报告）
 
 out-root 下：weights/start_<k>/（六个盒子文件 + 考题的 _soft_report.jsonl）、weights/final/（只六个盒子文件）、
 fit_records/start_<k>.json、fit_log.txt、fit_worker_<k>.log、REPORT_practice.md。
@@ -40,6 +41,12 @@ V000_DIR = os.path.join(EXPERIMENT_ROOT, "arm_a", "A1_control_points", "weights"
 PRACTICE_DIR = os.path.join(EXPERIMENT_ROOT, "corpus", "practice")
 BOX_FILES = ("liver.json",) + tuple(f"disease_{k}.json" for k in fit.DISEASE_BOX_KEYS)
 WORST_N = 5
+# 实现者拟合开始前写死的保留集预测：2026-11-10 00:1x JST 交回的 HANDBACK 第 7 条原文，一字不改（报告第 7 节原样带上）。
+PREDICTION_SOURCE = r"C:\Users\wangw\.yakuai\briefs\vesmed_crp_greybox_arm_b_20261109_HANDBACK.md"
+PREREGISTERED_PREDICTION = (
+    "我的保留集预测（现在写死，之后不改）：B 终版保留集主指标 1.30（80% 区间 1.00–1.65）；终版大概率是 v000 起点。"
+    "B 相对 A1：B − A1 = +0.05，成对区间跨 0（分不出，即 A≈B）；B 相对 C：B − C = −0.15，区间大概率也跨 0。"
+)
 
 
 def now_jst() -> str:
@@ -126,6 +133,16 @@ def failed_tests(stdout: str) -> list:
     return [ln.split(" ", 1)[1].split(" - ")[0] for ln in stdout.splitlines() if ln.startswith("FAILED ")]
 
 
+def worker_log_last_line(out_root: str, k: int) -> str:
+    """worker 崩了时 fit_worker_<k>.log 的最后一行（Python 回溯的最后一行就是异常与消息），写进 FAIL 的原因。"""
+    path = os.path.join(out_root, f"fit_worker_{k}.log")
+    if not os.path.isfile(path):
+        return f"fit_worker_{k}.log missing"
+    with open(path, encoding="utf-8") as fh:
+        lines = [ln.strip() for ln in fh if ln.strip()]
+    return f"fit_worker_{k}.log last line: {lines[-1]}" if lines else f"fit_worker_{k}.log empty"
+
+
 def examine_start(k: int, out_root: str, cases) -> dict:
     """一个起点的终点：网格扫描、冻结考题（子进程）、练习指标。任何异常都记进结果（带原因），不丢。"""
     box_dir = os.path.join(out_root, "weights", f"start_{k}")
@@ -133,7 +150,7 @@ def examine_start(k: int, out_root: str, cases) -> dict:
     out = {"start": k, "label": start_label(k), "box_dir": box_dir}
     if not os.path.isfile(rec_path):
         out["status"] = "FAIL"
-        out["reason"] = "worker wrote no fit record (crashed; see fit_worker log)"
+        out["reason"] = f"worker wrote no fit record; {worker_log_last_line(out_root, k)}"
         return out
     with open(rec_path, encoding="utf-8") as fh:
         out["record"] = json.load(fh)
@@ -191,7 +208,8 @@ def write_report(out_root: str, meta: dict, starts: list, final, v000_eval) -> s
           f"- 起点 {len(meta['starts'])} 个：0 = A1 v000；1–{fit.N_RANDOM_STARTS} = 随机，种子 {list(fit.RANDOM_START_SEEDS)}"
           "（抽法与每条理由见 arm_b/fit.py 顶部）。",
           f"- 每起点 maxiter {meta['maxiter']}，硬截止 {meta['deadline']}；L-BFGS-B，梯度 = z 固定处前向差分（步长 {fit.FD_STEP}）。",
-          f"- 拟合开始 {meta['began']}，全部起点结束 {meta['fits_done']}，报告写于 {now_jst()}。",
+          f"- 拟合开始 {meta['began']}，全部起点结束 {meta['fits_done']}（报告写出的时刻记在 fit_log.txt，"
+          "不进报告：同一份拟合产物查评两次，报告逐字节相同）。",
           f"- 解释器 {sys.executable}；PYTHONPATH {os.environ.get('PYTHONPATH', '')}。", ""]
     L += ["## 3. 每个起点", "",
           "| 起点 | 来历 | 目标 起→终 | 练习主指标 | 软偏差和 | 迭代 | 目标调用 | 重启 | 秒 | 停因 | 硬考题 |",
@@ -246,8 +264,8 @@ def write_report(out_root: str, meta: dict, starts: list, final, v000_eval) -> s
         d, lo, hi = metrics.paired_bootstrap_diff(f_errs, v_errs)
         L.append(f"- B 终版练习主指标 {final['eval']['main_metric']:.4f}（{final['eval']['ci95'][0]:.3f}–"
                  f"{final['eval']['ci95'][1]:.3f}）；与 v000 的成对差（B − v000）{d:+.4f}，95% 区间 {lo:+.4f} 到 {hi:+.4f}。")
-    L += ["- 实现者拟合前写死的保留集预测见 HANDBACK（C:\\Users\\wangw\\.yakuai\\briefs\\vesmed_crp_greybox_arm_b_20261109_HANDBACK.md），"
-          "此处不改。", ""]
+    L += [f"- 实现者拟合开始前写死的保留集预测（{PREDICTION_SOURCE} 第 7 条原文，此处不改）：", "",
+          f"  > {PREREGISTERED_PREDICTION}", ""]
     if final is not None:
         res = final["eval"]["results"]
         L += ["## 8. 按诊断分（终版，练习集）", "", "| 诊断 | 例数 | 平均误差 | v000 |", "| --- | --- | --- | --- |"]
@@ -268,15 +286,60 @@ def write_report(out_root: str, meta: dict, starts: list, final, v000_eval) -> s
     return path
 
 
+RUN_HEADER = "=== arm B run: "
+_STAMP_LEN = len("2026-11-10 00:14:07 JST")
+
+
+def run_settings(starts: list, maxiter: int, deadline: str) -> str:
+    """拟合运行的设定在 fit_log.txt 头行里的写法（写与读都用这一处）。"""
+    return f"starts {starts}, maxiter {maxiter}, deadline {deadline}, lambda {fit.SOFT_PENALTY_WEIGHT:.6f}"
+
+
+def fit_times_from_log(log_path: str, starts: list, maxiter: int, deadline: str):
+    """只查评选用：在 fit_log.txt 里找最后一次拟合运行的头行，核它的设定与命令行一致、每个起点的 worker 都退出了；
+    返回（拟合开始时刻, 最后一个 worker 退出时刻）。对不上就报错，不拿别的运行的拟合充数。"""
+    if not os.path.isfile(log_path):
+        raise FileNotFoundError(f"{log_path}: no fit log, nothing to examine")
+    with open(log_path, encoding="utf-8") as fh:
+        lines = [ln.rstrip("\n") for ln in fh]
+    heads = [i for i, ln in enumerate(lines) if ln[_STAMP_LEN + 1:].startswith(RUN_HEADER)]
+    if not heads:
+        raise ValueError(f"{log_path}: no '{RUN_HEADER.strip()}' line")
+    i0 = heads[-1]
+    want = RUN_HEADER + run_settings(starts, maxiter, deadline) + ","
+    if not lines[i0][_STAMP_LEN + 1:].startswith(want):
+        raise ValueError(f"{log_path}: last fit run was '{lines[i0][_STAMP_LEN + 1:]}', command line says '{want}'")
+    exited = {}
+    for ln in lines[i0 + 1:]:
+        body = ln[_STAMP_LEN + 1:]
+        for k in starts:
+            if body.startswith(f"worker {k} exited with code "):
+                exited[k] = ln[:_STAMP_LEN]
+    missing = [k for k in starts if k not in exited]
+    if missing:
+        raise ValueError(f"{log_path}: workers {missing} of the last fit run never exited; fits not finished")
+    return lines[i0][:_STAMP_LEN], max(exited.values())
+
+
 def orchestrate(args) -> int:
     out_root = os.path.abspath(args.out_root)
     os.makedirs(out_root, exist_ok=True)
     log_path = os.path.join(out_root, "fit_log.txt")
     starts = [int(s) for s in args.starts.split(",")]
+    if args.examine_only:
+        began, fits_done = fit_times_from_log(log_path, starts, args.maxiter, args.deadline)
+        append_log(log_path, f"=== arm B examine-only (no fitting; fits of the run that began {began}): starts {starts}, "
+                             f"orchestrator pid {os.getpid()}")
+    else:
+        began, fits_done = fit_all(args, out_root, log_path, starts)
+    return examine_and_select(args, out_root, log_path, starts, began, fits_done)
+
+
+def fit_all(args, out_root: str, log_path: str, starts: list):
+    """每个起点一个 worker 子进程并行拟合，等全部退出；返回（开始时刻, 全部结束时刻）。"""
     deadline_epoch = datetime.fromisoformat(args.deadline).timestamp()
     began = now_jst()
-    append_log(log_path, f"=== arm B run: starts {starts}, maxiter {args.maxiter}, deadline {args.deadline}, "
-                         f"lambda {fit.SOFT_PENALTY_WEIGHT:.6f}, orchestrator pid {os.getpid()}")
+    append_log(log_path, f"{RUN_HEADER}{run_settings(starts, args.maxiter, args.deadline)}, orchestrator pid {os.getpid()}")
     procs = {}
     for k in starts:
         wlog = open(os.path.join(out_root, f"fit_worker_{k}.log"), "w", encoding="utf-8")
@@ -290,7 +353,11 @@ def orchestrate(args) -> int:
         wlog.close()
         append_log(log_path, f"worker {k} exited with code {code}")
         print(f"worker {k} exited {code}", flush=True)
-    fits_done = now_jst()
+    return began, now_jst()
+
+
+def examine_and_select(args, out_root: str, log_path: str, starts: list, began: str, fits_done: str) -> int:
+    """逐起点查评（网格扫描、冻结考题、练习指标），选硬考题全过里练习最好的写 weights/final，写报告，打末行。"""
     cases = load_practice_cases(PRACTICE_DIR)
     examined = []
     for k in starts:
@@ -328,7 +395,13 @@ def main(argv=None) -> int:
     ap.add_argument("--out-root", required=True)
     ap.add_argument("--starts", required=True, help="comma list of start numbers (0 = v000, 1.. = random seeds)")
     ap.add_argument("--worker", type=int)
+    ap.add_argument("--examine-only", action="store_true",
+                    help="no workers, no fitting: examine the fit_records / weights/start_<k> already in --out-root "
+                         "(the fit_log.txt header of the last run must match --starts/--maxiter/--deadline), "
+                         "select, write weights/final and the report")
     args = ap.parse_args(argv)
+    if args.examine_only and args.worker is not None:
+        ap.error("--examine-only and --worker exclude each other")
     sys.stdout.reconfigure(encoding="utf-8")
     if args.worker is not None:
         deadline_epoch = datetime.fromisoformat(args.deadline).timestamp()

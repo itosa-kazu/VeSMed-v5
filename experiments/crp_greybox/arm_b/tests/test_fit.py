@@ -173,3 +173,49 @@ def test_small_budget_fit_runs(v000, cases):
     bs = fit.box_set_from_raw(fit.unpack(r.x, names, v000, "small fit test"))
     constraints.check_box_set(bs)
     assert any("iter 1" in ln for ln in lines)
+
+
+def test_examine_only_reads_existing_fits_and_writes_final(tmp_path, monkeypatch):
+    # 只查评选：不起 worker、不拟合；有 record 的起点照查，没 record 的起点 FAIL 带 worker 日志末行的原因；
+    # 报告第 1 节原样带上，拟合前写死的预测原样带上。
+    import shutil
+
+    import run_fit
+
+    out = tmp_path / "out"
+    (out / "fit_records").mkdir(parents=True)
+    shutil.copyfile(os.path.join(ARM_B, "fit_records", "start_0.json"), out / "fit_records" / "start_0.json")
+    shutil.copytree(os.path.join(V000), out / "weights" / "start_0")
+    (out / "fit_worker_2.log").write_text("Traceback ...\nBoxFormatError: gain must be > 0\n", encoding="utf-8")
+    section1 = "# B 臂报告\n\n## 1. λ 与理由（拟合前写定）\n\n- λ = 1/26，原文一字不改。\n"
+    (out / "REPORT_practice.md").write_text(section1, encoding="utf-8")
+    header = ("2026-11-10 00:14:07 JST === arm B run: starts [0, 2], maxiter 200, "
+              "deadline 2026-11-10T06:30:00+09:00, lambda 0.038462, orchestrator pid 1\n"
+              "2026-11-10 05:28:56 JST worker 0 exited with code 0\n"
+              "2026-11-10 05:28:56 JST worker 2 exited with code 1\n")
+    (out / "fit_log.txt").write_text(header, encoding="utf-8")
+
+    def no_workers(*a, **k):
+        raise AssertionError("examine-only must not start a worker")
+
+    monkeypatch.setattr(run_fit, "fit_all", no_workers)  # 起 worker 的只有 fit_all
+    monkeypatch.setattr(run_fit, "worker", no_workers)
+    monkeypatch.setattr(fit, "fit_one_start", no_workers)
+    argv = ["--maxiter", "200", "--deadline", "2026-11-10T06:30:00+09:00", "--out-root", str(out),
+            "--starts", "0,2", "--examine-only"]
+    assert run_fit.main(argv) == 0
+    final = out / "weights" / "final"
+    assert sorted(os.listdir(final)) == sorted(run_fit.BOX_FILES)
+    load_box_set(str(final))
+    log = (out / "fit_log.txt").read_text(encoding="utf-8")
+    assert "start 0 examined: PASS" in log
+    assert "start 2 examined: FAIL" in log and "BoxFormatError: gain must be > 0" in log
+    report = (out / "REPORT_practice.md").read_text(encoding="utf-8")
+    assert report.startswith(section1.rstrip("\n") + "\n\n## 2.")
+    assert run_fit.PREREGISTERED_PREDICTION in report
+    assert "BoxFormatError: gain must be > 0" in report
+
+    # 拟合日志的设定对不上命令行：报错，不拿别的运行的拟合充数
+    bad = argv.copy()
+    bad[1] = "100"
+    assert run_fit.main(bad) == 2
