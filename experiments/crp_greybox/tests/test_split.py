@@ -89,8 +89,12 @@ def _manifest():
 
 def test_sealed_manifest_shape_and_no_holdout_pmcid(sc):
     man = _manifest()
-    assert set(man) == {"round", "split_rule", "practice", "holdout_counts", "holdout", "holdout_manifest_sha256",
-                        "file_sha256_rule", "anon_id_rule", "sealed_at"}
+    v1_keys = {"round", "split_rule", "practice", "holdout_counts", "holdout", "holdout_manifest_sha256",
+               "file_sha256_rule", "anon_id_rule", "sealed_at"}
+    v2_keys = {"manifest_version", "v2_change", "holdout_manifest_v1_sha256"}
+    later = {"r2", "r1r2", "known_overlap_r1"}  # 封存 r2 追加的段
+    assert v1_keys | v2_keys <= set(man) <= v1_keys | v2_keys | later
+    assert man["manifest_version"] == 2
     assert man["split_rule"] == sc.SPLIT_RULE
     practice_ids = {p["case_id"] for p in man["practice"]}
     allowed = {re.search(r"PMC\d+", cid).group(0) for cid in practice_ids}
@@ -98,13 +102,70 @@ def test_sealed_manifest_shape_and_no_holdout_pmcid(sc):
         text = fh.read()
     assert set(re.findall(r"PMC\d+", text)) <= allowed
     for h in man["holdout"]:
-        assert set(h) == {"anon_id", "file_sha256"} and re.fullmatch(r"[0-9a-f]{12}", h["anon_id"])
+        assert set(h) == {"anon_id", "file_sha256", "file_sha256_v1"} and re.fullmatch(r"[0-9a-f]{12}", h["anon_id"])
 
 
 def test_practice_dir_matches_manifest(sc):
     man = _manifest()
     pdir = os.path.join(CORPUS, "practice")
     on_disk = sorted(n[:-5] for n in os.listdir(pdir) if n.endswith(".json"))
-    assert on_disk == sorted(p["case_id"] for p in man["practice"])
-    for p in man["practice"]:
+    entries = man["practice"] + man.get("r2", {}).get("practice", [])
+    assert on_disk == sorted(p["case_id"] for p in entries)
+    for p in entries:
         assert sc.file_sha256(os.path.join(pdir, p["case_id"] + ".json")) == p["sha256"]
+
+
+def test_r1_practice_files_gained_only_the_admission_fields(sc):
+    """封存 r2：r1 练习例并入入院时严重度；v1 哈希 = 去掉这两行后的文件，分配不变。"""
+    from greybox import fixture
+    man = _manifest()
+    pdir = os.path.join(CORPUS, "practice")
+    assert len(man["practice"]) == 26
+    for p in man["practice"]:
+        path = os.path.join(pdir, p["case_id"] + ".json")
+        assert sc.file_sha256_without_admission(path) == p["sha256_v1"] != p["sha256"]
+        c = fixture.load_case(path)
+        assert c.severity_at_admission is not None and c.severity_at_admission_evidence
+
+
+def _merge_mod():
+    spec = importlib.util.spec_from_file_location("merge_admission_r1", os.path.join(CORPUS, "merge_admission_r1.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize("nl", ["\n", "\r\n"])
+def test_insert_admission_adds_two_lines_only(sc, nl, tmp_path):
+    m = _merge_mod()
+    text = nl.join(['{', '  "severity": {', '    "score": 0.5', '  },', '  "crp_series": [', '    1', '  ],',
+                    '  "notes": "x"', '}', ''])
+    out = m.insert_admission(text, 0.35, "I1: 入院 format test")
+    d = json.loads(out)
+    assert d["severity_at_admission"] == 0.35 and d["severity_at_admission_evidence"] == "I1: 入院 format test"
+    assert out.count(nl) == text.count(nl) + 2 and ("\r\n" in out) == (nl == "\r\n")
+    p = tmp_path / "x.json"
+    p.write_text(out, encoding="utf-8", newline="")
+    q = tmp_path / "y.json"
+    q.write_text(text, encoding="utf-8", newline="")
+    assert sc.file_sha256_without_admission(str(p)) == sc.file_sha256(str(q))
+    with pytest.raises(ValueError):
+        m.insert_admission(out, 0.35, "again")
+
+
+def test_assign_jstage_key_and_nobox(sc):
+    items = [("CRP_BACTERIAL_PNEUMONIA_JSTAGE101", "CRP_BACTERIAL_PNEUMONIA_JSTAGE101", "bacterial_pneumonia"),
+             ("CRP_BACTERIAL_PNEUMONIA_PMC9000001", "PMC9000001", "bacterial_pneumonia"),
+             ("CRP_BACTERIAL_PNEUMONIA_PMC9000002", "PMC9000002", "bacterial_pneumonia"),
+             ("CRP_OTHER_BACTERIAL_INFECTION_PMC9000003", "PMC9000003", "other_bacterial_infection")]
+    out = sc.assign(items)
+    ranked = sorted(items[:3], key=lambda it: hashlib.sha256(it[1].encode("utf-8")).hexdigest())
+    assert [out[it[0]] for it in ranked] == ["practice", "holdout", "holdout"]
+    assert out["CRP_OTHER_BACTERIAL_INFECTION_PMC9000003"] == "holdout_nobox"
+
+
+def test_nobox_is_exactly_the_keys_without_a_composition(sc):
+    from greybox import combine, fixture
+    assert set(sc.STRATIFIED + sc.HOLDOUT_ONLY + sc.NOBOX) == set(fixture.DIAGNOSIS_KEYS)
+    assert set(sc.STRATIFIED + sc.HOLDOUT_ONLY) == set(combine.COMPOSITIONS)
+    assert sc.NOBOX == ("other_bacterial_infection",)
