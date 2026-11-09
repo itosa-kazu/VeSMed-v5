@@ -1,0 +1,257 @@
+"""病例 fixture 严格加载。格式见 experiments/crp_greybox/corpus/SCHEMA.md（与代理 B 共用，一个字不改）。
+
+缺字段、类型错、取值不在枚举里一律抛 FixtureError，不补默认值。SCHEMA.md 后半「加载器怎么读」写了
+格式没写死的几处在这里怎么读。严重度只读 fixture 里代理 B 按尺子打的分，这里不算。
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+from dataclasses import dataclass, field
+
+from .errors import FixtureError
+
+DIAGNOSIS_KEYS = (
+    "bacterial_pneumonia",
+    "acute_pyelonephritis",
+    "influenza_covid19",
+    "sle_active_no_infection",
+    "sle_with_bacterial_infection",
+    "adult_onset_still",
+)
+LIVER_GRADES = ("none", "cirrhosis_compensated", "cirrhosis_decompensated", "acute_liver_failure", "not_mentioned")
+TOCILIZUMAB_ON = (True, False, "not_mentioned")
+RAW_UNITS = {"mg/dL": 10.0, "mg/L": 1.0}
+TREATMENT_KINDS = ("antibiotic", "antiviral", "steroid", "tocilizumab", "other")
+MIN_CRP_POINTS = 4
+UNIT_CHECK_REL_TOL = 0.01
+
+TOP_FIELDS = (
+    "case_id", "source_pmcid", "source_pmid", "source_url", "license", "diagnosis", "modifiers",
+    "onset", "severity", "crp_series", "treatments", "quality_warnings", "notes",
+)
+FILENAME_RE = re.compile(r"^CRP_([A-Z0-9_]+)_PMC(\d+)\.json$")
+
+
+@dataclass(frozen=True)
+class CrpPoint:
+    hours_since_onset: float
+    hours_precision: float
+    raw_value: object
+    raw_unit: str
+    mg_per_L: float
+    location: str
+    figure_read: bool
+
+
+@dataclass(frozen=True)
+class Treatment:
+    name_ja: str
+    name_en: str
+    kind: str
+    start_hours_since_onset: float
+    stop_hours_since_onset: float | None
+
+
+@dataclass
+class Case:
+    case_id: str
+    path: str
+    source_pmcid: str
+    source_pmid: object
+    source_url: str
+    license: str
+    diagnosis_key: str
+    diagnosis_name_ja: str
+    diagnosis_name_en: str
+    tocilizumab_on: object  # True | False | "not_mentioned"
+    tocilizumab_last_dose_hours_before_onset: float | None
+    liver_grade: str
+    onset_definition: str
+    onset_precision_hours: float
+    severity: float
+    severity_rubric_version: str
+    crp: tuple
+    treatments: tuple
+    quality_warnings: tuple
+    notes: str
+    raw: dict = field(repr=False, default_factory=dict)
+    extra: dict = field(repr=False, default_factory=dict)
+
+    def times_h(self):
+        return [p.hours_since_onset for p in self.crp]
+
+    def values_mg_l(self):
+        return [p.mg_per_L for p in self.crp]
+
+
+def _fail(where, msg):
+    raise FixtureError(f"{where}: {msg}")
+
+
+def _obj(d, where):
+    if not isinstance(d, dict):
+        _fail(where, "must be an object")
+    return d
+
+
+def _need(d, keys, where):
+    _obj(d, where)
+    missing = [k for k in keys if k not in d]
+    if missing:
+        _fail(where, f"missing fields {missing}")
+
+
+def _str(v, where, allow_empty=False):
+    if not isinstance(v, str) or (not allow_empty and not v.strip()):
+        _fail(where, f"must be a {'string' if allow_empty else 'non-empty string'}, got {v!r}")
+    return v
+
+
+def _num(v, where):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+        _fail(where, f"must be a finite number, got {v!r}")
+    return float(v)
+
+
+def _bool(v, where):
+    if not isinstance(v, bool):
+        _fail(where, f"must be true or false, got {v!r}")
+    return v
+
+
+def load_case(path: str) -> Case:
+    name = os.path.basename(path)
+    m = FILENAME_RE.match(name)
+    if not m:
+        _fail(name, "file name must be CRP_<DIAGNOSIS_KEY>_PMC<digits>.json")
+    with open(path, encoding="utf-8") as fh:
+        try:
+            raw = json.load(fh)
+        except json.JSONDecodeError as exc:
+            raise FixtureError(f"{name}: not valid JSON: {exc}") from exc
+    w = name
+    _need(raw, TOP_FIELDS, w)
+
+    case_id = _str(raw["case_id"], f"{w}.case_id")
+    if case_id != name[:-5]:
+        _fail(w, f"case_id {case_id!r} != file name without .json")
+    pmcid = _str(raw["source_pmcid"], f"{w}.source_pmcid")
+    if pmcid.upper().removeprefix("PMC") != m.group(2):
+        _fail(w, f"source_pmcid {pmcid!r} does not match file name PMC{m.group(2)}")
+    pmid = raw["source_pmid"]
+    if pmid is not None and not isinstance(pmid, (str, int)):
+        _fail(f"{w}.source_pmid", "must be a string, integer or null")
+    url = _str(raw["source_url"], f"{w}.source_url")
+    lic = _str(raw["license"], f"{w}.license")
+
+    dx = raw["diagnosis"]
+    _need(dx, ("key", "name_ja", "name_en", "source_text"), f"{w}.diagnosis")
+    if dx["key"] not in DIAGNOSIS_KEYS:
+        _fail(f"{w}.diagnosis.key", f"{dx['key']!r} not in {DIAGNOSIS_KEYS}")
+    if m.group(1) != dx["key"].upper():
+        _fail(w, f"file name diagnosis {m.group(1)} != diagnosis.key upper-cased {dx['key'].upper()}")
+    _str(dx["name_ja"], f"{w}.diagnosis.name_ja")
+    _str(dx["name_en"], f"{w}.diagnosis.name_en")
+    _str(dx["source_text"], f"{w}.diagnosis.source_text")
+
+    mods = raw["modifiers"]
+    _need(mods, ("tocilizumab", "liver"), f"{w}.modifiers")
+    toc = mods["tocilizumab"]
+    _need(toc, ("on", "last_dose_hours_before_onset", "source_text"), f"{w}.modifiers.tocilizumab")
+    if not any(toc["on"] is v or (isinstance(v, str) and toc["on"] == v) for v in TOCILIZUMAB_ON):
+        _fail(f"{w}.modifiers.tocilizumab.on", f"must be true, false or \"not_mentioned\", got {toc['on']!r}")
+    last = toc["last_dose_hours_before_onset"]
+    if last is not None:
+        last = _num(last, f"{w}.modifiers.tocilizumab.last_dose_hours_before_onset")
+        if toc["on"] is not True:
+            _fail(f"{w}.modifiers.tocilizumab", "last_dose_hours_before_onset must be null unless on is true")
+    _str(toc["source_text"], f"{w}.modifiers.tocilizumab.source_text", allow_empty=True)
+    liv = mods["liver"]
+    _need(liv, ("grade", "source_text"), f"{w}.modifiers.liver")
+    if liv["grade"] not in LIVER_GRADES:
+        _fail(f"{w}.modifiers.liver.grade", f"{liv['grade']!r} not in {LIVER_GRADES}")
+    _str(liv["source_text"], f"{w}.modifiers.liver.source_text", allow_empty=True)
+
+    onset = raw["onset"]
+    _need(onset, ("hour_zero_definition", "precision_hours", "source_text"), f"{w}.onset")
+    onset_def = _str(onset["hour_zero_definition"], f"{w}.onset.hour_zero_definition")
+    prec = _num(onset["precision_hours"], f"{w}.onset.precision_hours")
+    if prec < 0:
+        _fail(f"{w}.onset.precision_hours", "must be >= 0")
+    _str(onset["source_text"], f"{w}.onset.source_text")
+
+    sev = raw["severity"]
+    _need(sev, ("score", "rubric_version", "evidence"), f"{w}.severity")
+    score = _num(sev["score"], f"{w}.severity.score")
+    if not (0.0 <= score <= 1.0):
+        _fail(f"{w}.severity.score", f"{score} not in [0, 1]")
+    rubric = _str(sev["rubric_version"], f"{w}.severity.rubric_version")
+    _str(sev["evidence"], f"{w}.severity.evidence")
+
+    series = raw["crp_series"]
+    if not isinstance(series, list) or len(series) < MIN_CRP_POINTS:
+        _fail(f"{w}.crp_series", f"must list at least {MIN_CRP_POINTS} points")
+    pts = []
+    for i, p in enumerate(series):
+        pw = f"{w}.crp_series[{i}]"
+        _need(p, ("hours_since_onset", "hours_precision", "raw_value", "raw_unit", "mg_per_L", "location", "figure_read"), pw)
+        t = _num(p["hours_since_onset"], f"{pw}.hours_since_onset")
+        tp = _num(p["hours_precision"], f"{pw}.hours_precision")
+        if tp < 0:
+            _fail(f"{pw}.hours_precision", "must be >= 0")
+        if p["raw_unit"] not in RAW_UNITS:
+            _fail(f"{pw}.raw_unit", f"must be one of {list(RAW_UNITS)}, got {p['raw_unit']!r}")
+        mg = _num(p["mg_per_L"], f"{pw}.mg_per_L")
+        if mg < 0:
+            _fail(f"{pw}.mg_per_L", "must be >= 0")
+        rv = p["raw_value"]
+        if isinstance(rv, bool) or not isinstance(rv, (int, float, str)):
+            _fail(f"{pw}.raw_value", "must be a number or the source string")
+        if isinstance(rv, (int, float)):
+            expect = float(rv) * RAW_UNITS[p["raw_unit"]]
+            if abs(expect - mg) > UNIT_CHECK_REL_TOL * max(abs(expect), 1e-9):
+                _fail(pw, f"mg_per_L {mg} != raw_value {rv} {p['raw_unit']} converted ({expect})")
+        loc = _str(p["location"], f"{pw}.location")
+        fr = _bool(p["figure_read"], f"{pw}.figure_read")
+        pts.append(CrpPoint(t, tp, rv, p["raw_unit"], mg, loc, fr))
+    times = [p.hours_since_onset for p in pts]
+    if any(b < a for a, b in zip(times, times[1:])):
+        _fail(f"{w}.crp_series", "must be sorted by hours_since_onset")
+
+    trs = raw["treatments"]
+    if not isinstance(trs, list):
+        _fail(f"{w}.treatments", "must be a list")
+    treatments = []
+    for i, tr in enumerate(trs):
+        tw = f"{w}.treatments[{i}]"
+        _need(tr, ("name_ja", "name_en", "kind", "start_hours_since_onset", "stop_hours_since_onset"), tw)
+        if tr["kind"] not in TREATMENT_KINDS:
+            _fail(f"{tw}.kind", f"{tr['kind']!r} not in {TREATMENT_KINDS}")
+        start = _num(tr["start_hours_since_onset"], f"{tw}.start_hours_since_onset")
+        stop = tr["stop_hours_since_onset"]
+        if stop is not None:
+            stop = _num(stop, f"{tw}.stop_hours_since_onset")
+        treatments.append(Treatment(_str(tr["name_ja"], f"{tw}.name_ja"), _str(tr["name_en"], f"{tw}.name_en"), tr["kind"], start, stop))
+
+    qw = raw["quality_warnings"]
+    if not isinstance(qw, list) or not all(isinstance(x, str) for x in qw):
+        _fail(f"{w}.quality_warnings", "must be a list of strings")
+    notes = _str(raw["notes"], f"{w}.notes", allow_empty=True)
+
+    extra = {k: v for k, v in raw.items() if k not in TOP_FIELDS}
+    return Case(
+        case_id=case_id, path=path, source_pmcid=pmcid, source_pmid=pmid, source_url=url, license=lic,
+        diagnosis_key=dx["key"], diagnosis_name_ja=dx["name_ja"], diagnosis_name_en=dx["name_en"],
+        tocilizumab_on=toc["on"], tocilizumab_last_dose_hours_before_onset=last, liver_grade=liv["grade"],
+        onset_definition=onset_def, onset_precision_hours=prec, severity=score, severity_rubric_version=rubric,
+        crp=tuple(pts), treatments=tuple(treatments), quality_warnings=tuple(qw), notes=notes, raw=raw, extra=extra,
+    )
+
+
+def load_cases(directory: str) -> list:
+    """读一个目录下所有 CRP_*.json；任何一份不合格就整体报错（不跳过）。"""
+    names = sorted(n for n in os.listdir(directory) if n.startswith("CRP_") and n.endswith(".json"))
+    return [load_case(os.path.join(directory, n)) for n in names]
