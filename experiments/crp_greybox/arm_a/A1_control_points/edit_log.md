@@ -433,3 +433,330 @@
  "logged_at": "2026-11-09T11:59:22+00:00"
 }
 ```
+
+```json
+{
+ "round": 11,
+ "form": "control_points",
+ "box": "disease_influenza_covid19",
+ "target": [
+  "brake_h24",
+  "brake_h36",
+  "brake_h48",
+  "brake_h72",
+  "brake_h96"
+ ],
+ "before": {
+  "brake_h24": 0.8,
+  "brake_h36": 0.7,
+  "brake_h48": 0.6,
+  "brake_h72": 0.4,
+  "brake_h96": 0.25
+ },
+ "after": {
+  "brake_h24": 0.6,
+  "brake_h36": 0.5,
+  "brake_h48": 0.4,
+  "brake_h72": 0.25,
+  "brake_h96": 0.15
+ },
+ "reason": "6 of 7 cases are COVID-19, mostly severe; severe COVID-19 has a blunted and short type-I interferon response (Hadjadj J, et al. Science 2020;369:718-24, PMID 32661059), so the IFN-alpha-like brake is lowered from day 1 and gone by day 5 instead of staying at 0.6-0.8 through day 2; early CRP under the box was low against 74-90 mg/L seen on day 1-6",
+ "cases": [
+  "CRP_INFLUENZA_COVID19_PMC7675634",
+  "CRP_INFLUENZA_COVID19_PMC4700760"
+ ],
+ "metric_before": 1.226,
+ "metric_after": 1.225,
+ "ci95_after": [
+  0.951,
+  1.526
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.581,
+  "adult_onset_still": 1.767,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.252
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:00:37+00:00"
+}
+```
+
+```json
+{
+ "round": 12,
+ "form": "control_points",
+ "box": "disease_influenza_covid19",
+ "target": [
+  "brake_h24",
+  "brake_h36",
+  "brake_h48",
+  "brake_h72",
+  "brake_h96"
+ ],
+ "before": {
+  "brake_h24": 0.6,
+  "brake_h36": 0.5,
+  "brake_h48": 0.4,
+  "brake_h72": 0.25,
+  "brake_h96": 0.15
+ },
+ "after": {
+  "brake_h24": 0.8,
+  "brake_h36": 0.7,
+  "brake_h48": 0.6,
+  "brake_h72": 0.4,
+  "brake_h96": 0.25
+ },
+ "reason": "revert v011: the weaker brake gained 0.001 on the practice metric (noise) and pushed the severity-0.5 viral peak to 43 mg/L, out of U4's 10-40 band; the influenza half of this key still needs the early IFN-alpha brake",
+ "cases": [],
+ "metric_before": 1.225,
+ "metric_after": 1.226,
+ "ci95_after": [
+  0.953,
+  1.526
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.581,
+  "adult_onset_still": 1.767,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.255
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:01:22+00:00"
+}
+```
+
+```json
+{
+ "round": 13,
+ "form": "control_points",
+ "box": "disease_adult_onset_still",
+ "target": [
+  "severity_peak_gain"
+ ],
+ "before": {
+  "severity_peak_gain": 1.6
+ },
+ "after": {
+  "severity_peak_gain": 1.0
+ },
+ "reason": "in the 7 practice AOSD cases with z fitted, the more severe ones (rubric A3-A4: MAS, DIC, organ failure) have the lower fitted z1 (-2.2, -2.1 at 0.75-0.8; +0.8, +0.9 at 0.55-0.6): AOSD severity in this rubric is mostly MAS / organ involvement, which is IFN-gamma / IL-18 driven rather than IL-6 driven, so severity should not raise the CRP drive; gain set to 1 (no severity effect)",
+ "cases": [
+  "CRP_ADULT_ONSET_STILL_PMC13271067",
+  "CRP_ADULT_ONSET_STILL_PMC4307634",
+  "CRP_ADULT_ONSET_STILL_PMC13632789",
+  "CRP_ADULT_ONSET_STILL_PMC5919867"
+ ],
+ "metric_before": 1.226,
+ "metric_after": 1.22,
+ "ci95_after": [
+  0.95,
+  1.517
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.581,
+  "adult_onset_still": 1.749,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.255
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:01:38+00:00"
+}
+```
+
+```json
+{
+ "round": 14,
+ "form": "control_points",
+ "box": "disease_acute_pyelonephritis",
+ "target": [
+  "push_h240"
+ ],
+ "before": {
+  "push_h240": 0.1
+ },
+ "after": {
+  "push_h240": 0.06
+ },
+ "reason": "the held 0.1 after day 10 kept the drained renal abscess case at 99 mg/L through day 49 while CRP drifted down to 29 and 7 mg/L; an abscess that has been drained resolves over weeks, so the long-run drive is lowered to 0.06 (still well above the uncomplicated-pneumonia residual)",
+ "cases": [
+  "CRP_ACUTE_PYELONEPHRITIS_PMC10602843"
+ ],
+ "metric_before": 1.22,
+ "metric_after": 1.233,
+ "ci95_after": [
+  0.972,
+  1.522
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.665,
+  "adult_onset_still": 1.749,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.255
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:02:02+00:00"
+}
+```
+
+```json
+{
+ "round": 15,
+ "form": "control_points",
+ "box": "disease_influenza_covid19",
+ "target": [
+  "push_h168"
+ ],
+ "before": {
+  "push_h168": 0.13
+ },
+ "after": {
+  "push_h168": 0.1
+ },
+ "reason": "the milder COVID-19 cases end their drive in the second week (79 mg/L on day 9-10 down to 2 mg/L by day 17; 145 to 5 mg/L between day 7 and 10); push at day 7 lowered 0.13 -> 0.10 so the day 7-10 fall is steeper before the 0.015 convalescent tail",
+ "cases": [
+  "CRP_INFLUENZA_COVID19_PMC7362677",
+  "CRP_INFLUENZA_COVID19_PMC7675634"
+ ],
+ "metric_before": 1.233,
+ "metric_after": 1.235,
+ "ci95_after": [
+  0.968,
+  1.528
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.665,
+  "adult_onset_still": 1.749,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.262
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:02:15+00:00"
+}
+```
+
+```json
+{
+ "round": 16,
+ "form": "control_points",
+ "box": "disease_acute_pyelonephritis",
+ "target": [
+  "push_h240"
+ ],
+ "before": {
+  "push_h240": 0.06
+ },
+ "after": {
+  "push_h240": 0.1
+ },
+ "reason": "revert v014: lowering the held drive also lowered the pchip curve between day 7 and 10 and cost the three slow cases more than it gained on the one long tail (pyelonephritis 0.581 -> 0.665)",
+ "cases": [
+  "CRP_ACUTE_PYELONEPHRITIS_PMC12580336",
+  "CRP_ACUTE_PYELONEPHRITIS_PMC12584081",
+  "CRP_ACUTE_PYELONEPHRITIS_PMC10602843"
+ ],
+ "metric_before": 1.235,
+ "metric_after": 1.222,
+ "ci95_after": [
+  0.943,
+  1.53
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.581,
+  "adult_onset_still": 1.749,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.262
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:02:39+00:00"
+}
+```
+
+```json
+{
+ "round": 17,
+ "form": "control_points",
+ "box": "disease_influenza_covid19",
+ "target": [
+  "push_h168"
+ ],
+ "before": {
+  "push_h168": 0.1
+ },
+ "after": {
+  "push_h168": 0.13
+ },
+ "reason": "revert v015: the steeper day 7-10 fall helped neither mild case (the held tail after 240 h dominates them) and cost the severe late presenters (influenza/COVID-19 1.255 -> 1.262)",
+ "cases": [
+  "CRP_INFLUENZA_COVID19_PMC7362677",
+  "CRP_INFLUENZA_COVID19_PMC7725631"
+ ],
+ "metric_before": 1.222,
+ "metric_after": 1.22,
+ "ci95_after": [
+  0.95,
+  1.517
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.581,
+  "adult_onset_still": 1.749,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.255
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:02:52+00:00"
+}
+```
+
+```json
+{
+ "round": 18,
+ "form": "control_points",
+ "box": "disease_influenza_covid19",
+ "target": [
+  "severity_peak_gain"
+ ],
+ "before": {
+  "severity_peak_gain": 3.0
+ },
+ "after": {
+  "severity_peak_gain": 3.5
+ },
+ "reason": "all four severe (0.8-0.95) COVID-19 cases fit with positive z1 (+0.6 to +2.3), i.e. the box under-draws severe viral pneumonia, whose CRP is routinely 100-250 mg/L in the inflammatory phase; gain 3.0 -> 3.5 raises severity-1.0 push by about 17% and leaves severity 0.5 (U4) untouched",
+ "cases": [
+  "CRP_INFLUENZA_COVID19_PMC7279948",
+  "CRP_INFLUENZA_COVID19_PMC7559384",
+  "CRP_INFLUENZA_COVID19_PMC7675634",
+  "CRP_INFLUENZA_COVID19_PMC7725631"
+ ],
+ "metric_before": 1.22,
+ "metric_after": 1.219,
+ "ci95_after": [
+  0.948,
+  1.517
+ ],
+ "by_diagnosis_after": {
+  "acute_pyelonephritis": 0.581,
+  "adult_onset_still": 1.749,
+  "bacterial_pneumonia": 0.946,
+  "influenza_covid19": 1.252
+ },
+ "hard_tests_exit_code": 0,
+ "logged_at": "2026-11-09T12:03:22+00:00"
+}
+```
+
+```json
+{
+ "round": "note-after-v018",
+ "form": "control_points",
+ "box": "all disease boxes",
+ "target": "form (not switched)",
+ "before": "control_points",
+ "after": "control_points",
+ "reason": "loop stopped: v014-v018 are five consecutive rounds without a practice gain of 0.005 or more over v013 (1.220); final = v013",
+ "form_change_reason": "Recorded, not acted on (this batch does not run A2). Curve the control-point form cannot draw: for a patient first seen late (first CRP at or after 240 h: 9 of 26 practice cases = 6 AOSD, 1 pneumonia, 2 COVID-19) every disease box is flat after 240 h by construction (boxes.py holds the last grid value), and z1 only rescales it, so the prediction after the first two points is a flat line at their level, while the real course falls after admission because treatment starts. Chain: (1) flat predictions for late presenters <- (2) the box clock is hours since onset and the grid ends at 240 h <- (3) the disease box has no treatment / presentation input, so the time of the fall is not knowable from its inputs (FACTS.md item 4 already lists this). Layer 3 is a design decision (CEO brief 2026-11-09 and foreman 15:49 box design: h takes only time and severity). An nn box would fix layer 2 (it can draw beyond 240 h) but not layer 3, so switching to A2 would not draw this curve either; the fix sits in the box inputs, which is the CEO's call.",
+ "logged_at": "2026-11-09T12:04:37+00:00"
+}
+```

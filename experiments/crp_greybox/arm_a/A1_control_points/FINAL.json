@@ -1,0 +1,18 @@
+{
+ "branch": "A1",
+ "form": "control_points",
+ "final_version": 13,
+ "weights_dir": "experiments/crp_greybox/arm_a/A1_control_points/weights/v013",
+ "practice_main_metric": 1.220,
+ "practice_ci95": [0.950, 1.517],
+ "v000_practice_main_metric": 1.357,
+ "v000_practice_ci95": [1.062, 1.676],
+ "paired_final_minus_v000": {"mean": -0.137, "ci95": [-0.341, 0.040]},
+ "hard_tests": "all pass (pytest exit 0) in every version v000-v018",
+ "soft_tests_missed_at_final": ["U3[bacterial_pneumonia].peak_h = 74.5 h", "U3[acute_pyelonephritis].peak_h = 64 h", "U4[influenza_covid19@0.5].peak_mg_l = 42.7"],
+ "rounds_run": 18,
+ "stop_rule": "v014-v018: five consecutive rounds without a practice gain of >= 0.005 over v013 (the 0.005 threshold is the writer's own, stated in REPORT_practice.md)",
+ "reason": "v013 has the lowest practice metric among versions whose last edit gained >= 0.005; v017 has the same numbers (v014 and v015 reverted), and v018 (1.219) differs only by a severity gain change worth 0.001, which is noise, so it is not taken. Every number in v013 still has a mechanism sentence in its box description; no basal-knob shortcut is used.",
+ "holdout": "not opened, not evaluated; prediction sealed in REPORT_practice.md section 7",
+ "written": "2026-11-09 JST, before any holdout result"
+}
