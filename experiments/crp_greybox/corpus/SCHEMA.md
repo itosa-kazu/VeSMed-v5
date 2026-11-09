@@ -1,5 +1,7 @@
 # CRP 灰箱实验 病例 fixture 格式
 
+> **第二轮补充见 `SCHEMA_ADDENDUM.md`**（工头 2026-11-09 深夜裁定 (a)(b)，封存 r2 时进仓库）：入院时严重度两个字段与时间点约定、J-STAGE 例的 `JSTAGE<数字>` 编号与 `source_doi`、新诊断键 `other_bacterial_infection`、"发病后 ≥ 4 个时刻"的数法。下面的格式本体不改；两处冲突（文件名只认 `PMC`、诊断键只有六个）以补充为准。
+
 来源：工头派给代理 A 的说明 `experiments/crp_greybox/TASK_FOREMAN_A_20261109.md`「fixture 格式」一节，原样照抄，一个字没改。代理 A（骨架）与代理 B（收病例）共用这一份；骨架的加载器 `greybox/fixture.py` 严格按这一份读，缺字段直接报错，不补默认值。要改格式，写进 HANDBACK 由工头定，不在这里改。
 
 ---
