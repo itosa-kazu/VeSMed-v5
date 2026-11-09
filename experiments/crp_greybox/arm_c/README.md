@@ -12,4 +12,7 @@
 **C'（候选，第一批不实现）= 新主线 stories 的 serum_crp 读数**，只覆盖 細菌性肺炎 / bacterial pneumonia、
 急性腎盂腎炎 / acute pyelonephritis、ウイルス性肺炎 / viral pneumonia 三个病；见上一级 `README.md` 第 2 节。
 
-第一批只搭接口，不在病例上跑。
+第二批（2026-11-09 深夜）：`evaluate.py` 是 C 臂的命令行（`python -m arm_c.evaluate --variant weighted_median|midpoint
+--practice-dir <dir> | --holdout-dir <dir>`，输出与 `greybox/evaluate.py` 同形，另加 `variant` 与 `v5_files`）；
+练习集两种读数的结果在 `REPORT_practice.md`，原始 JSON 在 `practice_runs/`。三臂比较与判定在 `greybox/compare.py`，
+评法见上一级 `README.md` 第 4 节。

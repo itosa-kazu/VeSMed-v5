@@ -51,3 +51,23 @@
 `TASK_*.md` 任务书；`FACTS.md` 四条待查证的结论与出处；`tests/` 考题（`test_units.py` 冻结，哈希在 `FROZEN_MANIFEST.json`）与骨架自检；`greybox/` 骨架；`arm_a/` `arm_b/` `arm_c/` 三个臂的接口；`corpus/` 病例（`SCHEMA.md` 是格式，其余归代理 B）。
 
 **封存 r1 核对（任何人都能跑）。** `python experiments/crp_greybox/corpus/split_check.py --sealed-root <封存目录 r1> [--staging-cases <暂存 r1\cases>]`：用 `greybox/fixture.py` 真加载全部病例、按 `sealed_manifest.json` 里的 `split_rule` 重分，核对 `corpus/practice/`、两份 manifest、`holdout/`；退出码 0 = 全对，1 = 分配对不上，2 = 分配对但仓库里出现了保留集的 PMCID（只报计数）。
+
+## 4. 评法（2026-11-09 深夜写定，在任何保留集结果出来之前；评完不许改）
+
+保留集只评一次，三臂同时评（CEO 任务书第 121 行），比较与判定由 `greybox/compare.py` 做，代码头部的说明与这里一致。
+
+- **配对**：A、B、C 三份 evaluate 输出必须是同一个 split、同一组 case_id（不同就报错，不取交集），按 case_id 对齐。
+  C 用 `weighted_median` 读数（第 1 节第 2 条）；`midpoint` 只旁报。
+- **区间**：每臂主指标与成对差 A−B、A−C、B−C 都用按病例 bootstrap，95%（CEO 任务书第 132 行），重抽 2000 次、种子
+  20261109——与第一批骨架 `greybox/metrics.py` 里 `N_BOOT`、`BOOT_SEED` 是同一对数（种子取实验开工日期），compare 显式传入。
+- **判定**（每条判定在输出里带触发它的 CEO 任务书原文与行号，运行时逐字核对文件）：
+  1. A 终版冻结考题（`tests/test_units.py`，用 `arm_a/loop.py` 的 `run_unit_tests` 跑）pytest 退出码 ≠ 0 → FAIL（第 138 行）。
+  2. A−C 区间整段 > 0 → FAIL（第 138 行"保留集不如C"，"不如"按第 132 行要求区间不跨 0）。
+  3. A−C 区间整段 < 0，且 A−B 区间不是整段 > 0 → PASS（第 136 行）。
+  4. A−C 区间跨 0（含碰 0）→ HONEST_UNSUPPORTED（第 137 行）。
+  5. A 确定地优于 C、却确定地劣于 B：三条规则都没直接写，记 HONEST_UNSUPPORTED 并标 `rule_gap`，交工头 / CEO 定。
+  "病例不够"没有写定的例数门槛，不发明；例少就体现在区间宽上。
+- **敏感性分析（旁报）**：保留集 25 例里 6 例在仓库别处能查到（`corpus/CORPUS_LOG.md` 第 9 节"已知泄漏"）。
+  `compare --exclude-overlap --cases-dir <保留集目录>` 用 `corpus/split_check.py` 的 `repo_leaks`（与 split_check
+  退出码 2 同一份判定）找出这些例，从三臂一起剔掉，按同一套评法另报一组；本次评估自己写在 `results/` 下的输出与三份输入
+  JSON 里的命中不算。只报剔掉几例，不报例名或 PMCID。**主结论用全部 25 例，剔后那组只旁报。**
