@@ -228,7 +228,7 @@
 
 **工头裁定原文（2026-11-09 深夜，对 r2 交回第 10 条；照做）：**
 - (a) 新诊断键 other_bacterial_infection 与 CRP_<KEY>_JSTAGE<n> 编号：读取器放行；SCHEMA_ADDENDUM 进仓库 corpus/（并进 SCHEMA.md 或作为 SCHEMA_ADDENDUM.md 并在 SCHEMA.md 开头指过去，二选一，写明）。→ 取后者：`SCHEMA_ADDENDUM.md` 单独成文，`SCHEMA.md` 开头一行指过去。
-- (b) 入院时严重度的时间点 = 第一次测 CRP 的那次就诊：写成约定进尺子 v1.1 / SCHEMA，注明"入院当日"与"第一次测 CRP 的就诊"两种读法都存（字段名你按 SCHEMA_ADDENDUM 已有的定，一处定义）。→ 约定只写在 `SCHEMA_ADDENDUM.md` 第 1 节，尺子文首指过去。字段 `severity_at_admission` / `severity_at_admission_evidence`。实际数据只有一种读法的分：r1 的 50 / 51 例两种读法是同一天，另 1 例级别相同；r1 补打分的初版读法（"第一次有临床评估的就诊"）的 15 个旧分在暂存里已被覆盖、没有留存（r2 交回第 7 条说"每条证据里都写了另一种读法的分"，与 json 不符：51 条证据里 0 条有另一种读法的分）。
+- (b) 入院时严重度的时间点 = 第一次测 CRP 的那次就诊：写成约定进尺子 v1.1 / SCHEMA，注明"入院当日"与"第一次测 CRP 的就诊"两种读法都存（字段名你按 SCHEMA_ADDENDUM 已有的定，一处定义）。→ 约定只写在 `SCHEMA_ADDENDUM.md` 第 1 节，尺子文首指过去。字段 `severity_at_admission` / `severity_at_admission_evidence`。实际数据只有一种读法的分：r1 补打分代理报告 50 / 51 例的时间点就是序列第一点那天，另 1 例按入院时刻打、两种读法级别相同（其余 50 例"入院当日"是否同一天没有逐例核过）；r1 补打分的初版读法（"第一次有临床评估的就诊"）的 15 个旧分在暂存里已被覆盖、没有留存（r2 交回第 7 条说"每条证据里都写了另一种读法的分"，与 json 不符：51 条证据里 0 条有另一种读法的分）。
 - (c) 用参考范围证明的单位更正：先不放宽，那几例照旧不进任何集；CORPUS_LOG 记为"CEO 待定"，写清是哪几例（匿名 id）、放宽能多几例。→ 见下"CEO 待定"。
 - (d) サトラリズマブ 不认：不加修饰、相关例照第二轮代理的处理不进集。→ 1 例（匿名 id `f1221f944e3f`，NMOSD + 憩室穿孔 / diverticular perforation）不进任何集。
 - 读取器的"≥4 点"改成"发病后 ≥4 个时点"（r1 交回第 2、8③ 条）。→ `fixture.n_post_onset_times`：`hours_since_onset ≥ 0` 的不同时刻 ≥ 4。
