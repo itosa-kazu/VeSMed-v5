@@ -258,17 +258,17 @@
 
 **仓库里能查到的保留集例（重叠）：**
 - r1 的 6 例：工头 2026-11-09 20:4x 裁 (a)+(c)，原文："写手读取范围已限定在 experiments/crp_greybox/（任务书里写死、事后 grep 会话记录），结果里这 6 例单列（C 臂那位正在给 compare 加 --exclude-overlap）。split_check.py 把这项从'LEAK、退出码 2、待裁'改成'已裁 (a)+(c)、已知重叠 N 例、退出码 0'，仍只打计数不打例名。" 匿名 id 登记在 `sealed_manifest.json` 的 `known_overlap_r1`；`split_check` 只对这 6 例给退出码 0。
-- **r2 新发现 1 例（待工头裁）**：r2 保留集的 1 例細菌性肺炎 / bacterial pneumonia（匿名 id `fdb5d3afdb0c`）的 PMCID 出现在主线 発熱・感染症 家族的一份来源记录里（`experiments/crp_greybox/` 之外，1 个文件，只是候选列表一行，没有 CRP 值）。不在 20:4x 裁定的范围里，所以带 `--sealed-root-r2` 跑 `split_check` 以退出码 2 报"待裁"。
+- **r2 新发现 1 例**：r2 保留集的 1 例細菌性肺炎 / bacterial pneumonia（匿名 id `fdb5d3afdb0c`）的 PMCID 出现在主线 発熱・感染症 家族的一份来源记录里（`experiments/crp_greybox/` 之外，1 个文件，只是候选列表一行，没有 CRP 值）。工头 2026-11-10 01:4x 裁：照 20:4x 对 r1 6 例的同一裁定 (a)+(c)，写手读取范围已限定，结果里单列。登记在 `sealed_manifest.json` 的 `known_overlap_r2`（形同 `known_overlap_r1`），封存目录 `r2\holdout_manifest.json` 与 `r1r2\holdout_manifest.json` 加同一字段（病例文件一个字节没动，135 个病例文件改前改后哈希逐一相同；两份 manifest 的旧版留在 `vesmed_crp_sealed\manifests_before_known_overlap_r2_20261110\`；受影响的 manifest 哈希随之更新）。`split_check` 带 `--sealed-root-r2` 退出码 0，打"已裁 (a)+(c)，已知重叠 r1 6 例 + r2 1 例"。
 
 ## 12. 保留集评法（事先登记于 2026-11-10 封存 r2 时，之后不许改）
 
 - **主结论** = r1 保留集 25 例（`vesmed_crp_sealed\r1\holdout\`）。三臂写手的预测都是对它写的。
 - **旁报一** = r1 ∪ r2 保留集 30 例（`vesmed_crp_sealed\r1r2\holdout\`；SLE活動期・感染なし 6 例、SLE＋細菌感染 2 例）。
 - **旁报二** = r1 保留集剔掉 6 例已知重叠后的 19 例（`known_overlap_r1` 的匿名 id）。
+- **旁报三** = r1r2 30 例去 7 例重叠 23 例（`known_overlap_r1` 6 例 + `known_overlap_r2` 1 例的匿名 id）。11-10 01:4x 工头在任何保留集评估之前登记。
 - `holdout_nobox\` 的 9 例不进任何评估集。
 
 ## 13. CEO 待定（封存 r2 时）
 
 - **(c) 用参考范围证明的单位更正**（正文 / 表把 mg/L 印成 mg/dL）：现在不放宽，这些例不进任何集。筛选日志里带 `unit_misprint` 的 5 篇（匿名 id，盐 = r1 salt）：`81f4e597e0e8`（r1，SLE + マクロファージ活性化症候群 / macrophage activation syndrome，13 个住院日的 CRP，只因单位不收；另有第 10 日起的混杂感染）；`f6e032519f6e`（SLE，另有发病时刻定不到天）；`bc77fecb2e86`（SLE，另有时刻定不了、疫苗后新发 SLE）；`5f16413db2a1`（SLE，另有时刻定不了）；`c3342f4ef18f`（トシリズマブ 例，另有诊断不明）。**只放宽单位这一条能多 1 例**（`81f4e597e0e8`，SLE活動期・感染なし）；r2 交回说"可救回 3 例 SLE"，按筛选日志另 2 例还卡在别的硬规则上。
 - (b) 的"两种读法都存"：数据里只有"第一次测 CRP 的就诊"这一种分（见第 11 节），要不要补另一种读法的分（等于重新打分）由工头 / CEO 定。
-- r2 新发现的 1 例重叠（第 11 节）。

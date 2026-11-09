@@ -92,7 +92,7 @@ def test_sealed_manifest_shape_and_no_holdout_pmcid(sc):
     v1_keys = {"round", "split_rule", "practice", "holdout_counts", "holdout", "holdout_manifest_sha256",
                "file_sha256_rule", "anon_id_rule", "sealed_at"}
     v2_keys = {"manifest_version", "v2_change", "holdout_manifest_v1_sha256"}
-    later = {"r2", "r1r2", "known_overlap_r1"}  # 封存 r2 追加的段
+    later = {"r2", "r1r2", "known_overlap_r1", "known_overlap_r2"}  # 封存 r2 及其收口追加的段
     assert v1_keys | v2_keys <= set(man) <= v1_keys | v2_keys | later
     assert man["manifest_version"] == 2
     assert man["split_rule"] == sc.SPLIT_RULE
@@ -204,6 +204,15 @@ def test_known_overlap_r1_recorded_per_ruling(sc):
     assert set(k["anon_ids"]) <= {h["anon_id"] for h in man["holdout"]}
 
 
+def test_known_overlap_r2_recorded_per_ruling(sc):
+    """工头 11-10 01:4x 裁：r2 保留集新发现的 1 例重叠照 r1 的 (a)+(c)，登记为 known_overlap_r2（形同 r1，只登记匿名 id）。"""
+    man = _manifest()
+    k = man["known_overlap_r2"]
+    assert set(k) == set(man["known_overlap_r1"]) | {"note"}
+    assert k["ruling"] == sc.OVERLAP_RULING_R2 and len(k["anon_ids"]) == k["n"] == 1
+    assert set(k["anon_ids"]) <= {h["anon_id"] for h in man["r2"]["holdout"]}
+
+
 def test_overlap_status_exit_codes(sc, tmp_path):
     from types import SimpleNamespace as NS
     (tmp_path / "old.md").write_text("PMC111 and PMC222", encoding="utf-8")
@@ -212,12 +221,21 @@ def test_overlap_status_exit_codes(sc, tmp_path):
     c2 = NS(case_id="CRP_X_PMC222", source_pmcid="PMC222", source_pmid=None, source_doi=None, split_key="PMC222")
     c3 = NS(case_id="CRP_X_JSTAGE1012345", source_pmcid=None, source_pmid=None, source_doi="10.12/ab.345",
             split_key="CRP_X_JSTAGE1012345")
-    known = {sc.anon_id(salt, "PMC111"), sc.anon_id(salt, "PMC222")}
+    known = {"r1": {sc.anon_id(salt, "PMC111"), sc.anon_id(salt, "PMC222")}, "r2": set()}
     code, lines = sc.overlap_status([c1, c2], salt, root=str(tmp_path), known=known)
-    assert code == 0 and "已裁 (a)+(c)" in lines[0] and "2 例" in lines[0]
-    code, lines = sc.overlap_status([c1, c2], salt, root=str(tmp_path), known={sc.anon_id(salt, "PMC111")})
+    assert code == 0 and "已裁 (a)+(c)，已知重叠 r1 2 例" in lines[0]
+    code, lines = sc.overlap_status([c1, c2], salt, root=str(tmp_path), known={"r1": {sc.anon_id(salt, "PMC111")}, "r2": set()})
     assert code == 2 and "1 holdout cases" in lines[-1]
     assert not any(x in ln for ln in lines for x in ("111", "222", "CRP_X"))  # 只打计数，不打例名
     (tmp_path / "new.md").write_text("doi 10.12/AB.345", encoding="utf-8")
     code, lines = sc.overlap_status([c1, c2], salt, [c3], root=str(tmp_path), known=known)
     assert code == 2 and "(0 r1, 1 r2)" in lines[-1]
+    # r2 的已知重叠只认 r2 保留集的例：登记进 r2 后退出码 0，计数分轮打
+    known_r2 = {"r1": known["r1"], "r2": {sc.anon_id(salt, c3.split_key)}}
+    code, lines = sc.overlap_status([c1, c2], salt, [c3], root=str(tmp_path), known=known_r2)
+    assert code == 0 and "已裁 (a)+(c)，已知重叠 r1 2 例 + r2 1 例" in lines[0]
+    assert not any(x in ln for ln in lines for x in ("111", "222", "345", "CRP_X"))
+    # 同一匿名 id 登记在 r2，不能替 r1 的例开脱
+    code, _ = sc.overlap_status([c1, c2], salt, root=str(tmp_path),
+                                known={"r1": {sc.anon_id(salt, "PMC111")}, "r2": {sc.anon_id(salt, "PMC222")}})
+    assert code == 2

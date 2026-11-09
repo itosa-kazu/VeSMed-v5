@@ -10,8 +10,9 @@ holdout_manifest.json 的哈希；r1 另核 v1 哈希 = 去掉入院时严重度
 holdout_nobox/）的文件、r1r2 并集目录。任何一项对不上就以退出码 1 结束。
 分配全对之后再扫整个仓库（路径与内容），看保留集的 PMCID / PMID / J-STAGE 编号 / DOI 有没有出现在任何地方：
 r1 保留集里在封存前就能查到的那几例，工头 2026-11-09 20:4x 已裁 (a)+(c)（写手读取范围限定在 experiments/crp_greybox/、
-结果里单列），按 sealed_manifest.json 的 known_overlap_r1 认作"已裁、已知重叠"，退出码 0；
-除此之外再找到任何一例（新的重叠、或 r2 保留集的重叠）以退出码 2 结束，等工头裁。
+结果里单列），按 sealed_manifest.json 的 known_overlap_r1 认作"已裁、已知重叠"；r2 保留集新发现的那 1 例，工头
+2026-11-10 01:4x 照同一裁定处理，登记在 known_overlap_r2（按轮认：r1 的登记只认 r1 保留集的例，r2 同理）。退出码 0；
+除此之外再找到任何一例（没登记的新重叠）以退出码 2 结束，等工头裁。
 输出只有计数和"对得上 / 对不上"，不打印保留集的 PMCID、DOI 或文件名。
 """
 from __future__ import annotations
@@ -68,6 +69,9 @@ ANON_ID_RULE_R2 = ("first 12 hex chars of sha256(UTF-8 bytes of salt + split key
                    "for J-STAGE cases; salt = the round-1 salt.txt (reused, copied into the r2 sealed dir)")
 OVERLAP_RULING = ("工头 2026-11-09 20:4x 裁 (a)+(c)：写手读取范围在任务书里限定在 experiments/crp_greybox/（事后 grep 会话记录，"
                   "碰到即整批作废）；这几例留在保留集，最终评估里单列（compare --exclude-overlap）。不重新分。")
+OVERLAP_RULING_R2 = ("工头 2026-11-10 01:4x 裁：r2 保留集新发现的 1 例重叠（PMCID 只出现在主线一份 SOURCES 候选清单里、一行、"
+                     "不含 CRP 值）照 20:4x 对 r1 6 例的同一裁定 (a)+(c)：写手读取范围已限定，结果里单列。不重新分。")
+OVERLAP_RULINGS = {"r1": "known_overlap_r1", "r2": "known_overlap_r2"}  # 轮 → sealed_manifest 里的键（已知重叠按轮分段）
 
 # 封存目录内的布局（目录本身只经命令行传入，代码里不写死路径）
 ALL_DIR, HOLDOUT_DIR, HOLDOUT_MANIFEST, SALT_FILE = "all", "holdout", "holdout_manifest.json", "salt.txt"
@@ -348,7 +352,20 @@ def check_r2(sealed_root_r2: str, sealed_root_r1: str) -> tuple:
     r1_ids = {n[:-5] for n in os.listdir(os.path.join(sealed_root_r1, ALL_DIR)) if n.endswith(".json")}
     if r1_ids & set(split):
         problems.append("a case id appears in both r1 and r2")
+    problems += _known_overlap_r2_problems(man, os.path.join(sealed_root_r2, HOLDOUT_MANIFEST), "r2")
+    if not set(man.get(OVERLAP_RULINGS["r2"], {}).get("anon_ids", [])) <= {h["anon_id"] for h in part["holdout"]}:
+        problems.append("known_overlap_r2 lists an anon id that is not in the r2 holdout")
     return problems + p, cases, split
+
+
+def _known_overlap_r2_problems(man: dict, hman_path: str, label: str) -> list:
+    """r2 与 r1r2 的 holdout_manifest.json 带的 known_overlap_r2 必须与 sealed_manifest 的逐字相同（都没有也算相同）。"""
+    with open(hman_path, encoding="utf-8") as fh:
+        hman = json.load(fh)
+    key = OVERLAP_RULINGS["r2"]
+    if hman.get(key) != man.get(key):
+        return [f"{label} holdout_manifest.json {key} differs from sealed_manifest"]
+    return []
 
 
 def check_r1r2(r1r2_root: str, sealed_root_r1: str, sealed_root_r2: str) -> list:
@@ -377,7 +394,7 @@ def check_r1r2(r1r2_root: str, sealed_root_r1: str, sealed_root_r2: str) -> list
         problems.append("r1r2 holdout_manifest.json source hashes differ from the r1 / r2 holdout manifests")
     if sorted(e["case_id"] + ".json" for e in hman["cases"]) != sorted(got):
         problems.append("r1r2 holdout_manifest.json case list differs from r1r2/holdout/")
-    return problems
+    return problems + _known_overlap_r2_problems(man, hman_path, "r1r2")
 
 
 def _holdout_leaks(cases, root: str) -> dict:
@@ -405,21 +422,72 @@ def record_known_overlap_r1(sealed_root: str) -> dict:
     return man["known_overlap_r1"]
 
 
+KNOWN_OVERLAP_NOTE_R2 = ("2026-11-10 (sealing r2 close): r2/holdout_manifest.json and r1r2/holdout_manifest.json gained the "
+                         "same known_overlap_r2 field; r2.holdout_manifest_sha256, r1r2.holdout_manifest_sha256 and the r1r2 "
+                         "manifest's source_manifest_sha256.r2 were updated accordingly. No case file changed.")
+
+
+def record_known_overlap_r2(sealed_root_r1: str, sealed_root_r2: str, r1r2_root: str) -> dict:
+    """只跑一次（封存 r2 收口）：按工头 11-10 01:4x 的裁定，把 r2 保留集里能在仓库别处查到的例的匿名 id 登记进
+    sealed_manifest.json 的 known_overlap_r2，r2 与 r1r2 两份 holdout_manifest.json 加同一字段，并更新受影响的 manifest 哈希。
+    动手前 r1 / r2 / r1r2 的核对必须全对（病例哈希一个不变）；已有就报错，不覆盖。"""
+    man = _read_manifest()
+    if OVERLAP_RULINGS["r2"] in man:
+        raise FileExistsError("known_overlap_r2 already recorded")
+    p1, _, _ = check(sealed_root_r1)
+    p2, cases, split = check_r2(sealed_root_r2, sealed_root_r1)
+    p3 = check_r1r2(r1r2_root, sealed_root_r1, sealed_root_r2)
+    if p1 + p2 + p3:
+        raise ValueError(f"sealed sets do not check out before recording known_overlap_r2: {p1 + p2 + p3}")
+    holdout = [c for c in cases if split[c.case_id] == HOLDOUT]
+    leaks = _holdout_leaks(holdout, REPO_ROOT)
+    salt = read_salt(sealed_root_r2)
+    ids = sorted(anon_id(salt, c.split_key) for c in holdout if c.case_id in leaks)
+    entry = {"ruling": OVERLAP_RULING_R2, "ruled_at": "2026-11-10 01:4x JST (foreman)",
+             "recorded_at": "2026-11-10 (sealing r2 close)", "n": len(ids), "anon_ids": ids, "note": KNOWN_OVERLAP_NOTE_R2}
+    paths = {}
+    for root in (sealed_root_r2, r1r2_root):
+        paths[root] = os.path.join(root, HOLDOUT_MANIFEST)
+        with open(paths[root], encoding="utf-8") as fh:
+            h = json.load(fh)
+        if OVERLAP_RULINGS["r2"] in h:
+            raise FileExistsError(f"{OVERLAP_RULINGS['r2']} already in {paths[root]}")
+        h[OVERLAP_RULINGS["r2"]] = entry
+        if root == r1r2_root:
+            h["source_manifest_sha256"]["r2"] = file_sha256(paths[sealed_root_r2])
+        write_json(paths[root], h)
+    man["r2"]["holdout_manifest_sha256"] = file_sha256(paths[sealed_root_r2])
+    man["r1r2"]["holdout_manifest_sha256"] = file_sha256(paths[r1r2_root])
+    man[OVERLAP_RULINGS["r2"]] = entry
+    write_json(SEALED_MANIFEST, man)
+    return entry
+
+
+def known_overlap_ids(man: dict) -> dict:
+    """{"r1": 匿名 id 集合, "r2": 匿名 id 集合}，读 sealed_manifest 的 known_overlap_r1 / known_overlap_r2。"""
+    return {r: set(man.get(key, {}).get("anon_ids", [])) for r, key in OVERLAP_RULINGS.items()}
+
+
 def overlap_status(r1_holdout_cases, salt: str, r2_holdout_cases=(), root: str = REPO_ROOT, known=None) -> tuple:
-    """返回 (退出码, 说明行)。只打计数。r1 已裁的已知重叠（默认读 sealed_manifest 的 known_overlap_r1）不算违规。"""
+    """返回 (退出码, 说明行)。只打计数。已裁的已知重叠按轮认（known = {"r1": 匿名 id, "r2": 匿名 id}，
+    默认读 sealed_manifest 的 known_overlap_r1 / known_overlap_r2）：r1 的登记只认 r1 保留集的例，r2 同理；不算违规。"""
     if known is None:
-        known = _read_manifest().get("known_overlap_r1", {}).get("anon_ids", [])
-    known = set(known)
+        known = known_overlap_ids(_read_manifest())
+    known = {r: set(known.get(r, ())) for r in OVERLAP_RULINGS}
     cases = list(r1_holdout_cases) + list(r2_holdout_cases)
     leaks = _holdout_leaks(cases, root)
     by_id = {c.case_id: c for c in cases}
-    r1_ids = {c.case_id for c in r1_holdout_cases}
-    known_hit = {cid for cid in leaks if cid in r1_ids and anon_id(salt, by_id[cid].split_key) in known}
-    new = set(leaks) - known_hit
+    ids_by_round = {"r1": {c.case_id for c in r1_holdout_cases}, "r2": {c.case_id for c in r2_holdout_cases}}
+    r1_ids = ids_by_round["r1"]
+    known_hit = {r: {cid for cid in leaks if cid in ids_by_round[r] and anon_id(salt, by_id[cid].split_key) in known[r]}
+                 for r in OVERLAP_RULINGS}
+    new = set(leaks) - known_hit["r1"] - known_hit["r2"]
     lines = []
-    if known_hit or known:
-        lines.append(f"已裁 (a)+(c)：r1 保留集已知重叠 {len(known_hit)} 例（manifest 登记 {len(known)} 例），"
-                     "写手读取范围已限定，结果里单列；不算泄漏")
+    if any(known_hit.values()) or any(known.values()):
+        shown = ["r1"] + (["r2"] if r2_holdout_cases else [])
+        hit = " + ".join(f"{r} {len(known_hit[r])} 例" for r in shown)
+        reg = " / ".join(f"{r} {len(known[r])}" for r in OVERLAP_RULINGS)
+        lines.append(f"已裁 (a)+(c)，已知重叠 {hit}（manifest 登记 {reg} 例），写手读取范围已限定，结果里单列；不算泄漏")
     if new:
         files = {p for cid in new for p in leaks[cid]}
         inside = {p for p in files if os.path.abspath(p).startswith(EXPERIMENT_ROOT + os.sep)}

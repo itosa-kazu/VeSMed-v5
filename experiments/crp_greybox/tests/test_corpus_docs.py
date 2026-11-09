@@ -20,6 +20,24 @@ def test_rubric_is_v1_1_and_v1_0_kept():
     assert "\n".join(old.splitlines()[1:]).strip() in cur
 
 
+def _section(text, n):
+    """CORPUS_LOG 第 n 节正文（到下一个二级标题为止）。"""
+    start = text.index(f"\n## {n}. ")
+    nxt = text.find("\n## ", start + 1)
+    return text[start: nxt if nxt != -1 else len(text)]
+
+
+def test_holdout_scoring_registers_side_report_three_before_any_evaluation():
+    """工头 11-10 01:4x：r2 的 1 例重叠照 (a)+(c)；评法加旁报三，登记在任何保留集评估之前。"""
+    log = _read("CORPUS_LOG.md")
+    s12 = _section(log, 12)
+    two = s12.index("**旁报二**")
+    three = s12.index("**旁报三** = r1r2 30 例去 7 例重叠 23 例")
+    assert two < three and "11-10 01:4x 工头在任何保留集评估之前登记" in s12
+    assert "known_overlap_r2" in s12
+    assert "待工头裁" not in _section(log, 11) and "新发现的 1 例重叠" not in _section(log, 13)
+
+
 def test_schema_points_to_addendum_and_addendum_defines_admission_once():
     schema = _read("SCHEMA.md")
     assert "SCHEMA_ADDENDUM.md" in schema.split("---")[0]  # 开头就指过去
