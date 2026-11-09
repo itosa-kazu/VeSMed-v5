@@ -197,19 +197,24 @@ REPO_ROOT = os.path.dirname(os.path.dirname(EXPERIMENT_ROOT))
 SCAN_SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "node_modules"}
 PMCID_RE = re.compile(rb"pmc\s?(\d+)", re.IGNORECASE)
 NUMBER_RE = re.compile(rb"(?<!\d)(\d+)(?!\d)")  # PMID 是裸数字：整段数字相等才算，不认长数字里的一截
-JSTAGE_ID_RE = re.compile(r"_JSTAGE(\d+)$")
+# J-STAGE 编号形（SCHEMA_ADDENDUM 第 2 节：case_id = CRP_<KEY>_JSTAGE<DOI 去掉非数字字符后的串>）。唯一定义处：
+# 从 case_id 取编号、在仓库里找编号都用它；只认 "JSTAGE" 紧跟整段数字这一形，DOI 的数字串单独出现不算。
+JSTAGE_ID_PATTERN = r"JSTAGE(\d+)(?!\d)"
+JSTAGE_CASE_ID_RE = re.compile(r"^CRP_[A-Z0-9_]+_" + JSTAGE_ID_PATTERN + r"$")
+JSTAGE_SCAN_RE = re.compile(JSTAGE_ID_PATTERN.encode("ascii"), re.IGNORECASE)
 
 
 def repo_leaks(ids: dict, root: str = REPO_ROOT) -> dict:
     """ids = {case_id: (source_pmcid 或 None, source_pmid 或 None)}。在 root 下（跳过 .git 等）所有文件的路径与内容里
-    找 PMCID（带 PMC 前缀）、PMID（整段数字）与 J-STAGE 例 case_id 里的 DOI 数字串（整段数字）。
-    返回 {case_id: [文件路径]}，只含找到的。DOI 原文写法（带点和斜杠）另由 repo_doi_leaks 找。"""
+    找 PMCID（带 PMC 前缀）、PMID（整段数字）与 J-STAGE 例的编号（JSTAGE<数字> 原样，不分大小写；不认单独的数字串）。
+    返回 {case_id: [文件路径]}，只含找到的。DOI 原文写法（带点和斜杠）另由 repo_doi_leaks 按字符串找。"""
     by_pmc = {str(pmc).upper().removeprefix("PMC"): cid for cid, (pmc, _) in ids.items() if pmc not in (None, "")}
     by_num = {str(pmid): cid for cid, (_, pmid) in ids.items() if pmid not in (None, "")}
+    by_jstage = {}
     for cid in ids:
-        m = JSTAGE_ID_RE.search(cid)
+        m = JSTAGE_CASE_ID_RE.match(cid)
         if m:
-            by_num[m.group(1)] = cid
+            by_jstage[m.group(1)] = cid
     hits = collections.defaultdict(list)
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SCAN_SKIP_DIRS)
@@ -219,6 +224,8 @@ def repo_leaks(ids: dict, root: str = REPO_ROOT) -> dict:
                 data = os.path.relpath(path, root).encode("utf-8") + b"\n" + fh.read()
             found = {by_pmc[m.group(1).decode()] for m in PMCID_RE.finditer(data) if m.group(1).decode() in by_pmc}
             found |= {by_num[m.group(1).decode()] for m in NUMBER_RE.finditer(data) if m.group(1).decode() in by_num}
+            found |= {by_jstage[m.group(1).decode()] for m in JSTAGE_SCAN_RE.finditer(data)
+                      if m.group(1).decode() in by_jstage}
             for cid in sorted(found):
                 hits[cid].append(path)
     return dict(hits)

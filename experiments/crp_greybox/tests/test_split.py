@@ -82,6 +82,19 @@ def test_repo_leak_scan_finds_pmcids_anywhere(sc, tmp_path):
     assert hits["c5"] == [os.path.join(str(tmp_path), "b.json")]
 
 
+def test_repo_leaks_jstage_matches_the_id_form_not_bare_doi_digits(sc, tmp_path):
+    """J-STAGE 例只按 SCHEMA_ADDENDUM 第 2 节的编号形 JSTAGE<DOI 数字> 匹配；DOI 的数字串单独出现不算（DOI 原文另由
+    repo_doi_leaks 按字符串找）。"""
+    cid = "CRP_BACTERIAL_PNEUMONIA_JSTAGE1012345678"
+    (tmp_path / "doi.md").write_text("doi 10.12345/fmt.67.8; digits 1012345678 alone; JSTAGE10123456789 is longer",
+                                     encoding="utf-8")
+    assert sc.repo_leaks({cid: (None, None)}, str(tmp_path)) == {}
+    (tmp_path / "list.md").write_text(f"候选: {cid}", encoding="utf-8")
+    (tmp_path / "x_jstage1012345678.txt").write_text("", encoding="utf-8")
+    hits = sc.repo_leaks({cid: (None, None)}, str(tmp_path))
+    assert hits == {cid: [os.path.join(str(tmp_path), "list.md"), os.path.join(str(tmp_path), "x_jstage1012345678.txt")]}
+
+
 def _manifest():
     with open(os.path.join(CORPUS, "sealed_manifest.json"), encoding="utf-8") as fh:
         return json.load(fh)
