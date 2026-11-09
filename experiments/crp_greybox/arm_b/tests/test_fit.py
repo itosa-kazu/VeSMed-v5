@@ -65,6 +65,25 @@ def test_run_unit_tests_output_is_text_whatever_the_parent_locale(monkeypatch):
     assert any(ln.startswith("FAILED ") for ln in tests["stdout"].splitlines())
 
 
+def test_every_fitted_value_is_one_the_loader_accepts(v000):
+    # 2026-11-10 起点 2：log gain 没有界，L-BFGS-B 试探步把它推到 < -745，exp 下溢成 0.0，加载器拒（> 0）、worker 崩。
+    # 拟合的范围必须是加载器接受范围的真子集：每个分量都有界（产量增量的 ≥ 0 无上限除外，加载器本身就无上限），
+    # 两端写回盒子都能加载。
+    x, bounds, names = fit.pack(v000)
+    for j, (n, (lo, hi)) in enumerate(zip(names, bounds)):
+        if n.startswith("liver.production_"):
+            assert lo == 0.0, n
+            continue
+        assert lo is not None and hi is not None, n
+        for edge in (lo, hi):
+            xx = x.copy()
+            xx[j] = edge
+            fit.box_set_from_raw(fit.unpack(xx, names, v000, "edge test"))
+    gains = [b for n, b in zip(names, bounds) if n.endswith(".log_severity_peak_gain")]
+    assert len(gains) == len(DISEASE_BOX_KEYS)
+    assert all(math.exp(lo) > 0.0 and math.isfinite(math.exp(hi)) for lo, hi in gains)
+
+
 def test_bounds_come_from_loader_and_hold(v000):
     x, bounds, names = fit.pack(v000)
     for v, (lo, hi), n in zip(x, bounds, names):
@@ -75,8 +94,8 @@ def test_bounds_come_from_loader_and_hold(v000):
     assert b["bacterial_pneumonia.push_h36"] == (0.0, 1.0)
     assert b["liver.block_residual_at_full"] == (0.0, 0.1)
     for j, (lo, hi) in enumerate(bounds):
-        if hi is None:
-            continue
+        if hi is None or names[j].endswith(".log_severity_peak_gain"):
+            continue  # gain：加载器没有上限，界是浮点数的界，见 test_every_fitted_value_is_one_the_loader_accepts
         xx = x.copy()
         xx[j] = hi
         fit.box_set_from_raw(fit.unpack(xx, names, v000, "edge test"))  # 端点本身合法

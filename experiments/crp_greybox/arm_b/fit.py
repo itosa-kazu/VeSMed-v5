@@ -4,7 +4,7 @@
 前向、z 推断、误差、软题全部调 greybox/ 与冻结考题 tests/test_units.py 里现成的函数，这里不复写任何公式。
 
 向量怎么摊（每个带名字的数一个分量）：
-- 五个疾病盒：push_h* / brake_h* 原样；severity_peak_gain 摊成它的自然对数（加载器只要求 > 0，开区间，对数之后无界）；
+- 五个疾病盒：push_h* / brake_h* 原样；severity_peak_gain 摊成它的自然对数（加载器只要求 > 0，开区间；对数的界是浮点 exp 不下溢 / 不上溢的界，见 LOG_GAIN_BOUNDS）；
   severity_peak_shift_h 摊成"天"（除以 SHIFT_UNIT_H，只为让各分量同一量级，L-BFGS-B 的步按向量单位走）。
 - 肝脏盒：推→产量曲线摊成"推 = 0 处的产量 + 每段增量"，全部 ≥ 0，所以曲线单调不减由参数化本身保证；
   推轴上控制点的位置当网格不拟（同疾病盒的时间网格；加载器要求严格递增，移动节点会让保形插值的斜率分段跳）。
@@ -191,8 +191,19 @@ def _production_lower_bound(liver: ControlPointLiverBox) -> float:
     raise BoxFormatError("loader accepted negative production; the >= 0 rule moved, re-read boxes.py")
 
 
+# log severity_peak_gain 的界：加载器只要求 gain > 0（开区间、无上限），但向量里存的是对数，写回时取 exp。
+# exp 在浮点里会下溢成 0.0（对数 < 约 -745）、上溢报错（> 约 709.78），所以"对数无界"并不等于"加载器都接受"：
+# 2026-11-10 起点 2 的 L-BFGS-B 试探步把对数推到下溢区，exp 得 0.0，加载器拒，worker 崩。
+# - 下界 = log(最小正规浮点数 sys.float_info.min) ≈ -708.4：在它之上 exp 一定是正的正规数，满足 > 0，且不靠次正规数的舍入。
+# - 上界 = log(最大有限浮点数 sys.float_info.max) − 1e-3 ≈ 709.78：在它之下 exp 一定有限；减 1e-3 是因为 log 的结果
+#   舍入后再 exp 可能恰好越过最大有限数，1e-3 远大于这点舍入（1e-13 量级）。碰上界时有限差分改后向（fixed_z_gradient），
+#   试探点也在界内。
+# 这两个数只表达"浮点能表示的 > 0"，不带机制偏好；L-BFGS-B 把每一步投影回界内，所以拟合碰到的值都是加载器接受的值。
+LOG_GAIN_BOUNDS = (math.log(sys.float_info.min), math.log(sys.float_info.max) - 1e-3)
+
+
 def _gain_is_open_positive(box: ControlPointDiseaseBox) -> None:
-    """加载器对 severity_peak_gain 只要求 > 0（无上界）：核 0 被拒、极小正数与极大数都能加载 → 对数参数化、无界。"""
+    """加载器对 severity_peak_gain 只要求 > 0（无上界）：核 0 被拒、对数界两端 exp 回去都能加载。"""
     build = _disease_builder(box, "severity_peak_gain")
     try:
         build(0.0)
@@ -201,8 +212,8 @@ def _gain_is_open_positive(box: ControlPointDiseaseBox) -> None:
             raise BoxFormatError(f"unexpected loader message for gain 0: {exc}") from exc
     else:
         raise BoxFormatError("loader accepted severity_peak_gain = 0; the > 0 rule moved, re-read boxes.py")
-    build(1e-12)
-    build(1e12)
+    build(math.exp(LOG_GAIN_BOUNDS[0]))
+    build(math.exp(LOG_GAIN_BOUNDS[1]))
 
 
 # ------------------------------------------------------------------ pack / unpack
@@ -236,7 +247,7 @@ def param_specs(box_set: BoxSet) -> list:
         for n in DISEASE_CP_PARAM_NAMES:
             if n == "severity_peak_gain":
                 _gain_is_open_positive(box)
-                specs.append(ParamSpec(f"{key}.log_severity_peak_gain", key, None, None))
+                specs.append(ParamSpec(f"{key}.log_severity_peak_gain", key, *LOG_GAIN_BOUNDS))
             elif n == "severity_peak_shift_h":
                 lo, hi = _probe_interval(_disease_builder(box, n), f"{key}.{n}")
                 specs.append(ParamSpec(f"{key}.severity_peak_shift_days", key, lo / SHIFT_UNIT_H, hi / SHIFT_UNIT_H))
