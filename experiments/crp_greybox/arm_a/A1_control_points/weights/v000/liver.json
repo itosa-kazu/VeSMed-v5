@@ -1,0 +1,22 @@
+{
+ "box": "liver",
+ "form": "control_points",
+ "n_patient_knobs": 2,
+ "description": "A1 v000 liver tap g, written from mechanism and the frozen tests only (no case seen). Wiring is fixed (boxes.py): production = basal x exp(z_basal_log_sd*z2) + f(push) x exp(z_push_amplitude_log_sd*z1) x (1 - brake_max_suppression*brake) x (1 - (1 - block_residual_at_full)*block) x (liver_residual_at_zero + (1 - liver_residual_at_zero)*liver). Numbers: push_to_production = IL-6-like push to hepatic CRP output in mg/L per h; linear from 0 to push 1 (IL-6 drives CRP transcription directly, StatPearls Acute Inflammatory Response NBK556083; no evidence for a threshold), f(1) = 11 mg/L/h so a sustained full push gives a steady state of 11/k = 301 mg/L (k = ln2/19 h, Vigushin 1993 PMID 8473487), inside the >200 mg/L 'severe bacterial' band of U4 (10 was tried first and left severity-1.0 pneumonia at 193 mg/L, just under U4's > 200); above push 1 (only reached when two diseases add) it saturates to 14 at 1.5 and 16 at 2.0 (hepatocyte capacity, design choice, no literature number). brake_max_suppression = 0.56: IFN-alpha 1,000 IU/ml cut CRP promoter activity / secretion by 56% in Hep-G2 and primary hepatocytes (Enocsson 2009 PMID 19950271, in vitro; FACTS.md U5). block_residual_at_full = 0.03: with continuous tocilizumab the CRP rise in community-acquired pneumonia was about 1.3% of the TNF-inhibitor group (Nagai 2019 PMID 30132358) and 18/22 operated patients had no rise (Hirao 2009 PMID 18519424); 0.03 sits between those and keeps margin under the U8 limit 0.10. liver_residual_at_zero = 0.15: decompensated cirrhosis maps to liver capacity 1/3 in forward.py, which with 0.15 gives 0.43 of normal driven output, matching E. coli bacteremia CRP medians 6.2 vs 14.6 mg/dL (Park 2005 PMID 15808312, ratio 0.42); acute liver failure (capacity 0) keeps 0.15, i.e. 'markedly decreased, sometimes undetectable' (Silvestre 2010 PMID 20381293) but not zero, since Child C still makes CRP (Park 2005). No practice case has a liver modifier, so this number is mechanism-only. z_push_amplitude_log_sd = 0.8: one patient SD multiplies the driven output by e^0.8 = 2.2, chosen so that z within +-2 spans the roughly 10-fold spread of peak CRP seen across patients of one diagnosis and severity band (StatPearls bands 40-200 mg/L for bacterial infection, NBK556083); design value. z_basal_log_sd = 0.7: one SD multiplies basal output by 2.0, so z2 within +-2 spans healthy CRP from about 0.25 to 4 mg/L around the fixed 1 mg/L basal steady state, inside the < 5 mg/L healthy limit of U2 at z2 = 0 (design value; matters only for low-CRP courses such as SLE).",
+ "params": {
+  "push_to_production": [
+   {"push": 0.0, "production_mg_per_L_per_h": 0.0},
+   {"push": 0.25, "production_mg_per_L_per_h": 2.75},
+   {"push": 0.5, "production_mg_per_L_per_h": 5.5},
+   {"push": 0.75, "production_mg_per_L_per_h": 8.25},
+   {"push": 1.0, "production_mg_per_L_per_h": 11.0},
+   {"push": 1.5, "production_mg_per_L_per_h": 14.0},
+   {"push": 2.0, "production_mg_per_L_per_h": 16.0}
+  ],
+  "brake_max_suppression": 0.56,
+  "block_residual_at_full": 0.03,
+  "liver_residual_at_zero": 0.15,
+  "z_push_amplitude_log_sd": 0.8,
+  "z_basal_log_sd": 0.7
+ }
+}
