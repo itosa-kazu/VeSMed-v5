@@ -47,6 +47,22 @@ def test_docs_say_practice_frozen_at_r1_and_r2_practice_elsewhere():
     assert "r2 练习 1 例追加在 `corpus/practice/`" not in s11
 
 
+def test_admission_convention_matches_the_data():
+    """工头 11-10 01:4x：约定改写成与数据一致——现存字段 = 第一次测 CRP 的那次就诊的分；"入院当日"读法未存。
+    唯一按入院时刻打的那例是保留例，只写匿名 id。"""
+    import json
+    add = _read("SCHEMA_ADDENDUM.md")
+    s1 = add[add.index("## 1."): add.index("## 2.")]
+    assert "两种读法都存" not in s1 and "other reading" not in s1
+    assert "\"入院当日\"这一读法未存" in s1 and "50 / 51" in s1
+    with open(os.path.join(CORPUS, "sealed_manifest.json"), encoding="utf-8") as fh:
+        holdout_ids = {h["anon_id"] for h in json.load(fh)["holdout"]}
+    assert "`fcfd9f5f2211`" in s1 and "fcfd9f5f2211" in holdout_ids and "12283597" not in add
+    rubric = _read("SEVERITY_RUBRIC.md")
+    assert "\"入院当日\"这一读法未存" in rubric
+    assert "入院当日读法要不要补打（需重新打分）" in _section(_read("CORPUS_LOG.md"), 13)
+
+
 def test_schema_points_to_addendum_and_addendum_defines_admission_once():
     schema = _read("SCHEMA.md")
     assert "SCHEMA_ADDENDUM.md" in schema.split("---")[0]  # 开头就指过去
