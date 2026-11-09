@@ -15,13 +15,13 @@ EXPERIMENT_ROOT = os.path.dirname(HERE)
 if EXPERIMENT_ROOT not in sys.path:
     sys.path.insert(0, EXPERIMENT_ROOT)
 
-from greybox import constraints, evaluate, fixture  # noqa: E402
+from greybox import constraints, evaluate, fixture, sealed  # noqa: E402,F401
 from greybox.boxes import load_box_set  # noqa: E402
+from greybox.sealed import assert_not_sealed, load_practice_cases  # noqa: E402  守卫只在 greybox/sealed.py 定义
 
 BRANCHES = {"A1": ("A1_control_points", "control_points"), "A2": ("A2_nn", "nn")}
 FORMS = ("control_points", "nn")
 EDIT_LOG_FIELDS = ("round", "form", "box", "target", "before", "after", "reason")
-FORBIDDEN_PATH_PARTS = ("holdout", "sealed")
 WORST_N = 5
 
 
@@ -33,12 +33,6 @@ def branch_dir(branch: str) -> str:
 
 def weights_dir(branch: str, version: int) -> str:
     return os.path.join(branch_dir(branch), "weights", f"v{version:03d}")
-
-
-def _guard_practice_dir(path: str):
-    low = os.path.abspath(path).lower()
-    if any(p in low for p in FORBIDDEN_PATH_PARTS):
-        raise PermissionError(f"arm A may not read {path}: looks like the sealed holdout")
 
 
 def run_unit_tests(boxes_dir: str) -> dict:
@@ -60,7 +54,7 @@ def run_unit_tests(boxes_dir: str) -> dict:
 
 def run_practice(branch: str, version: int, practice_dir: str) -> str:
     """跑一版盒子：硬约束扫描、考题、练习病例；写失败报告，返回报告路径。硬约束违反直接抛错。"""
-    _guard_practice_dir(practice_dir)
+    assert_not_sealed(practice_dir)
     wdir = weights_dir(branch, version)
     boxes = load_box_set(wdir)
     expected_form = BRANCHES[branch][1]
@@ -69,7 +63,7 @@ def run_practice(branch: str, version: int, practice_dir: str) -> str:
         raise ValueError(f"{wdir}: branch {branch} must use form {expected_form} only, found {sorted(forms)}")
     scan = constraints.check_box_set(boxes)
     tests = run_unit_tests(wdir)
-    cases = fixture.load_cases(practice_dir)
+    cases = load_practice_cases(practice_dir)
     ev = evaluate.evaluate_cases(boxes, cases)
     worst = sorted(ev["results"], key=lambda r: -r.abs_log_error)[:WORST_N]
 

@@ -377,6 +377,81 @@ def test_fixture_rejects_bad_file_name(tmp_path):
         fixture.load_case(_write(tmp_path, make_case(), "case.json"))
 
 
+# ------------------------------------------------------------------ 防偷看：写手代码拿不到保留集
+
+
+def _sealed_dir(tmp_path):
+    d = tmp_path / "vesmed_crp_sealed" / "r1" / "holdout"
+    d.mkdir(parents=True)
+    _write(d, make_case())
+    return str(d)
+
+
+def _loop_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("arm_a_loop", os.path.join(os.path.dirname(HERE), "arm_a", "loop.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_path_guard_one_definition(tmp_path):  # 测试名不带守卫标记词：tmp_path 的目录名取自测试名
+    from greybox import sealed
+    from greybox.errors import SealedPathError
+
+    with pytest.raises(SealedPathError):
+        sealed.assert_not_sealed(str(tmp_path / "VESMED_CRP_SEALED" / "r1" / "all" / "x.json"))
+    sealed.assert_not_sealed(str(tmp_path / "corpus" / "practice"))
+    loop = _loop_module()
+    assert loop.assert_not_sealed is sealed.assert_not_sealed
+    assert not hasattr(loop, "FORBIDDEN_PATH_PARTS") and not hasattr(loop, "_guard_practice_dir")
+
+
+def test_writer_loop_cannot_open_holdout(tmp_path, monkeypatch):
+    from greybox.errors import SealedPathError
+
+    loop = _loop_module()
+    opened = []
+    monkeypatch.setattr(loop.fixture, "load_case", lambda p: opened.append(p))
+    hdir = _sealed_dir(tmp_path)
+    with pytest.raises(SealedPathError):
+        loop.load_practice_cases(hdir)
+    with pytest.raises(SealedPathError):
+        loop.run_practice("A1", 0, hdir)
+    assert opened == []
+
+
+def test_writer_loop_checks_every_file_not_only_the_dir(tmp_path, monkeypatch):
+    from greybox.errors import SealedPathError
+
+    loop = _loop_module()
+    pdir = tmp_path / "practice"
+    pdir.mkdir()
+    _write(pdir, make_case())
+    real = os.path.realpath
+    monkeypatch.setattr(loop.sealed.os.path, "realpath",
+                        lambda p: os.path.join(str(tmp_path), "vesmed_crp_sealed", os.path.basename(p)) if p.endswith(".json") else real(p))
+    with pytest.raises(SealedPathError):
+        loop.load_practice_cases(str(pdir))
+
+
+def test_evaluate_reads_holdout_only_via_holdout_dir(toy, tmp_path, capsys):
+    from greybox import evaluate
+    from greybox.errors import SealedPathError
+
+    hdir = _sealed_dir(tmp_path)
+    with pytest.raises(SealedPathError):
+        evaluate.main(["--boxes", TOY, "--practice-dir", hdir])
+    assert evaluate.main(["--boxes", TOY, "--holdout-dir", hdir]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["split"] == "holdout" and out["n_cases"] == 1
+    with pytest.raises(SystemExit):
+        evaluate.main(["--boxes", TOY])  # 两个都不给
+    with pytest.raises(SystemExit):
+        evaluate.main(["--boxes", TOY, "--practice-dir", hdir, "--holdout-dir", hdir])  # 两个都给
+
+
 # ------------------------------------------------------------------ 主指标与 bootstrap
 
 

@@ -2,6 +2,9 @@
 
 写手是 Opus（订阅）。禁用梯度、优化器、自动参数搜索，也不得用病例数据自动拟合；可以跑前向看行为。
 写手不得读保留集（包括文件名和病例 ID）。第一批只搭接口，不写盒子、不跑。
+练习病例在 `corpus/practice/`；循环读病例只经 `greybox/sealed.py` 的 `load_practice_cases`，目录和每个文件打开前都过守卫，
+路径里出现 `vesmed_crp_sealed` / `sealed` / `holdout` 就报 `SealedPathError` 停下。保留集只经 `python -m greybox.evaluate --holdout-dir` 读。
+守卫只管代码路径；写手进程本身能不能读仓库外的封存目录，由派写手的人限定读取范围。
 
 ## 两支
 

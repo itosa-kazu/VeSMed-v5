@@ -17,5 +17,9 @@ class FixtureError(GreyboxError):
     """病例 fixture 不符合 corpus/SCHEMA.md：缺字段、类型错、取值不在枚举里。"""
 
 
+class SealedPathError(GreyboxError, PermissionError):
+    """写手那一侧的代码碰到了保留集的路径（守卫在 greybox/sealed.py）。"""
+
+
 class BathtubInputError(GreyboxError):
     """浴缸的输入不合法：时间不递增、产量为负或非有限、初值为负。"""
