@@ -1,0 +1,32 @@
+started worker 0 pid 37120
+started worker 1 pid 36528
+started worker 2 pid 8432
+started worker 3 pid 23532
+started worker 4 pid 3244
+started worker 5 pid 31496
+worker 0 exited 0
+worker 1 exited 0
+worker 2 exited 1
+worker 3 exited 0
+worker 4 exited 0
+worker 5 exited 0
+Traceback (most recent call last):
+  File "C:\Users\wangw\.yakuai\worktrees\vesmed-arm-b\experiments\crp_greybox\arm_b\run_fit.py", line 331, in main
+    return orchestrate(args)
+           ^^^^^^^^^^^^^^^^^
+  File "C:\Users\wangw\.yakuai\worktrees\vesmed-arm-b\experiments\crp_greybox\arm_b\run_fit.py", line 291, in orchestrate
+    s = examine_start(k, out_root, cases)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\wangw\.yakuai\worktrees\vesmed-arm-b\experiments\crp_greybox\arm_b\run_fit.py", line 148, in examine_start
+    out["failed_tests"] = failed_tests(tests["stdout"])
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\wangw\.yakuai\worktrees\vesmed-arm-b\experiments\crp_greybox\arm_b\run_fit.py", line 126, in failed_tests
+    return [ln.split(" ", 1)[1].split(" - ")[0] for ln in stdout.splitlines() if ln.startswith("FAILED ")]
+                                                          ^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'splitlines'
+
+ARM_B_FAIL orchestrator error: AttributeError: 'NoneType' object has no attribute 'splitlines'
+=== 2026-11-10 06:43:48 JST examine-only rerun after fixes ece764f / 253d144 / 016f2b1 (no refit) ===
+ARM_B_DONE 1.1740
+=== 2026-11-10 06:47:48 JST examine-only rerun after newline fix 9e92f1a (no refit) ===
+ARM_B_DONE 1.1740

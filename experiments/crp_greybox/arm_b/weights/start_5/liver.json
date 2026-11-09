@@ -1,0 +1,43 @@
+{
+ "box": "liver",
+ "form": "control_points",
+ "n_patient_knobs": 2,
+ "description": "Arm B (gradient fit) liver tap g. Fixed multiplicative wiring of greybox/boxes.py (ControlPointLiverBox): production = basal x exp(z_basal_log_sd*z2) + f(push) x exp(z_push_amplitude_log_sd*z1) x (1 - brake_max_suppression*brake) x (1 - (1 - block_residual_at_full)*block) x (liver_residual_at_zero + (1 - liver_residual_at_zero)*liver). push_to_production keeps arm A1 v000's push knots; its production values were fitted as 'value at push 0 + non-negative increments', so the curve is non-decreasing by construction. Every number was chosen by L-BFGS-B on the 26 practice cases plus lambda x soft-test deviations (arm_b/fit.py); no hand edits. Start 5 (random seed 20261114); stop: stalled: 2 restarts in a row without an accepted step (ABNORMAL: ); fitted 2026-11-10 04:31:11 JST.",
+ "params": {
+  "push_to_production": [
+   {
+    "push": 0.0,
+    "production_mg_per_L_per_h": 0.013368187784628213
+   },
+   {
+    "push": 0.25,
+    "production_mg_per_L_per_h": 0.39795408211974687
+   },
+   {
+    "push": 0.5,
+    "production_mg_per_L_per_h": 2.881790683237979
+   },
+   {
+    "push": 0.75,
+    "production_mg_per_L_per_h": 3.5410582105888224
+   },
+   {
+    "push": 1.0,
+    "production_mg_per_L_per_h": 4.33334862971259
+   },
+   {
+    "push": 1.5,
+    "production_mg_per_L_per_h": 7.371416108965439
+   },
+   {
+    "push": 2.0,
+    "production_mg_per_L_per_h": 10.48057805678282
+   }
+  ],
+  "brake_max_suppression": 0.9710524181048352,
+  "block_residual_at_full": 0.08032193127808789,
+  "liver_residual_at_zero": 0.8912828766000457,
+  "z_push_amplitude_log_sd": 2.3270622263302716,
+  "z_basal_log_sd": 0.3323325037713403
+ }
+}

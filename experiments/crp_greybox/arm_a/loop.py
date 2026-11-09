@@ -40,16 +40,23 @@ def run_unit_tests(boxes_dir: str) -> dict:
     report = os.path.join(boxes_dir, "_soft_report.jsonl")
     if os.path.exists(report):
         os.remove(report)
-    env = dict(os.environ, CRP_GREYBOX_BOXES=boxes_dir, CRP_GREYBOX_SOFT_REPORT=report)
+    # 子进程输出的编码在这里钉死为 UTF-8，父进程按字节收、在本线程里严格解码：
+    # 不能用 text=True（按父进程 locale 解码，Windows 中文系统是 cp936；子进程若写 UTF-8，解码错误发生在
+    # subprocess 的读线程里，CPython 只打印回溯、把 stdout 置 None，调用方拿到 None，2026-11-10 B 臂编排器因此崩）。
+    # 严格解码失败就在这里抛 UnicodeDecodeError，不吞。返回值的形只在这里定义：stdout / stderr 总是 str。
+    env = dict(os.environ, CRP_GREYBOX_BOXES=boxes_dir, CRP_GREYBOX_SOFT_REPORT=report, PYTHONIOENCODING="utf-8")
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", os.path.join(EXPERIMENT_ROOT, "tests", "test_units.py"), "-q", "-rA", "-p", "no:cacheprovider"],
-        env=env, capture_output=True, text=True,
+        env=env, capture_output=True,
     )
+    # 换行与 text=True 相同（通用换行：\r\n 与 \r 都成 \n），否则 Windows 上写进文本模式的文件会变成 \r\r\n。
+    stdout = proc.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    stderr = proc.stderr.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     soft = []
     if os.path.exists(report):
         with open(report, encoding="utf-8") as fh:
             soft = [json.loads(line) for line in fh if line.strip()]
-    return {"exit_code": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr, "soft": soft}
+    return {"exit_code": proc.returncode, "stdout": stdout, "stderr": stderr, "soft": soft}
 
 
 def run_practice(branch: str, version: int, practice_dir: str) -> str:
