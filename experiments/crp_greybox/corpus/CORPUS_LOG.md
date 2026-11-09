@@ -219,3 +219,56 @@
 - **修饰落在哪边**：肝硬変・肝不全 / cirrhosis, liver failure 4 例全落在保留集（练习集 0 例）；トシリズマブ使用中 / on tocilizumab 的 1 例落在练习集（保留集 0 例）；发病后用了 トシリズマブ 的 10 例，练习 7、保留 3。这是"修饰不分层"的直接结果，没有调整。
 - **放在哪**：练习集在 `corpus/practice/`；保留集与它的 manifest、盐、51 例全量副本、格式修正日志都在仓库外的封存目录。仓库里只有 `corpus/sealed_manifest.json`（分法、练习集 id 与哈希、保留集按诊断与修饰的计数、加盐匿名 id 与文件哈希、保留集 manifest 的哈希、封存时刻），不含保留集的 PMCID。
 - **已知泄漏（待工头定）**：保留集 25 例里有 6 例在封存之前就已经能从仓库里找到（都在 `experiments/crp_greybox/` 之外）：5 例的 PMCID 在主线 発熱・感染症 家族 2026-10 的病例与来源记录里，其中 2 例连带按天的 CRP 值；另 1 例的 PMID 作为文献依据出现在旧 v5 atlas 的一个文件里。`split_check.py` 每次扫整个仓库的路径与内容（PMCID 与整段数字的 PMID），找到就以退出码 2 报告，只报计数。
+
+## 10. 收病例 r2（2026-11-09 19:23–21:15 JST，r2 收病例代理）
+
+全文在 `CORPUS_LOG_r2.md`（r2 代理写、封存 r2 时原样并进仓库；不含 PMCID / DOI）。一句话：新收 15 例（J-STAGE 9、PMC 6）+ thin 1；SLE活動期・感染なし / active SLE without infection 3 → 6，SLE＋細菌感染 / SLE with bacterial infection 仍 2，トシリズマブ使用中 / on tocilizumab 1 → 13（其中 9 例诊断落在六个键之外），肝硬変・肝不全 / cirrhosis, liver failure 仍 4。尺子 v1.1 与格式补充见 `SEVERITY_RUBRIC.md` 文首与 `SCHEMA_ADDENDUM.md`。
+
+## 11. 封存 r2（2026-11-10 00:10 JST，封存 r2 代理，分支 seal-r2）
+
+**工头裁定原文（2026-11-09 深夜，对 r2 交回第 10 条；照做）：**
+- (a) 新诊断键 other_bacterial_infection 与 CRP_<KEY>_JSTAGE<n> 编号：读取器放行；SCHEMA_ADDENDUM 进仓库 corpus/（并进 SCHEMA.md 或作为 SCHEMA_ADDENDUM.md 并在 SCHEMA.md 开头指过去，二选一，写明）。→ 取后者：`SCHEMA_ADDENDUM.md` 单独成文，`SCHEMA.md` 开头一行指过去。
+- (b) 入院时严重度的时间点 = 第一次测 CRP 的那次就诊：写成约定进尺子 v1.1 / SCHEMA，注明"入院当日"与"第一次测 CRP 的就诊"两种读法都存（字段名你按 SCHEMA_ADDENDUM 已有的定，一处定义）。→ 约定只写在 `SCHEMA_ADDENDUM.md` 第 1 节，尺子文首指过去。字段 `severity_at_admission` / `severity_at_admission_evidence`。实际数据只有一种读法的分：r1 的 50 / 51 例两种读法是同一天，另 1 例级别相同；r1 补打分的初版读法（"第一次有临床评估的就诊"）的 15 个旧分在暂存里已被覆盖、没有留存（r2 交回第 7 条说"每条证据里都写了另一种读法的分"，与 json 不符：51 条证据里 0 条有另一种读法的分）。
+- (c) 用参考范围证明的单位更正：先不放宽，那几例照旧不进任何集；CORPUS_LOG 记为"CEO 待定"，写清是哪几例（匿名 id）、放宽能多几例。→ 见下"CEO 待定"。
+- (d) サトラリズマブ 不认：不加修饰、相关例照第二轮代理的处理不进集。→ 1 例（匿名 id `f1221f944e3f`，NMOSD + 憩室穿孔 / diverticular perforation）不进任何集。
+- 读取器的"≥4 点"改成"发病后 ≥4 个时点"（r1 交回第 2、8③ 条）。→ `fixture.n_post_onset_times`：`hours_since_onset ≥ 0` 的不同时刻 ≥ 4。
+
+**加载**：改后的读取器把 r1 51 例 + r2 15 例全部真加载，66 / 66 通过；"发病后 ≥ 4 个时刻"没让任何一例变不合格。格式修正 0 处（`sealed\r2\format_fixes.log` 只有说明）。thin：r1 的 2 例与 r2 的 1 例都只有 3 个发病后时刻，新读取器全拒收（r1 thin 里原先能加载的那例，现在也被拒，与收病例规则一致）；不封存、不进任何集。
+
+**r1 并入入院时严重度**：`merge_admission_r1.py` 把暂存 `r2\severity_admission_r1.json` 的两个字段原值插进 r1 每例文件（仓库练习 26 例、封存 r1 的 holdout 25 例与 all 51 例），其余键（`full_course_v1_1`、`admission_hour_since_onset` 等）不写进病例，`severity.score` 不改。文件哈希变了：`sealed_manifest.json` 与 `r1\holdout_manifest.json` 升为 manifest_version 2，各例保留 v1 哈希一栏（v1 哈希 = 去掉这两行后的文件，`split_check` 每次复算）；旧 `holdout_manifest.json` 原样留作 `holdout_manifest_v1.json`。按改后文件复算的分配与 v1 逐例一致（51 / 51，对照表在封存目录 `r1\v2_assignment_check.log`）。暂存 `r1\cases\` 没动，与 `all\` 去掉这两行后逐字节相同。
+
+**分法**（r2 原文在 `sealed_manifest.json` 的 `r2.split_rule`）：同 r1，r2 自己一组单独分，r1 分配一例不动。J-STAGE 例没有 PMCID，分法与匿名 id 用 `case_id` 字符串。SLE 两类全放保留集。读取器认、但 `greybox/combine.py` 没有组合（没有疾病盒）的诊断 `other_bacterial_infection` 另放 `holdout_nobox\`，不进任何评估集。盐复用 r1 的 `salt.txt`（原样复制进 r2）。
+
+**计数（练习 / 保留 / 无盒保留）：**
+
+| 诊断 | r1 | r2 | r1 + r2 |
+| --- | --- | --- | --- |
+| 細菌性肺炎 / bacterial pneumonia | 7 / 6 / 0 | 1 / 2 / 0 | 8 / 8 / 0 |
+| 急性腎盂腎炎 / acute pyelonephritis | 4 / 3 / 0 | 0 / 0 / 0 | 4 / 3 / 0 |
+| インフルエンザ・COVID-19 / influenza, COVID-19 | 7 / 5 / 0 | 0 / 0 / 0 | 7 / 5 / 0 |
+| 成人スチル病 / adult-onset Still disease | 8 / 6 / 0 | 0 / 0 / 0 | 8 / 6 / 0 |
+| SLE活動期・感染なし / active SLE without infection | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 6 / 0 |
+| SLE＋細菌感染 / SLE with bacterial infection | 0 / 2 / 0 | 0 / 0 / 0 | 0 / 2 / 0 |
+| その他の細菌感染症 / other bacterial infection | — | 0 / 0 / 9 | 0 / 0 / 9 |
+| 合计 | 26 / 25 / 0 | 1 / 5 / 9 | 27 / 30 / 9 |
+
+修饰：トシリズマブ使用中 / on tocilizumab 练习 2（r1 1、r2 1）、保留 2（r2 的 2 例肺炎）、无盒 9；肝 修饰 r2 没有新例。
+
+**放在哪**：r2 练习 1 例追加在 `corpus/practice/`；仓库外 `vesmed_crp_sealed\r2\`（`all\` 15、`holdout\` 5、`holdout_nobox\` 9、`holdout_manifest.json`、`salt.txt`、`format_fixes.log`）；并集 `vesmed_crp_sealed\r1r2\`（`holdout\` 30 例复制件、`holdout_manifest.json` 带 r1 / r2 两份来源 manifest 的哈希）。仓库里 `sealed_manifest.json` 只多 `r2`、`r1r2`、`known_overlap_r1` 三段（计数、匿名 id、文件哈希、manifest 哈希），不含保留集的 PMCID、DOI、文件名或原文。
+
+**仓库里能查到的保留集例（重叠）：**
+- r1 的 6 例：工头 2026-11-09 20:4x 裁 (a)+(c)，原文："写手读取范围已限定在 experiments/crp_greybox/（任务书里写死、事后 grep 会话记录），结果里这 6 例单列（C 臂那位正在给 compare 加 --exclude-overlap）。split_check.py 把这项从'LEAK、退出码 2、待裁'改成'已裁 (a)+(c)、已知重叠 N 例、退出码 0'，仍只打计数不打例名。" 匿名 id 登记在 `sealed_manifest.json` 的 `known_overlap_r1`；`split_check` 只对这 6 例给退出码 0。
+- **r2 新发现 1 例（待工头裁）**：r2 保留集的 1 例細菌性肺炎 / bacterial pneumonia（匿名 id `fdb5d3afdb0c`）的 PMCID 出现在主线 発熱・感染症 家族的一份来源记录里（`experiments/crp_greybox/` 之外，1 个文件，只是候选列表一行，没有 CRP 值）。不在 20:4x 裁定的范围里，所以带 `--sealed-root-r2` 跑 `split_check` 以退出码 2 报"待裁"。
+
+## 12. 保留集评法（事先登记于 2026-11-10 封存 r2 时，之后不许改）
+
+- **主结论** = r1 保留集 25 例（`vesmed_crp_sealed\r1\holdout\`）。三臂写手的预测都是对它写的。
+- **旁报一** = r1 ∪ r2 保留集 30 例（`vesmed_crp_sealed\r1r2\holdout\`；SLE活動期・感染なし 6 例、SLE＋細菌感染 2 例）。
+- **旁报二** = r1 保留集剔掉 6 例已知重叠后的 19 例（`known_overlap_r1` 的匿名 id）。
+- `holdout_nobox\` 的 9 例不进任何评估集。
+
+## 13. CEO 待定（封存 r2 时）
+
+- **(c) 用参考范围证明的单位更正**（正文 / 表把 mg/L 印成 mg/dL）：现在不放宽，这些例不进任何集。筛选日志里带 `unit_misprint` 的 5 篇（匿名 id，盐 = r1 salt）：`81f4e597e0e8`（r1，SLE + マクロファージ活性化症候群 / macrophage activation syndrome，13 个住院日的 CRP，只因单位不收；另有第 10 日起的混杂感染）；`f6e032519f6e`（SLE，另有发病时刻定不到天）；`bc77fecb2e86`（SLE，另有时刻定不了、疫苗后新发 SLE）；`5f16413db2a1`（SLE，另有时刻定不了）；`c3342f4ef18f`（トシリズマブ 例，另有诊断不明）。**只放宽单位这一条能多 1 例**（`81f4e597e0e8`，SLE活動期・感染なし）；r2 交回说"可救回 3 例 SLE"，按筛选日志另 2 例还卡在别的硬规则上。
+- (b) 的"两种读法都存"：数据里只有"第一次测 CRP 的就诊"这一种分（见第 11 节），要不要补另一种读法的分（等于重新打分）由工头 / CEO 定。
+- r2 新发现的 1 例重叠（第 11 节）。
