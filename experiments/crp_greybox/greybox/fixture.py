@@ -2,6 +2,10 @@
 
 缺字段、类型错、取值不在枚举里一律抛 FixtureError，不补默认值。SCHEMA.md 后半「加载器怎么读」写了
 格式没写死的几处在这里怎么读。严重度只读 fixture 里代理 B 按尺子打的分，这里不算。
+
+治疗开始时刻为 null（原文没给日期）的：工头 2026-11-09 定为放行。这条留在 Case.undated_treatments 与 raw 里给人看，
+不进 Case.treatments（模型的治疗输入只读那里），并在 Case.quality_warnings 末尾加一句（undated_treatment_warning）。
+文件本身不改，不编时间。
 """
 from __future__ import annotations
 
@@ -51,8 +55,14 @@ class Treatment:
     name_ja: str
     name_en: str
     kind: str
-    start_hours_since_onset: float
+    start_hours_since_onset: float | None  # None 只出现在 Case.undated_treatments 里
     stop_hours_since_onset: float | None
+
+
+def undated_treatment_warning(index: int, tr: Treatment) -> str:
+    """开始时刻为 null 的治疗加进 quality_warnings 的那一句（工头 2026-11-09 定：放行、不进模型、不编时间）。"""
+    return (f"treatments[{index}] {tr.name_ja} / {tr.name_en} ({tr.kind}): start_hours_since_onset is null "
+            f"(原文没给开始日期); kept in the record, not used as model treatment input")
 
 
 @dataclass
@@ -74,8 +84,9 @@ class Case:
     severity: float
     severity_rubric_version: str
     crp: tuple
-    treatments: tuple
-    quality_warnings: tuple
+    treatments: tuple  # 只含开始时刻是数的治疗：模型的治疗输入只读这里
+    undated_treatments: tuple  # 开始时刻为 null 的治疗：留给人看，不进模型
+    quality_warnings: tuple  # 文件里的 warnings，后面接加载器为每条 undated 治疗加的一句
     notes: str
     raw: dict = field(repr=False, default_factory=dict)
     extra: dict = field(repr=False, default_factory=dict)
@@ -225,20 +236,30 @@ def load_case(path: str) -> Case:
     if not isinstance(trs, list):
         _fail(f"{w}.treatments", "must be a list")
     treatments = []
+    undated = []
+    undated_warnings = []
     for i, tr in enumerate(trs):
         tw = f"{w}.treatments[{i}]"
         _need(tr, ("name_ja", "name_en", "kind", "start_hours_since_onset", "stop_hours_since_onset"), tw)
         if tr["kind"] not in TREATMENT_KINDS:
             _fail(f"{tw}.kind", f"{tr['kind']!r} not in {TREATMENT_KINDS}")
-        start = _num(tr["start_hours_since_onset"], f"{tw}.start_hours_since_onset")
+        start = tr["start_hours_since_onset"]
+        if start is not None:
+            start = _num(start, f"{tw}.start_hours_since_onset")
         stop = tr["stop_hours_since_onset"]
         if stop is not None:
             stop = _num(stop, f"{tw}.stop_hours_since_onset")
-        treatments.append(Treatment(_str(tr["name_ja"], f"{tw}.name_ja"), _str(tr["name_en"], f"{tw}.name_en"), tr["kind"], start, stop))
+        t = Treatment(_str(tr["name_ja"], f"{tw}.name_ja"), _str(tr["name_en"], f"{tw}.name_en"), tr["kind"], start, stop)
+        if start is None:
+            undated.append(t)
+            undated_warnings.append(undated_treatment_warning(i, t))
+        else:
+            treatments.append(t)
 
     qw = raw["quality_warnings"]
     if not isinstance(qw, list) or not all(isinstance(x, str) for x in qw):
         _fail(f"{w}.quality_warnings", "must be a list of strings")
+    qw = list(qw) + undated_warnings
     notes = _str(raw["notes"], f"{w}.notes", allow_empty=True)
 
     extra = {k: v for k, v in raw.items() if k not in TOP_FIELDS}
@@ -247,7 +268,7 @@ def load_case(path: str) -> Case:
         diagnosis_key=dx["key"], diagnosis_name_ja=dx["name_ja"], diagnosis_name_en=dx["name_en"],
         tocilizumab_on=toc["on"], tocilizumab_last_dose_hours_before_onset=last, liver_grade=liv["grade"],
         onset_definition=onset_def, onset_precision_hours=prec, severity=score, severity_rubric_version=rubric,
-        crp=tuple(pts), treatments=tuple(treatments), quality_warnings=tuple(qw), notes=notes, raw=raw, extra=extra,
+        crp=tuple(pts), treatments=tuple(treatments), undated_treatments=tuple(undated), quality_warnings=tuple(qw), notes=notes, raw=raw, extra=extra,
     )
 
 

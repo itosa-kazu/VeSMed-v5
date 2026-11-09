@@ -32,3 +32,4 @@
 - `last_dose_hours_before_onset`：`on` 不是 `true` 时应为 `null`。
 - `treatments` 可以是空列表，`quality_warnings` 可以是空列表，`notes` 可以是空字符串；但三个字段都必须在。
 - 多出来的未知字段不报错，原样保留在加载结果的 `extra` 里（格式没说禁止）。
+- `treatments[].start_hours_since_onset` 为 `null`（原文没给开始日期）：工头 2026-11-09 定为放行。这条治疗留在加载结果的 `undated_treatments` 与 `raw` 里给人看，不进 `treatments`（模型的治疗输入只读 `treatments`），并在加载结果的 `quality_warnings` 末尾为每条加一句（哪条治疗、原文没给日期）。文件不改，不编时间。开始时刻是数以外的非 null 值（字符串、true、NaN）照旧报错。

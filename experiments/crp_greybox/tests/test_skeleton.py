@@ -332,6 +332,46 @@ def test_fixture_rejects_bad_values(tmp_path, mutate):
         fixture.load_case(_write(tmp_path, d, "CRP_BACTERIAL_PNEUMONIA_PMC1234567.json"))
 
 
+def _tr(kind, start, name_en="format test drug"):
+    return {"name_ja": "形式テスト", "name_en": name_en, "kind": kind, "start_hours_since_onset": start, "stop_hours_since_onset": None}
+
+
+def test_fixture_null_treatment_start_kept_out_of_model_input(tmp_path):
+    """工头 2026-11-09：开始时刻为 null 的治疗放行，留在记录里给人看，不进模型的治疗输入，并各加一条 warning。"""
+    d = make_case()
+    d["treatments"] = [_tr("antibiotic", None, "undated antibiotic"), _tr("tocilizumab", 30, "dated tocilizumab"),
+                       _tr("tocilizumab", None, "undated tocilizumab")]
+    d["quality_warnings"] = ["from the file"]
+    c = fixture.load_case(_write(tmp_path, d))
+    assert [t.name_en for t in c.treatments] == ["dated tocilizumab"]
+    assert [t.name_en for t in c.undated_treatments] == ["undated antibiotic", "undated tocilizumab"]
+    assert all(t.start_hours_since_onset is None for t in c.undated_treatments)
+    assert c.quality_warnings[0] == "from the file"
+    added = c.quality_warnings[1:]
+    assert len(added) == 2
+    assert "treatments[0]" in added[0] and "undated antibiotic" in added[0] and "null" in added[0]
+    assert "treatments[2]" in added[1] and "undated tocilizumab" in added[1]
+    assert c.raw["treatments"][0]["start_hours_since_onset"] is None  # 原记录不动
+    sc = forward.scenario_from_case(c)
+    assert sc.block_from_h == 30.0  # 只有带时刻的那条进阻断
+
+
+def test_fixture_dated_treatments_unchanged(tmp_path):
+    d = make_case()
+    d["treatments"] = [_tr("antibiotic", 12, "dated antibiotic"), _tr("steroid", 0.0, "dated steroid")]
+    c = fixture.load_case(_write(tmp_path, d))
+    assert [(t.name_en, t.start_hours_since_onset) for t in c.treatments] == [("dated antibiotic", 12.0), ("dated steroid", 0.0)]
+    assert c.undated_treatments == () and c.quality_warnings == ()
+
+
+@pytest.mark.parametrize("bad", ["12", True, float("nan")])
+def test_fixture_treatment_start_still_rejects_non_numbers(tmp_path, bad):
+    d = make_case()
+    d["treatments"] = [_tr("antibiotic", bad)]
+    with pytest.raises(FixtureError):
+        fixture.load_case(_write(tmp_path, d))
+
+
 def test_fixture_rejects_bad_file_name(tmp_path):
     with pytest.raises(FixtureError):
         fixture.load_case(_write(tmp_path, make_case(), "case.json"))
