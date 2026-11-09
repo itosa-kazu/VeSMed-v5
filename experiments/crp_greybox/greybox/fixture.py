@@ -6,6 +6,14 @@
 治疗开始时刻为 null（原文没给日期）的：工头 2026-11-09 定为放行。这条留在 Case.undated_treatments 与 raw 里给人看，
 不进 Case.treatments（模型的治疗输入只读那里），并在 Case.quality_warnings 末尾加一句（undated_treatment_warning）。
 文件本身不改，不编时间。
+
+工头 2026-11-09 深夜裁定（格式见 corpus/SCHEMA_ADDENDUM.md）：
+- 新诊断键 other_bacterial_infection 放行（DIAGNOSIS_KEYS 是唯一定义处；它没有疾病盒，封存时另放）。
+- J-STAGE 例：文件名 CRP_<KEY>_JSTAGE<数字>.json，数字 = source_doi 去掉非数字字符；source_pmcid 必须是 null。
+  分法与匿名 id 里的"PMCID 字符串"对它取 case_id（Case.split_key，唯一定义处）。
+- 入院时严重度 severity_at_admission / severity_at_admission_evidence：可选、成对，读进 Case；
+  模型的严重度输入仍是 Case.severity（全病程最重）。
+- "≥ 4 点" = 发病后（hours_since_onset ≥ 0）≥ 4 个不同时刻（n_post_onset_times）。
 """
 from __future__ import annotations
 
@@ -24,19 +32,22 @@ DIAGNOSIS_KEYS = (
     "sle_active_no_infection",
     "sle_with_bacterial_infection",
     "adult_onset_still",
+    "other_bacterial_infection",
 )
 LIVER_GRADES = ("none", "cirrhosis_compensated", "cirrhosis_decompensated", "acute_liver_failure", "not_mentioned")
 TOCILIZUMAB_ON = (True, False, "not_mentioned")
 RAW_UNITS = {"mg/dL": 10.0, "mg/L": 1.0}
 TREATMENT_KINDS = ("antibiotic", "antiviral", "steroid", "tocilizumab", "other")
-MIN_CRP_POINTS = 4
+MIN_POST_ONSET_TIMES = 4  # 发病后（hours_since_onset >= 0）不同时刻的个数下限
 UNIT_CHECK_REL_TOL = 0.01
 
 TOP_FIELDS = (
     "case_id", "source_pmcid", "source_pmid", "source_url", "license", "diagnosis", "modifiers",
     "onset", "severity", "crp_series", "treatments", "quality_warnings", "notes",
 )
-FILENAME_RE = re.compile(r"^CRP_([A-Z0-9_]+)_PMC(\d+)\.json$")
+OPTIONAL_FIELDS = ("source_doi", "severity_at_admission", "severity_at_admission_evidence")
+ADMISSION_FIELDS = ("severity_at_admission", "severity_at_admission_evidence")  # 成对出现
+FILENAME_RE = re.compile(r"^CRP_([A-Z0-9_]+)_(PMC|JSTAGE)(\d+)\.json$")
 
 
 @dataclass(frozen=True)
@@ -69,7 +80,7 @@ def undated_treatment_warning(index: int, tr: Treatment) -> str:
 class Case:
     case_id: str
     path: str
-    source_pmcid: str
+    source_pmcid: str | None  # J-STAGE 例为 None
     source_pmid: object
     source_url: str
     license: str
@@ -88,8 +99,16 @@ class Case:
     undated_treatments: tuple  # 开始时刻为 null 的治疗：留给人看，不进模型
     quality_warnings: tuple  # 文件里的 warnings，后面接加载器为每条 undated 治疗加的一句
     notes: str
+    source_doi: str | None = None
+    severity_at_admission: float | None = None  # 只记录、旁报用，不进模型
+    severity_at_admission_evidence: str | None = None
     raw: dict = field(repr=False, default_factory=dict)
     extra: dict = field(repr=False, default_factory=dict)
+
+    @property
+    def split_key(self) -> str:
+        """分法与匿名 id 用的字符串：有 PMCID 用 PMCID，J-STAGE 例（没有 PMCID）用 case_id。"""
+        return self.source_pmcid if self.source_pmcid is not None else self.case_id
 
     def times_h(self):
         return [p.hours_since_onset for p in self.crp]
@@ -133,11 +152,16 @@ def _bool(v, where):
     return v
 
 
+def n_post_onset_times(points) -> int:
+    """发病后（hours_since_onset >= 0）不同时刻的个数；同一时刻的几个值算一个。"""
+    return len({p.hours_since_onset for p in points if p.hours_since_onset >= 0})
+
+
 def load_case(path: str) -> Case:
     name = os.path.basename(path)
     m = FILENAME_RE.match(name)
     if not m:
-        _fail(name, "file name must be CRP_<DIAGNOSIS_KEY>_PMC<digits>.json")
+        _fail(name, "file name must be CRP_<DIAGNOSIS_KEY>_PMC<digits>.json or CRP_<DIAGNOSIS_KEY>_JSTAGE<DOI digits>.json")
     with open(path, encoding="utf-8") as fh:
         try:
             raw = json.load(fh)
@@ -149,9 +173,21 @@ def load_case(path: str) -> Case:
     case_id = _str(raw["case_id"], f"{w}.case_id")
     if case_id != name[:-5]:
         _fail(w, f"case_id {case_id!r} != file name without .json")
-    pmcid = _str(raw["source_pmcid"], f"{w}.source_pmcid")
-    if pmcid.upper().removeprefix("PMC") != m.group(2):
-        _fail(w, f"source_pmcid {pmcid!r} does not match file name PMC{m.group(2)}")
+    doi = raw.get("source_doi")
+    if doi is not None:
+        doi = _str(doi, f"{w}.source_doi")
+    if m.group(2) == "PMC":
+        pmcid = _str(raw["source_pmcid"], f"{w}.source_pmcid")
+        if pmcid.upper().removeprefix("PMC") != m.group(3):
+            _fail(w, f"source_pmcid {pmcid!r} does not match file name PMC{m.group(3)}")
+    else:
+        pmcid = raw["source_pmcid"]
+        if pmcid is not None:
+            _fail(f"{w}.source_pmcid", "must be null for a JSTAGE case")
+        if doi is None:
+            _fail(f"{w}.source_doi", "required for a JSTAGE case")
+        if re.sub(r"\D", "", doi) != m.group(3):
+            _fail(w, f"source_doi {doi!r} digits do not match file name JSTAGE{m.group(3)}")
     pmid = raw["source_pmid"]
     if pmid is not None and not isinstance(pmid, (str, int)):
         _fail(f"{w}.source_pmid", "must be a string, integer or null")
@@ -201,10 +237,19 @@ def load_case(path: str) -> Case:
         _fail(f"{w}.severity.score", f"{score} not in [0, 1]")
     rubric = _str(sev["rubric_version"], f"{w}.severity.rubric_version")
     _str(sev["evidence"], f"{w}.severity.evidence")
+    present = [k for k in ADMISSION_FIELDS if k in raw]
+    adm = adm_ev = None
+    if present and len(present) != len(ADMISSION_FIELDS):
+        _fail(w, f"{ADMISSION_FIELDS} must appear together, found only {present}")
+    if present:
+        adm = _num(raw["severity_at_admission"], f"{w}.severity_at_admission")
+        if not (0.0 <= adm <= 1.0):
+            _fail(f"{w}.severity_at_admission", f"{adm} not in [0, 1]")
+        adm_ev = _str(raw["severity_at_admission_evidence"], f"{w}.severity_at_admission_evidence")
 
     series = raw["crp_series"]
-    if not isinstance(series, list) or len(series) < MIN_CRP_POINTS:
-        _fail(f"{w}.crp_series", f"must list at least {MIN_CRP_POINTS} points")
+    if not isinstance(series, list) or not series:
+        _fail(f"{w}.crp_series", "must be a non-empty list")
     pts = []
     for i, p in enumerate(series):
         pw = f"{w}.crp_series[{i}]"
@@ -231,6 +276,10 @@ def load_case(path: str) -> Case:
     times = [p.hours_since_onset for p in pts]
     if any(b < a for a, b in zip(times, times[1:])):
         _fail(f"{w}.crp_series", "must be sorted by hours_since_onset")
+    n_post = n_post_onset_times(pts)
+    if n_post < MIN_POST_ONSET_TIMES:
+        _fail(f"{w}.crp_series", f"needs at least {MIN_POST_ONSET_TIMES} distinct post-onset times "
+                                 f"(hours_since_onset >= 0), has {n_post}")
 
     trs = raw["treatments"]
     if not isinstance(trs, list):
@@ -262,13 +311,14 @@ def load_case(path: str) -> Case:
     qw = list(qw) + undated_warnings
     notes = _str(raw["notes"], f"{w}.notes", allow_empty=True)
 
-    extra = {k: v for k, v in raw.items() if k not in TOP_FIELDS}
+    extra = {k: v for k, v in raw.items() if k not in TOP_FIELDS + OPTIONAL_FIELDS}
     return Case(
         case_id=case_id, path=path, source_pmcid=pmcid, source_pmid=pmid, source_url=url, license=lic,
         diagnosis_key=dx["key"], diagnosis_name_ja=dx["name_ja"], diagnosis_name_en=dx["name_en"],
         tocilizumab_on=toc["on"], tocilizumab_last_dose_hours_before_onset=last, liver_grade=liv["grade"],
         onset_definition=onset_def, onset_precision_hours=prec, severity=score, severity_rubric_version=rubric,
-        crp=tuple(pts), treatments=tuple(treatments), undated_treatments=tuple(undated), quality_warnings=tuple(qw), notes=notes, raw=raw, extra=extra,
+        crp=tuple(pts), treatments=tuple(treatments), undated_treatments=tuple(undated), quality_warnings=tuple(qw), notes=notes,
+        source_doi=doi, severity_at_admission=adm, severity_at_admission_evidence=adm_ev, raw=raw, extra=extra,
     )
 
 
