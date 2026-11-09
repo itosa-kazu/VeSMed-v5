@@ -194,3 +194,30 @@ def test_seal_r2_refuses_to_overwrite(tmp_path):
     spec.loader.exec_module(mod)
     with pytest.raises(FileExistsError):
         mod.seal(str(tmp_path), str(tmp_path), str(tmp_path), str(tmp_path / "u"))
+
+
+def test_known_overlap_r1_recorded_per_ruling(sc):
+    """工头 20:4x 裁 (a)+(c)：r1 保留集里在仓库别处能查到的 6 例登记为已知重叠（只登记匿名 id）。"""
+    man = _manifest()
+    k = man["known_overlap_r1"]
+    assert k["ruling"] == sc.OVERLAP_RULING and len(k["anon_ids"]) == k["n"] == 6
+    assert set(k["anon_ids"]) <= {h["anon_id"] for h in man["holdout"]}
+
+
+def test_overlap_status_exit_codes(sc, tmp_path):
+    from types import SimpleNamespace as NS
+    (tmp_path / "old.md").write_text("PMC111 and PMC222", encoding="utf-8")
+    salt = "s"
+    c1 = NS(case_id="CRP_X_PMC111", source_pmcid="PMC111", source_pmid=None, source_doi=None, split_key="PMC111")
+    c2 = NS(case_id="CRP_X_PMC222", source_pmcid="PMC222", source_pmid=None, source_doi=None, split_key="PMC222")
+    c3 = NS(case_id="CRP_X_JSTAGE1012345", source_pmcid=None, source_pmid=None, source_doi="10.12/ab.345",
+            split_key="CRP_X_JSTAGE1012345")
+    known = {sc.anon_id(salt, "PMC111"), sc.anon_id(salt, "PMC222")}
+    code, lines = sc.overlap_status([c1, c2], salt, root=str(tmp_path), known=known)
+    assert code == 0 and "已裁 (a)+(c)" in lines[0] and "2 例" in lines[0]
+    code, lines = sc.overlap_status([c1, c2], salt, root=str(tmp_path), known={sc.anon_id(salt, "PMC111")})
+    assert code == 2 and "1 holdout cases" in lines[-1]
+    assert not any(x in ln for ln in lines for x in ("111", "222", "CRP_X"))  # 只打计数，不打例名
+    (tmp_path / "new.md").write_text("doi 10.12/AB.345", encoding="utf-8")
+    code, lines = sc.overlap_status([c1, c2], salt, [c3], root=str(tmp_path), known=known)
+    assert code == 2 and "(0 r1, 1 r2)" in lines[-1]

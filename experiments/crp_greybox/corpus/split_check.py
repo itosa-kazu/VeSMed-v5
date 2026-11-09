@@ -220,6 +220,8 @@ def repo_doi_leaks(dois: dict, root: str = REPO_ROOT) -> dict:
     """dois = {case_id: DOI 字符串}。在 root 下所有文件的路径与内容里找 DOI 原文（不分大小写）。返回 {case_id: [文件路径]}。"""
     want = {d.lower().encode("utf-8"): cid for cid, d in dois.items() if d}
     hits = collections.defaultdict(list)
+    if not want:
+        return {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SCAN_SKIP_DIRS)
         for n in sorted(filenames):
@@ -378,15 +380,38 @@ def check_r1r2(r1r2_root: str, sealed_root_r1: str, sealed_root_r2: str) -> list
     return problems
 
 
-def overlap_status(r1_holdout_cases, salt: str, r2_holdout_cases=(), root: str = REPO_ROOT) -> tuple:
-    """返回 (退出码, 说明行)。只打计数。r1 已裁的已知重叠（sealed_manifest known_overlap_r1）不算违规。"""
-    man = _read_manifest()
-    known = set(man.get("known_overlap_r1", {}).get("anon_ids", []))
-    cases = list(r1_holdout_cases) + list(r2_holdout_cases)
-    ids = {c.case_id: (c.source_pmcid, c.source_pmid) for c in cases}
-    leaks = repo_leaks(ids, root)
+def _holdout_leaks(cases, root: str) -> dict:
+    leaks = repo_leaks({c.case_id: (c.source_pmcid, c.source_pmid) for c in cases}, root)
     for cid, paths in repo_doi_leaks({c.case_id: c.source_doi for c in cases if c.source_doi}, root).items():
         leaks.setdefault(cid, []).extend(paths)
+    return leaks
+
+
+def record_known_overlap_r1(sealed_root: str) -> dict:
+    """只跑一次（封存 r2）：按工头 20:4x 的裁定，把 r1 保留集里现在能在仓库别处查到的例的匿名 id 登记进
+    sealed_manifest.json 的 known_overlap_r1。已有就报错，不覆盖。"""
+    man = _read_manifest()
+    if "known_overlap_r1" in man:
+        raise FileExistsError("known_overlap_r1 already recorded")
+    cases = load_dir(os.path.join(sealed_root, ALL_DIR))
+    split = split_cases(cases)
+    holdout = [c for c in cases if split[c.case_id] == HOLDOUT]
+    leaks = _holdout_leaks(holdout, REPO_ROOT)
+    salt = read_salt(sealed_root)
+    ids = sorted(anon_id(salt, c.split_key) for c in holdout if c.case_id in leaks)
+    man["known_overlap_r1"] = {"ruling": OVERLAP_RULING, "ruled_at": "2026-11-09 20:4x JST (foreman)",
+                               "recorded_at": "2026-11-10 (sealing r2)", "n": len(ids), "anon_ids": ids}
+    write_json(SEALED_MANIFEST, man)
+    return man["known_overlap_r1"]
+
+
+def overlap_status(r1_holdout_cases, salt: str, r2_holdout_cases=(), root: str = REPO_ROOT, known=None) -> tuple:
+    """返回 (退出码, 说明行)。只打计数。r1 已裁的已知重叠（默认读 sealed_manifest 的 known_overlap_r1）不算违规。"""
+    if known is None:
+        known = _read_manifest().get("known_overlap_r1", {}).get("anon_ids", [])
+    known = set(known)
+    cases = list(r1_holdout_cases) + list(r2_holdout_cases)
+    leaks = _holdout_leaks(cases, root)
     by_id = {c.case_id: c for c in cases}
     r1_ids = {c.case_id for c in r1_holdout_cases}
     known_hit = {cid for cid in leaks if cid in r1_ids and anon_id(salt, by_id[cid].split_key) in known}
@@ -403,7 +428,7 @@ def overlap_status(r1_holdout_cases, salt: str, r2_holdout_cases=(), root: str =
                      f"their PMCID / PMID / J-STAGE id / DOI somewhere in the repo ({len(files)} files: {len(inside)} inside "
                      f"experiments/crp_greybox, {len(files) - len(inside)} outside)")
         return 2, lines
-    lines.append(f"no other holdout PMCID / PMID / J-STAGE id / DOI found anywhere in the repo ({len(ids)} checked)")
+    lines.append(f"no other holdout PMCID / PMID / J-STAGE id / DOI found anywhere in the repo ({len(cases)} checked)")
     return 0, lines
 
 
