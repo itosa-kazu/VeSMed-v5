@@ -49,3 +49,5 @@
 ## 3. 本目录
 
 `TASK_*.md` 任务书；`FACTS.md` 四条待查证的结论与出处；`tests/` 考题（`test_units.py` 冻结，哈希在 `FROZEN_MANIFEST.json`）与骨架自检；`greybox/` 骨架；`arm_a/` `arm_b/` `arm_c/` 三个臂的接口；`corpus/` 病例（`SCHEMA.md` 是格式，其余归代理 B）。
+
+**封存 r1 核对（任何人都能跑）。** `python experiments/crp_greybox/corpus/split_check.py --sealed-root <封存目录 r1> [--staging-cases <暂存 r1\cases>]`：用 `greybox/fixture.py` 真加载全部病例、按 `sealed_manifest.json` 里的 `split_rule` 重分，核对 `corpus/practice/`、两份 manifest、`holdout/`；退出码 0 = 全对，1 = 分配对不上，2 = 分配对但仓库里出现了保留集的 PMCID（只报计数）。

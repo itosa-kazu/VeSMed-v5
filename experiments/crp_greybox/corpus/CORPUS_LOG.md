@@ -199,3 +199,23 @@
 - **约 33 篇成人スチル病 文章因全文接口持续 HTTP 500、且题目不够典型而未追。**
 - **病程图的图注里不提 CRP 时，自动初筛不会打开那张图，** 只画在这类图里的 CRP 曲线可能漏掉。
 - **语料里约一半的 CRP 点是从图上读的。** 每个点标 `figure_read`，误差写在该例的 warnings 里。
+
+## 9. 封存 r1（2026-11-09 19:28 JST，封存代理）
+
+- **加载**：51 例全部用 `greybox/fixture.py`（commit 7e762e7，放行开始时刻为 null 的治疗）真加载一遍，51/51 通过，格式修正 0 处，没有改任何文件。19 例里 41 条治疗原文没给开始日期（抗菌薬 24、ステロイド 8、other 9），加载时各加一条 warning，不进模型的治疗输入。thin 2 例不封存、不进任何集。
+- **分法**（原文写在 `sealed_manifest.json` 的 `split_rule`，实现在 `split_check.py` 的 `assign()`）：按诊断分层；每例取 `source_pmcid` 字符串的 sha256，在同一诊断内按十六进制字符串升序排，前 floor(0.6 × n) 例练习、其余保留。SLE活動期・感染なし / active SLE without infection 与 SLE＋細菌感染 / SLE with bacterial infection 全放保留集。トシリズマブ / tocilizumab 与 肝 修饰不单独分层。
+- **计数**：
+
+| 诊断 | 练习 | 保留 |
+| --- | --- | --- |
+| 細菌性肺炎 / bacterial pneumonia | 7 | 6 |
+| 急性腎盂腎炎 / acute pyelonephritis | 4 | 3 |
+| インフルエンザ・COVID-19 / influenza, COVID-19 | 7 | 5 |
+| 成人スチル病 / adult-onset Still disease | 8 | 6 |
+| SLE活動期・感染なし / active SLE without infection | 0 | 3 |
+| SLE＋細菌感染 / SLE with bacterial infection | 0 | 2 |
+| 合计 | 26 | 25 |
+
+- **修饰落在哪边**：肝硬変・肝不全 / cirrhosis, liver failure 4 例全落在保留集（练习集 0 例）；トシリズマブ使用中 / on tocilizumab 的 1 例落在练习集（保留集 0 例）；发病后用了 トシリズマブ 的 10 例，练习 7、保留 3。这是"修饰不分层"的直接结果，没有调整。
+- **放在哪**：练习集在 `corpus/practice/`；保留集与它的 manifest、盐、51 例全量副本、格式修正日志都在仓库外的封存目录。仓库里只有 `corpus/sealed_manifest.json`（分法、练习集 id 与哈希、保留集按诊断与修饰的计数、加盐匿名 id 与文件哈希、保留集 manifest 的哈希、封存时刻），不含保留集的 PMCID。
+- **已知泄漏（待工头定）**：保留集 25 例里有 5 例的 PMCID 在封存之前就已经出现在仓库里（主线 発熱・感染症 家族 2026-10 的病例与来源记录，`experiments/crp_greybox/` 之外），其中 2 例连带按天的 CRP 值。`split_check.py` 每次都会扫出来并以退出码 2 报告。
