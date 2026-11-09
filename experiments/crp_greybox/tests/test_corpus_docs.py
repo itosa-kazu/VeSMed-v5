@@ -63,6 +63,23 @@ def test_admission_convention_matches_the_data():
     assert "入院当日读法要不要补打（需重新打分）" in _section(_read("CORPUS_LOG.md"), 13)
 
 
+def test_full_course_v1_1_is_a_ceo_item_not_in_case_files():
+    """工头 11-10 01:4x：r1 两例按 v1.1 的全程分不写进病例文件，CORPUS_LOG 第 13 节列为 CEO 待定（练习例写 case id、保留例写匿名 id）。"""
+    import json
+    s13 = _section(_read("CORPUS_LOG.md"), 13)
+    item = s13[s13.index("r1 全程分要不要按 v1.1 重算"):].split("\n- ")[0]
+    assert "CRP_ACUTE_PYELONEPHRITIS_PMC10602843" in item and "`2f196090880c`" in item
+    assert "v1.0 0.70 → v1.1 0.90" in item and "v1.0 0.55 → v1.1 0.90" in item
+    with open(os.path.join(CORPUS, "sealed_manifest.json"), encoding="utf-8") as fh:
+        man = json.load(fh)
+    assert "2f196090880c" in {h["anon_id"] for h in man["holdout"]}
+    assert "CRP_ACUTE_PYELONEPHRITIS_PMC10602843" in {p["case_id"] for p in man["practice"]}
+    pdir = os.path.join(CORPUS, "practice")
+    for n in os.listdir(pdir):
+        with open(os.path.join(pdir, n), encoding="utf-8") as fh:
+            assert "full_course_v1_1" not in fh.read()
+
+
 def test_schema_points_to_addendum_and_addendum_defines_admission_once():
     schema = _read("SCHEMA.md")
     assert "SCHEMA_ADDENDUM.md" in schema.split("---")[0]  # 开头就指过去
