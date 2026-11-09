@@ -61,6 +61,8 @@ def test_run_unit_tests_output_is_text_whatever_the_parent_locale(monkeypatch):
     monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
     tests = run_unit_tests(os.path.join(ARM_B, "weights", "start_1"))
     assert isinstance(tests["stdout"], str) and isinstance(tests["stderr"], str)
+    # 和 text=True 一样的换行：只有 \n（否则写进文本模式的报告在 Windows 上变成 \r\r\n）
+    assert "\r" not in tests["stdout"] and "\r" not in tests["stderr"]
     assert tests["exit_code"] != 0
     assert any(ln.startswith("FAILED ") for ln in tests["stdout"].splitlines())
 

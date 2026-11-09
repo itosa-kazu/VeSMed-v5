@@ -49,8 +49,9 @@ def run_unit_tests(boxes_dir: str) -> dict:
         [sys.executable, "-m", "pytest", os.path.join(EXPERIMENT_ROOT, "tests", "test_units.py"), "-q", "-rA", "-p", "no:cacheprovider"],
         env=env, capture_output=True,
     )
-    stdout = proc.stdout.decode("utf-8")
-    stderr = proc.stderr.decode("utf-8")
+    # 换行与 text=True 相同（通用换行：\r\n 与 \r 都成 \n），否则 Windows 上写进文本模式的文件会变成 \r\r\n。
+    stdout = proc.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    stderr = proc.stderr.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     soft = []
     if os.path.exists(report):
         with open(report, encoding="utf-8") as fh:
