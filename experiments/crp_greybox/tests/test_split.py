@@ -96,11 +96,12 @@ def test_sealed_manifest_shape_and_no_holdout_pmcid(sc):
     assert v1_keys | v2_keys <= set(man) <= v1_keys | v2_keys | later
     assert man["manifest_version"] == 2
     assert man["split_rule"] == sc.SPLIT_RULE
-    practice_ids = {p["case_id"] for p in man["practice"]}
-    allowed = {re.search(r"PMC\d+", cid).group(0) for cid in practice_ids}
+    practice_ids = {p["case_id"] for p in man["practice"] + man.get("r2", {}).get("practice", [])}
+    allowed = {re.search(r"(PMC|JSTAGE)\d+", cid).group(0) for cid in practice_ids}
     with open(os.path.join(CORPUS, "sealed_manifest.json"), encoding="utf-8") as fh:
         text = fh.read()
-    assert set(re.findall(r"PMC\d+", text)) <= allowed
+    assert set(m.group(0) for m in re.finditer(r"(PMC|JSTAGE)\d+", text)) <= allowed
+    assert "10." not in text.replace("0.6", "")  # 没有 DOI
     for h in man["holdout"]:
         assert set(h) == {"anon_id", "file_sha256", "file_sha256_v1"} and re.fullmatch(r"[0-9a-f]{12}", h["anon_id"])
 
@@ -169,3 +170,27 @@ def test_nobox_is_exactly_the_keys_without_a_composition(sc):
     assert set(sc.STRATIFIED + sc.HOLDOUT_ONLY + sc.NOBOX) == set(fixture.DIAGNOSIS_KEYS)
     assert set(sc.STRATIFIED + sc.HOLDOUT_ONLY) == set(combine.COMPOSITIONS)
     assert sc.NOBOX == ("other_bacterial_infection",)
+
+
+def test_r2_section_shape_and_counts(sc):
+    man = _manifest()
+    r2 = man["r2"]
+    assert set(r2) == {"round", "sealed_at", "split_rule", "file_sha256_rule", "anon_id_rule", "salt_note", "practice",
+                       "holdout_counts", "holdout", "nobox_counts", "nobox", "holdout_manifest_sha256"}
+    assert r2["split_rule"] == sc.SPLIT_RULE_R2 and r2["round"] == 2
+    for h in r2["holdout"] + r2["nobox"]:
+        assert set(h) == {"anon_id", "file_sha256"} and re.fullmatch(r"[0-9a-f]{12}", h["anon_id"])
+    assert set(r2["nobox_counts"]) <= set(sc.NOBOX) and not set(r2["holdout_counts"]) & set(sc.NOBOX)
+    n = lambda counts: sum(d["n"] for d in counts.values())  # noqa: E731
+    assert len(r2["practice"]) + n(r2["holdout_counts"]) + n(r2["nobox_counts"]) == 15
+    assert man["r1r2"]["n_holdout"] == n(man["holdout_counts"]) + n(r2["holdout_counts"])
+    # SLE 两类在 r2 也一例不进练习
+    assert not any(p["case_id"].startswith("CRP_SLE_") for p in r2["practice"])
+
+
+def test_seal_r2_refuses_to_overwrite(tmp_path):
+    spec = importlib.util.spec_from_file_location("seal_r2", os.path.join(CORPUS, "seal_r2.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with pytest.raises(FileExistsError):
+        mod.seal(str(tmp_path), str(tmp_path), str(tmp_path), str(tmp_path / "u"))

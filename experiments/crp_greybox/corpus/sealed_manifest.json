@@ -323,5 +323,173 @@
  ],
  "holdout_manifest_sha256": "6935bd91f2c5b94a2d2fc14fdc4bc43ddd35f984953d489bc22259be01166e9f",
  "holdout_manifest_v1_sha256": "694e818956051ec1987778edfbdc06245e60a7f522daa278c0d54c596de96579",
- "v2_change": "2026-11-10 (sealing r2): every r1 case file gained the two top-level fields severity_at_admission and severity_at_admission_evidence, copied verbatim from staging r2 severity_admission_r1.json (no other key, no value changed); file hashes therefore changed. *_v1 columns keep the hashes sealed at 19:28. The practice / holdout assignment was recomputed from the new files and matches v1 case by case."
+ "v2_change": "2026-11-10 (sealing r2): every r1 case file gained the two top-level fields severity_at_admission and severity_at_admission_evidence, copied verbatim from staging r2 severity_admission_r1.json (no other key, no value changed); file hashes therefore changed. *_v1 columns keep the hashes sealed at 19:28. The practice / holdout assignment was recomputed from the new files and matches v1 case by case.",
+ "r2": {
+  "round": 2,
+  "sealed_at": "2026-11-10T00:10:44+09:00",
+  "split_rule": "Same rule as round 1, applied to the round-2 cases on their own (round-1 assignment is never revisited): Stratify by diagnosis.key. For each case compute sha256 of the UTF-8 bytes of its split key as a lowercase hex string; the split key is the source_pmcid string exactly as written in the fixture (upper-case prefix followed by the digits), or, for J-STAGE cases that have no PMCID (source_pmcid null, case_id CRP_<KEY>_JSTAGE<DOI digits>), the case_id string. Within one diagnosis sort the cases by that hex string ascending; the first floor(0.6 * n) cases are practice, the rest holdout. Diagnoses bacterial_pneumonia, acute_pyelonephritis, influenza_covid19, adult_onset_still are split this way; sle_active_no_infection and sle_with_bacterial_infection go entirely to holdout. Diagnoses the reader accepts but that have no disease-box composition in greybox/combine.py (other_bacterial_infection) go to holdout_nobox, which is in no evaluation set and is only counted. Modifiers (tocilizumab, liver) are not stratified. Thin cases (fewer than 4 distinct post-onset CRP times) are not sealed. The anonymous id uses the same split key and reuses the round-1 salt. Implemented in corpus/split_check.py assign().",
+  "file_sha256_rule": "sha256 of the file bytes after normalising CRLF to LF (git may rewrite line endings on Windows)",
+  "anon_id_rule": "first 12 hex chars of sha256(UTF-8 bytes of salt + split key); split key = source_pmcid, or case_id for J-STAGE cases; salt = the round-1 salt.txt (reused, copied into the r2 sealed dir)",
+  "salt_note": "salt.txt is the round-1 salt, copied byte for byte (anonymous ids of r1 and r2 share one salt)",
+  "practice": [
+   {
+    "case_id": "CRP_BACTERIAL_PNEUMONIA_PMC4020557",
+    "sha256": "dec8745c43b45027323c34f996b294981bcbf21615d6fd588b917a8040d1dd00"
+   }
+  ],
+  "holdout_counts": {
+   "bacterial_pneumonia": {
+    "n": 2,
+    "tocilizumab_on": 2,
+    "tocilizumab_as_treatment": 2,
+    "liver_grade": {
+     "none": 1,
+     "not_mentioned": 1
+    }
+   },
+   "sle_active_no_infection": {
+    "n": 3,
+    "tocilizumab_on": 0,
+    "tocilizumab_as_treatment": 0,
+    "liver_grade": {
+     "none": 2,
+     "not_mentioned": 1
+    }
+   }
+  },
+  "holdout": [
+   {
+    "anon_id": "0b9af233b3e5",
+    "file_sha256": "582628c37ad89df588018b9563cc939c4d5a000e73d5ec437e7b208795f46ef5"
+   },
+   {
+    "anon_id": "2e130350da08",
+    "file_sha256": "ad372e4411aebcf3119e5b7239ec81fc9a7c494c54686a8b77e2df8ebb0b3322"
+   },
+   {
+    "anon_id": "43ed8972df1b",
+    "file_sha256": "33a50b4b1d92695d292b21c5b3af4104ac394c2d0abb8a12c4c910f3df69408f"
+   },
+   {
+    "anon_id": "82d4fbe88914",
+    "file_sha256": "d5417ad04456fb56060d849fa176332d9289d515f80fee23922592148da81ef1"
+   },
+   {
+    "anon_id": "fdb5d3afdb0c",
+    "file_sha256": "575280b0b5502f556d25fc08a87d78156ae74cba47715b463d8bda06ec24aa39"
+   }
+  ],
+  "nobox_counts": {
+   "other_bacterial_infection": {
+    "n": 9,
+    "tocilizumab_on": 9,
+    "tocilizumab_as_treatment": 9,
+    "liver_grade": {
+     "none": 4,
+     "not_mentioned": 5
+    }
+   }
+  },
+  "nobox": [
+   {
+    "anon_id": "33c0a48fb8b9",
+    "file_sha256": "9c1c0f64d8e2f2a320dd53270fa200fac592f47241b0c84066ae96d0438c2802"
+   },
+   {
+    "anon_id": "537a60e40e04",
+    "file_sha256": "fd04e027b7ca663b8116ebd2c853e07f8cf85a6b590151edb42aeb25186f5df2"
+   },
+   {
+    "anon_id": "78e230dc4ab1",
+    "file_sha256": "ebfc374f881e9f8c374f304985617bc3579bbb5e73a51d81b5cc34b43e136daa"
+   },
+   {
+    "anon_id": "8d864344ff57",
+    "file_sha256": "dbe23c033492c4ab619e09dd75d533615c6064e03753bfe8acb987f9c00f8370"
+   },
+   {
+    "anon_id": "90b6ba12b214",
+    "file_sha256": "fe4de2339cffb236492e4b03faf521aedabc1d1cc5053c961862c36801717c83"
+   },
+   {
+    "anon_id": "c010c0e689b6",
+    "file_sha256": "9a11654e759bae04ddafcb87b0f86e3284a451660424a3d6d1370e99bd818438"
+   },
+   {
+    "anon_id": "d960411f7fba",
+    "file_sha256": "13d95a2eedd2dac6cf6aa18bdb17fc68bb9be6455a904b1081a2de601a6577b6"
+   },
+   {
+    "anon_id": "e0bbddaa5478",
+    "file_sha256": "676fd55e76076a1995c884be95904ffea0d8329f592aad8ffed2db3c2e94b52d"
+   },
+   {
+    "anon_id": "e3985d189362",
+    "file_sha256": "19ffc96fe22ec709b38b1a3b406399b33e18efb5391342e6ddd74ed21b4d28c2"
+   }
+  ],
+  "holdout_manifest_sha256": "e5c86f86f585afba94244acb7bb71d66246d70d9aef7fa2c477dadc79c066f82"
+ },
+ "r1r2": {
+  "built_at": "2026-11-10T00:10:44+09:00",
+  "n_holdout": 30,
+  "holdout_counts": {
+   "acute_pyelonephritis": {
+    "n": 3,
+    "tocilizumab_on": 0,
+    "tocilizumab_as_treatment": 0,
+    "liver_grade": {
+     "not_mentioned": 3
+    }
+   },
+   "adult_onset_still": {
+    "n": 6,
+    "tocilizumab_on": 0,
+    "tocilizumab_as_treatment": 1,
+    "liver_grade": {
+     "none": 4,
+     "not_mentioned": 2
+    }
+   },
+   "bacterial_pneumonia": {
+    "n": 8,
+    "tocilizumab_on": 2,
+    "tocilizumab_as_treatment": 2,
+    "liver_grade": {
+     "acute_liver_failure": 1,
+     "none": 5,
+     "not_mentioned": 2
+    }
+   },
+   "influenza_covid19": {
+    "n": 5,
+    "tocilizumab_on": 0,
+    "tocilizumab_as_treatment": 2,
+    "liver_grade": {
+     "acute_liver_failure": 2,
+     "cirrhosis_compensated": 1,
+     "none": 2
+    }
+   },
+   "sle_active_no_infection": {
+    "n": 6,
+    "tocilizumab_on": 0,
+    "tocilizumab_as_treatment": 0,
+    "liver_grade": {
+     "none": 4,
+     "not_mentioned": 2
+    }
+   },
+   "sle_with_bacterial_infection": {
+    "n": 2,
+    "tocilizumab_on": 0,
+    "tocilizumab_as_treatment": 0,
+    "liver_grade": {
+     "none": 1,
+     "not_mentioned": 1
+    }
+   }
+  },
+  "holdout_manifest_sha256": "ce0f65b448d33d99f004b448dbcd2ae5ab2e112e4efcbdce14eef976fb9e7653"
+ }
 }
