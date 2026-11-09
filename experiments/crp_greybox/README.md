@@ -51,3 +51,5 @@
 `TASK_*.md` 任务书；`FACTS.md` 四条待查证的结论与出处；`tests/` 考题（`test_units.py` 冻结，哈希在 `FROZEN_MANIFEST.json`）与骨架自检；`greybox/` 骨架；`arm_a/` `arm_b/` `arm_c/` 三个臂的接口；`corpus/` 病例（`SCHEMA.md` 是格式，其余归代理 B）。
 
 **封存 r1 核对（任何人都能跑）。** `python experiments/crp_greybox/corpus/split_check.py --sealed-root <封存目录 r1> [--staging-cases <暂存 r1\cases>]`：用 `greybox/fixture.py` 真加载全部病例、按 `sealed_manifest.json` 里的 `split_rule` 重分，核对 `corpus/practice/`、两份 manifest、`holdout/`；退出码 0 = 全对，1 = 分配对不上，2 = 分配对但仓库里出现了保留集的 PMCID（只报计数）。
+
+**封存 r2 与 r1r2（2026-11-10）。** 核对加 `--sealed-root-r2 <封存目录 r2> --r1r2-root <封存目录 r1r2>`；r1 保留集的 6 例已知重叠按工头 20:4x 裁定 (a)+(c) 报"已裁"、不影响退出码，别的重叠仍退出码 2。评法事先登记在 `corpus/CORPUS_LOG.md` 第 12 节、之后不改：**主结论** = `evaluate --holdout-dir <封存目录 r1>\holdout`（25 例）；**旁报一** = `--holdout-dir <封存目录 r1r2>\holdout`（r1 ∪ r2，30 例，SLE 8 例）；**旁报二** = r1 的 25 例剔掉 `sealed_manifest.json` `known_overlap_r1` 那 6 例（19 例）。r2 的 `holdout_nobox\`（没有疾病盒的 9 例）不进任何评估集。
