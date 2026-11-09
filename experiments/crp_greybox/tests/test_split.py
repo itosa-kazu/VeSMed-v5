@@ -73,9 +73,13 @@ def test_repo_leak_scan_finds_pmcids_anywhere(sc, tmp_path):
     (tmp_path / "CASE_PMC789.json").write_text("{}", encoding="utf-8")
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "y").write_text("PMC999", encoding="utf-8")
-    hits = sc.repo_leaks({"PMC123", "PMC456", "PMC789", "PMC999", "PMC000"}, str(tmp_path))
-    assert set(hits) == {"PMC123", "PMC456", "PMC789"}
-    assert hits["PMC789"] == [os.path.join(str(tmp_path), "CASE_PMC789.json")]
+    (tmp_path / "b.json").write_text('{"rationale_pmid": "11112222;33334444", "n": 1234567890}', encoding="utf-8")  # 假数字
+    ids = {"c1": ("PMC123", None), "c2": ("PMC456", None), "c3": ("PMC789", None), "c4": ("PMC999", None),
+           "c5": ("PMC000", "33334444"), "c6": ("PMC001", "4567890"), "c7": ("PMC002", 1111222)}
+    hits = sc.repo_leaks(ids, str(tmp_path))
+    assert set(hits) == {"c1", "c2", "c3", "c5"}  # c6 只是长数字的一段，c7 少一位，都不算
+    assert hits["c3"] == [os.path.join(str(tmp_path), "CASE_PMC789.json")]
+    assert hits["c5"] == [os.path.join(str(tmp_path), "b.json")]
 
 
 def _manifest():

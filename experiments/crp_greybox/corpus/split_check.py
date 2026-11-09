@@ -129,21 +129,25 @@ def table(cases, split) -> list:
 REPO_ROOT = os.path.dirname(os.path.dirname(EXPERIMENT_ROOT))
 SCAN_SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "node_modules"}
 PMCID_RE = re.compile(rb"pmc\s?(\d+)", re.IGNORECASE)
+NUMBER_RE = re.compile(rb"(?<!\d)(\d+)(?!\d)")  # PMID 是裸数字：整段数字相等才算，不认长数字里的一截
 
 
-def repo_leaks(pmcids, root: str = REPO_ROOT) -> dict:
-    """在 root 下（跳过 .git 等）所有文件的路径与内容里找这些 PMCID。返回 {pmcid: [文件路径]}，只含找到的。"""
-    want = {p.upper().removeprefix("PMC") for p in pmcids}
+def repo_leaks(ids: dict, root: str = REPO_ROOT) -> dict:
+    """ids = {case_id: (source_pmcid, source_pmid 或 None)}。在 root 下（跳过 .git 等）所有文件的路径与内容里
+    找 PMCID（带 PMC 前缀）和 PMID（整段数字）。返回 {case_id: [文件路径]}，只含找到的。"""
+    by_pmc = {str(pmc).upper().removeprefix("PMC"): cid for cid, (pmc, _) in ids.items()}
+    by_pmid = {str(pmid): cid for cid, (_, pmid) in ids.items() if pmid not in (None, "")}
     hits = collections.defaultdict(list)
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SCAN_SKIP_DIRS)
         for n in sorted(filenames):
             path = os.path.join(dirpath, n)
             with open(path, "rb") as fh:
-                data = fh.read()
-            found = {m.group(1).decode() for m in PMCID_RE.finditer(os.path.relpath(path, root).encode("utf-8") + b"\n" + data)}
-            for num in sorted(found & want):
-                hits["PMC" + num].append(path)
+                data = os.path.relpath(path, root).encode("utf-8") + b"\n" + fh.read()
+            found = {by_pmc[m.group(1).decode()] for m in PMCID_RE.finditer(data) if m.group(1).decode() in by_pmc}
+            found |= {by_pmid[m.group(1).decode()] for m in NUMBER_RE.finditer(data) if m.group(1).decode() in by_pmid}
+            for cid in sorted(found):
+                hits[cid].append(path)
     return dict(hits)
 
 
@@ -222,16 +226,16 @@ def main(argv=None) -> int:
         return 1
     print("OK: practice/, holdout/, sealed_manifest.json and holdout_manifest.json all match the split rule")
 
-    holdout_pmcids = [c.source_pmcid for c in cases if split[c.case_id] == "holdout"]
-    leaks = repo_leaks(holdout_pmcids)
+    holdout_ids = {c.case_id: (c.source_pmcid, c.source_pmid) for c in cases if split[c.case_id] == "holdout"}
+    leaks = repo_leaks(holdout_ids)
     files = {p for paths in leaks.values() for p in paths}
     inside = {p for p in files if os.path.abspath(p).startswith(EXPERIMENT_ROOT + os.sep)}
     if leaks:
         # 只报计数，不报 PMCID 或文件名（文件名里就带 PMCID）
-        print(f"LEAK: {len(leaks)} of {len(holdout_pmcids)} holdout cases have their PMCID somewhere in the repo "
+        print(f"LEAK: {len(leaks)} of {len(holdout_ids)} holdout cases have their PMCID or PMID somewhere in the repo "
               f"({len(files)} files: {len(inside)} inside experiments/crp_greybox, {len(files) - len(inside)} outside)")
         return 2
-    print(f"no holdout PMCID found anywhere in the repo ({len(holdout_pmcids)} checked)")
+    print(f"no holdout PMCID or PMID found anywhere in the repo ({len(holdout_ids)} checked)")
     return 0
 
 
