@@ -1,0 +1,831 @@
+{
+  "disease_id": "acute_cholangitis",
+  "parent_group": "biliary_disease",
+  "name_ja": "急性胆管炎",
+  "name_en": "Acute cholangitis",
+  "vocab_version": "0.1",
+  "distilled_from": "disease name only; v6 weight-space neural grey-box + vocab/core_vocab.json 0.1",
+  "mechanism_summary": "胆道閉塞による胆道内圧上昇と上行性細菌感染（主に腸内グラム陰性桿菌）が胆管静脈逆流を引き起こし、閉塞性黄疸（シャルコー三徴）から未減圧遷延・重症例では急性閉塞性化膿性胆管炎・エンドトキシン敗血症性ショック（レイノルズ五徴）へ進展する。 / Biliary outflow obstruction and intraductal hypertension above the cholangiovenous reflux threshold drive cholestatic jaundice (Charcot triad) and bacteremic IL-6/endotoxin inflammation, progressing when unrelieved or severe to acute obstructive suppurative cholangitis and distributive septic shock (Reynolds pentad).",
+  "driver_mode": "persistent_lesion",
+  "timing_hours": {
+    "onset_window_h": [
+      -216.0,
+      -8.0
+    ],
+    "ramp_up_h": [
+      4.0,
+      24.0
+    ],
+    "fire_decay_hl_h": [
+      4.0,
+      18.0
+    ]
+  },
+  "mechanism_box": {
+    "form": "nn",
+    "description": "3-layer ReLU weight-space MLP (5->8->5->6, 129 params) encoding textbook pathophysiology of 急性胆管炎 / Acute cholangitis: Layer-1 computes (h1_0) prompt obstructive intraductal hypertension floor + severity, (h1_1) progressive multi-day cholestatic retention on tau_log_month & untreated_integral, (h1_2) persistent mechanical biliary block under partial antibiotic-only suppression, (h1_3) bacterial cholangiovenous reflux floor + pressure threshold gate, (h1_4) early acute bacteremic rigor surge, (h1_5) unrelieved purulent biliary escalation toward AOSC, (h1_6) endotoxemic distributive shock trigger (Reynolds pentad) gated by high severity + untreated_integral + active pressure, and (h1_7) Grade III sepsis-induced alveolar capillary leak. Layer-2 integrates these into sustained biliary_stasis (driving cholestasis and organ-level transient tight-junction back-pressure ALT/AST spike without primary hepatocyte_necrosis), bacterial-floored cholangiovenous + suppurative il6_push, and severity/duration-thresholded direct_shock and mild alveolar_shunt.",
+    "activation": "relu",
+    "inputs": [
+      "tau_week",
+      "tau_log_month",
+      "severity",
+      "lesion_drive",
+      "untreated_integral"
+    ],
+    "outputs": [
+      "il6_push",
+      "ifna_brake",
+      "hepatocyte_necrosis",
+      "biliary_stasis",
+      "alveolar_shunt",
+      "direct_shock"
+    ],
+    "active_channels": [
+      "il6_push",
+      "biliary_stasis",
+      "alveolar_shunt",
+      "direct_shock"
+    ],
+    "layers": [
+      {
+        "W": [
+          [
+            0.0,
+            0.0,
+            0.58,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.32,
+            0.14,
+            0.0,
+            0.26
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            -1.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.56,
+            0.48,
+            0.0
+          ],
+          [
+            -1.15,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.38,
+            0.0,
+            0.52
+          ],
+          [
+            0.0,
+            0.0,
+            0.86,
+            0.38,
+            0.62
+          ],
+          [
+            0.0,
+            0.0,
+            0.46,
+            0.0,
+            0.32
+          ]
+        ],
+        "b": [
+          0.36,
+          -0.08,
+          0.85,
+          -0.16,
+          0.64,
+          -0.34,
+          -1.72,
+          -0.84
+        ]
+      },
+      {
+        "W": [
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.76,
+            0.28,
+            0.42,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.48,
+            0.4,
+            0.0
+          ],
+          [
+            0.95,
+            0.6,
+            0.34,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.18,
+            0.86,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.15,
+            0.8
+          ]
+        ],
+        "b": [
+          -0.02,
+          -0.14,
+          0.0,
+          -0.12,
+          -0.04
+        ]
+      },
+      {
+        "W": [
+          [
+            1.0,
+            0.5,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0
+          ]
+        ],
+        "b": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    ]
+  },
+  "action_effects": {
+    "ercp_biliary_drainage": {
+      "residual_drive": 0.04,
+      "p_effective": 0.94,
+      "lag_h": 2.0
+    },
+    "start_antibiotics": {
+      "residual_drive": 0.48,
+      "p_effective": 0.65,
+      "lag_h": 6.0
+    },
+    "start_betalactam_antibiotics": {
+      "residual_drive": 0.5,
+      "p_effective": 0.6,
+      "lag_h": 6.0
+    },
+    "cholecystectomy_or_gallbladder_drainage": {
+      "residual_drive": 0.65,
+      "p_effective": 0.35,
+      "lag_h": 6.0
+    }
+  },
+  "pathogen_distribution": {
+    "enteric_gnr_susceptible": 0.46,
+    "enterococcus_faecalis": 0.18,
+    "oral_biliary_anaerobes": 0.15,
+    "enteric_gnr_esbl_ampc": 0.13,
+    "gpc_streptococci_mssa": 0.04,
+    "nonfermenter_pseudomonas": 0.04
+  },
+  "focal_readouts": {
+    "biliary_duct_dilation": {
+      "kind": "binary",
+      "p_present": 0.86,
+      "lag_h": 0.0
+    },
+    "gallbladder_wall_thickening": {
+      "kind": "binary",
+      "p_present": 0.26,
+      "lag_h": 6.0
+    },
+    "pancreatic_inflammatory_change": {
+      "kind": "binary",
+      "p_present": 0.14,
+      "lag_h": 6.0
+    },
+    "blood_culture_positivity": {
+      "kind": "binary",
+      "p_present": 0.48,
+      "lag_h": 0.0
+    },
+    "gram_negative_bacteremia": {
+      "kind": "binary",
+      "p_present": 0.38,
+      "lag_h": 0.0
+    },
+    "dark_urine": {
+      "kind": "binary",
+      "p_present": 0.45,
+      "lag_h": 6.0
+    },
+    "fever_history": {
+      "kind": "binary",
+      "p_present": 0.86,
+      "lag_h": 0.0
+    },
+    "chills_rigors": {
+      "kind": "binary",
+      "p_present": 0.65,
+      "lag_h": 0.0
+    },
+    "diaphoresis": {
+      "kind": "binary",
+      "p_present": 0.35,
+      "lag_h": 0.0
+    },
+    "fatigue_malaise": {
+      "kind": "binary",
+      "p_present": 0.65,
+      "lag_h": 0.0
+    },
+    "anorexia_poor_oral_intake": {
+      "kind": "binary",
+      "p_present": 0.62,
+      "lag_h": 0.0
+    },
+    "abdominal_pain": {
+      "kind": "binary",
+      "p_present": 0.78,
+      "lag_h": 0.0
+    },
+    "right_upper_quadrant_pain": {
+      "kind": "binary",
+      "p_present": 0.68,
+      "lag_h": 0.0
+    },
+    "epigastric_pain": {
+      "kind": "binary",
+      "p_present": 0.44,
+      "lag_h": 0.0
+    },
+    "back_pain": {
+      "kind": "binary",
+      "p_present": 0.25,
+      "lag_h": 0.0
+    },
+    "nausea": {
+      "kind": "binary",
+      "p_present": 0.62,
+      "lag_h": 0.0
+    },
+    "vomiting": {
+      "kind": "binary",
+      "p_present": 0.48,
+      "lag_h": 0.0
+    },
+    "jaundice": {
+      "kind": "binary",
+      "p_present": 0.66,
+      "lag_h": 12.0
+    },
+    "pruritus": {
+      "kind": "binary",
+      "p_present": 0.2,
+      "lag_h": 24.0
+    },
+    "altered_mental_status": {
+      "kind": "binary",
+      "p_present": 0.2,
+      "lag_h": 6.0
+    },
+    "agitation": {
+      "kind": "binary",
+      "p_present": 0.14,
+      "lag_h": 6.0
+    },
+    "shock": {
+      "kind": "binary",
+      "p_present": 0.22,
+      "lag_h": 6.0
+    },
+    "dyspnea": {
+      "kind": "binary",
+      "p_present": 0.18,
+      "lag_h": 6.0
+    },
+    "abdominal_tenderness": {
+      "kind": "binary",
+      "p_present": 0.72,
+      "lag_h": 0.0
+    },
+    "right_upper_quadrant_tenderness": {
+      "kind": "binary",
+      "p_present": 0.65,
+      "lag_h": 0.0
+    },
+    "hepatomegaly": {
+      "kind": "binary",
+      "p_present": 0.25,
+      "lag_h": 12.0
+    },
+    "dehydration_signs": {
+      "kind": "binary",
+      "p_present": 0.35,
+      "lag_h": 6.0
+    },
+    "diastolic_blood_pressure": {
+      "kind": "continuous_down",
+      "peak_range": [
+        42.0,
+        62.0
+      ],
+      "fraction_affected": 0.35,
+      "half_life_h": 6.0,
+      "lag_h": 0.0
+    },
+    "glasgow_coma_scale": {
+      "kind": "continuous_down",
+      "peak_range": [
+        10.0,
+        13.5
+      ],
+      "fraction_affected": 0.2,
+      "half_life_h": 12.0,
+      "lag_h": 6.0
+    },
+    "urine_output": {
+      "kind": "continuous_down",
+      "peak_range": [
+        0.15,
+        0.45
+      ],
+      "fraction_affected": 0.25,
+      "half_life_h": 12.0,
+      "lag_h": 4.0
+    },
+    "band_neutrophil_fraction": {
+      "kind": "continuous_up",
+      "peak_range": [
+        8.0,
+        26.0
+      ],
+      "fraction_affected": 0.65,
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "lymphocyte_fraction": {
+      "kind": "continuous_down",
+      "peak_range": [
+        5.0,
+        16.0
+      ],
+      "fraction_affected": 0.78,
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "absolute_lymphocyte_count": {
+      "kind": "continuous_down",
+      "peak_range": [
+        0.45,
+        1.1
+      ],
+      "fraction_affected": 0.45,
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "erythrocyte_sedimentation_rate": {
+      "kind": "continuous_up",
+      "peak_range": [
+        35.0,
+        90.0
+      ],
+      "fraction_affected": 0.7,
+      "half_life_h": 72.0,
+      "lag_h": 24.0
+    },
+    "serum_il6": {
+      "kind": "continuous_up",
+      "peak_range": [
+        60.0,
+        1500.0
+      ],
+      "fraction_affected": 0.9,
+      "half_life_h": 6.0,
+      "lag_h": 1.0
+    },
+    "serum_amyloid_a": {
+      "kind": "continuous_up",
+      "peak_range": [
+        120.0,
+        900.0
+      ],
+      "fraction_affected": 0.88,
+      "half_life_h": 24.0,
+      "lag_h": 6.0
+    },
+    "serum_bilirubin_indirect": {
+      "kind": "continuous_up",
+      "peak_range": [
+        1.1,
+        3.0
+      ],
+      "fraction_affected": 0.55,
+      "half_life_h": 36.0,
+      "lag_h": 6.0
+    },
+    "prothrombin_time_seconds": {
+      "kind": "continuous_up",
+      "peak_range": [
+        14.0,
+        20.0
+      ],
+      "fraction_affected": 0.38,
+      "half_life_h": 24.0,
+      "lag_h": 12.0
+    },
+    "activated_partial_thromboplastin_time": {
+      "kind": "continuous_up",
+      "peak_range": [
+        40.0,
+        58.0
+      ],
+      "fraction_affected": 0.28,
+      "half_life_h": 24.0,
+      "lag_h": 12.0
+    },
+    "d_dimer": {
+      "kind": "continuous_up",
+      "peak_range": [
+        1.5,
+        14.0
+      ],
+      "fraction_affected": 0.65,
+      "half_life_h": 18.0,
+      "lag_h": 6.0
+    },
+    "serum_fibrinogen": {
+      "kind": "continuous_up",
+      "peak_range": [
+        420.0,
+        680.0
+      ],
+      "fraction_affected": 0.65,
+      "half_life_h": 72.0,
+      "lag_h": 18.0
+    },
+    "serum_sodium": {
+      "kind": "continuous_down",
+      "peak_range": [
+        128.0,
+        134.5
+      ],
+      "fraction_affected": 0.4,
+      "half_life_h": 18.0,
+      "lag_h": 6.0
+    },
+    "serum_bicarbonate": {
+      "kind": "continuous_down",
+      "peak_range": [
+        14.0,
+        21.0
+      ],
+      "fraction_affected": 0.38,
+      "half_life_h": 8.0,
+      "lag_h": 4.0
+    },
+    "base_excess": {
+      "kind": "continuous_down",
+      "peak_range": [
+        -9.0,
+        -2.5
+      ],
+      "fraction_affected": 0.35,
+      "half_life_h": 8.0,
+      "lag_h": 4.0
+    },
+    "anion_gap": {
+      "kind": "continuous_up",
+      "peak_range": [
+        15.0,
+        23.0
+      ],
+      "fraction_affected": 0.32,
+      "half_life_h": 8.0,
+      "lag_h": 4.0
+    },
+    "arterial_paco2": {
+      "kind": "continuous_down",
+      "peak_range": [
+        26.0,
+        34.0
+      ],
+      "fraction_affected": 0.42,
+      "half_life_h": 4.0,
+      "lag_h": 1.0
+    },
+    "arterial_ph": {
+      "kind": "continuous_down",
+      "peak_range": [
+        7.24,
+        7.35
+      ],
+      "fraction_affected": 0.25,
+      "half_life_h": 6.0,
+      "lag_h": 4.0
+    },
+    "serum_amylase": {
+      "kind": "continuous_up",
+      "peak_range": [
+        140.0,
+        550.0
+      ],
+      "fraction_affected": 0.22,
+      "half_life_h": 18.0,
+      "lag_h": 2.0
+    },
+    "serum_lipase": {
+      "kind": "continuous_up",
+      "peak_range": [
+        90.0,
+        450.0
+      ],
+      "fraction_affected": 0.2,
+      "half_life_h": 18.0,
+      "lag_h": 2.0
+    }
+  },
+  "unaffected": [
+    "abdominal_distension",
+    "absolute_eosinophil_count",
+    "acute_viral_hepatitis_serology",
+    "adnexal_tenderness",
+    "ana_positivity",
+    "anti_dsdna_antibody_titer",
+    "arthralgia",
+    "ascites",
+    "ascitic_fluid_pmn_count",
+    "atypical_lymphocyte_fraction",
+    "basophil_fraction",
+    "blood_ketone_positivity",
+    "bloody_diarrhea",
+    "bowel_wall_thickening",
+    "brain_ct_acute_abnormality",
+    "brain_mri_abnormality",
+    "brain_natriuretic_peptide",
+    "cardiac_murmur",
+    "cardiac_vegetation",
+    "cardiomegaly",
+    "cavitary_pulmonary_lesion",
+    "cd4_t_cell_count",
+    "central_venous_catheter_present",
+    "cerebral_edema",
+    "cervical_lymphadenopathy",
+    "cervical_motion_tenderness",
+    "chest_pain",
+    "complement_c3",
+    "complement_c4",
+    "complex_adnexal_mass",
+    "conjunctivitis",
+    "cough",
+    "crackles",
+    "cranial_nerve_palsy",
+    "cryoglobulin_positivity",
+    "csf_glucose",
+    "csf_lymphocyte_fraction",
+    "csf_neutrophil_fraction",
+    "csf_opening_pressure",
+    "csf_protein",
+    "csf_red_blood_cell_count",
+    "csf_viral_pcr_positivity",
+    "csf_wbc_count",
+    "cva_tenderness",
+    "cyanosis",
+    "decreased_breath_sounds",
+    "deep_venous_thrombosis",
+    "diabetes_mellitus",
+    "diarrhea",
+    "diplopia",
+    "direct_coombs_positivity",
+    "dysphagia",
+    "dysuria",
+    "ecchymosis",
+    "endemic_area_exposure",
+    "eosinophil_fraction",
+    "evanescent_rash",
+    "flank_pain",
+    "focal_neurologic_deficit",
+    "free_thyroxine",
+    "gastrointestinal_bleeding",
+    "generalized_lymphadenopathy",
+    "genital_ulcer",
+    "gross_hematuria",
+    "ground_glass_opacity",
+    "harmful_alcohol_use",
+    "headache",
+    "hearing_loss",
+    "hematocrit",
+    "hemodialysis_access_present",
+    "hemoglobin",
+    "hemoglobin_a1c",
+    "hemoptysis",
+    "hepatic_abscess_collection",
+    "hydronephrosis_urinary_obstruction",
+    "ileus",
+    "immunosuppression",
+    "indwelling_urinary_catheter_present",
+    "interstitial_lung_disease",
+    "intra_abdominal_abscess_collection",
+    "joint_effusion",
+    "joint_erythema",
+    "joint_swelling",
+    "jugular_venous_distension",
+    "left_lower_quadrant_pain",
+    "left_ventricular_ejection_fraction",
+    "legionella_urinary_antigen",
+    "lower_abdominal_pain",
+    "lymphadenopathy",
+    "maculopapular_rash",
+    "mean_corpuscular_volume",
+    "mediastinal_lymphadenopathy",
+    "monocyte_fraction",
+    "mucosal_bleeding",
+    "muscle_rigidity",
+    "muscle_weakness",
+    "myalgia",
+    "neck_stiffness",
+    "night_sweats",
+    "nt_pro_bnp",
+    "oral_ulcer",
+    "pain_out_of_proportion",
+    "pallor",
+    "palmoplantar_rash",
+    "palpable_purpura",
+    "palpitations",
+    "papilledema",
+    "pelvic_free_fluid",
+    "pelvic_pain",
+    "pericardial_effusion",
+    "pericholecystic_fluid",
+    "perinephric_collection",
+    "periorbital_edema",
+    "peripheral_blood_blast_fraction",
+    "peripheral_edema",
+    "peritoneal_signs",
+    "petechiae_purpura",
+    "pharyngeal_exudate",
+    "photophobia",
+    "pleural_effusion",
+    "pleuritic_chest_pain",
+    "pneumococcal_rapid_antigen",
+    "polydipsia",
+    "polyuria",
+    "pregnancy_postpartum",
+    "prosthetic_joint_present",
+    "pulmonary_consolidation",
+    "pulmonary_edema",
+    "pulmonary_embolus_on_cta",
+    "pulmonary_hypertension_on_echo",
+    "pulmonary_infiltrate",
+    "pulmonary_nodule",
+    "purulent_sputum",
+    "pustular_rash",
+    "rash",
+    "raynaud_phenomenon",
+    "recent_antibiotic_exposure",
+    "recent_sexual_exposure",
+    "recent_surgery_instrumentation",
+    "recent_transfusion",
+    "renal_abscess_collection",
+    "respiratory_viral_antigen_or_pcr",
+    "retained_products_of_conception",
+    "reticulocyte_count",
+    "reticulocyte_percentage",
+    "rheumatoid_factor_titer",
+    "right_lower_quadrant_pain",
+    "right_ventricular_dysfunction",
+    "ring_enhancing_lesion",
+    "schistocyte_fraction",
+    "scrotal_pain_swelling",
+    "seizure",
+    "serum_ammonia",
+    "serum_calcium",
+    "serum_chloride",
+    "serum_creatine_kinase",
+    "serum_glucose",
+    "serum_haptoglobin",
+    "serum_magnesium",
+    "serum_myoglobin",
+    "serum_osmolality",
+    "serum_phosphate",
+    "serum_potassium",
+    "serum_total_protein",
+    "serum_triglycerides",
+    "serum_troponin",
+    "serum_uric_acid",
+    "sinusitis_on_imaging",
+    "skin_soft_tissue_infection_signs",
+    "skin_ulcer_necrosis",
+    "soft_tissue_gas",
+    "solid_organ_transplant",
+    "sore_throat",
+    "spinal_epidural_collection",
+    "spinal_tenderness",
+    "splenic_lesion",
+    "splenomegaly",
+    "suprapubic_pain",
+    "syncope",
+    "synovial_fluid_neutrophil_fraction",
+    "synovial_fluid_wbc_count",
+    "temporal_lobe_lesion",
+    "tenosynovitis",
+    "thyroid_stimulating_hormone",
+    "tremor",
+    "urinary_casts",
+    "urinary_frequency_urgency",
+    "urinary_retention",
+    "urine_culture_positivity",
+    "urine_ketone",
+    "urine_leukocyte_esterase_positivity",
+    "urine_nitrite_positivity",
+    "urine_protein_24h",
+    "urine_protein_creatinine_ratio",
+    "urine_protein_dipstick",
+    "urine_rbc_per_hpf",
+    "urine_wbc_per_hpf",
+    "urticarial_rash",
+    "uterine_tenderness",
+    "vaginal_bleeding",
+    "vaginal_discharge",
+    "vertebral_osteomyelitis_on_imaging",
+    "vesicular_bullous_rash",
+    "visual_disturbance",
+    "weight_loss"
+  ]
+}

@@ -1,0 +1,2310 @@
+"""V6 打牌式决策与检查选择层（Poker-AI Belief Lookahead & Decision-Flip EVOI）。
+
+三条核心原则：
+1. 拿着整手底牌概率范围算账（Whole-Range Lookahead）：不押第一名，把所有存活候选疾病按后验权重同时往后推 24~72 小时，
+   先算不对称保命红线（48 小时内失控危重火势/ショック概率），再算 72 小时生理损伤积分 + 动作创伤代价。
+2. 只买会改变出牌的信息（Decision-Flip EVOI）：同时计算传统诊断熵减（info_gain_nats）与出牌改变价值（evoi, p_action_flip）。
+   若两张疑似底牌眼下的最优救命动作完全相同，则区分它们的检查 EVOI = 0（不必急查）；能直接翻转"上不上侵入操作/换不换抗菌薬"的检查排第一。
+3. 只精算眼下 24~72 小时分水岭，且当名单全对不上（expand_list）时诚实弃权并提示扩名单（若已出现危重失代偿则仅提示紧急支持）。
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from vocab.vocab import Vocab
+
+from .fast_kernel import DEFAULT_DT_H, compute_card_channels_batch
+from .inference import PosteriorSummary, build_adaptive_time_grid
+from .microbiology import (
+    ANTIMICROBIAL_AGENTS,
+    ASTSusceptibilityProfile,
+    MICROBE_GROUP_IDS,
+    compute_regimen_coverage,
+    compute_regimen_spectrum,
+    infer_pathogen_posterior,
+    resolve_agents_from_action,
+)
+from .physiology import BATHTUB_SPECS, CHANNEL_INDEX, CHANNELS, compute_hypoperfusion_shock
+from .schema import (
+    DiseaseCard,
+    V6_ACTIONS,
+    V6ActionEvent,
+    V6Patient,
+    load_assay_target_channels,
+    load_v6_vocab,
+)
+
+HORIZON_H: float = 72.0
+REDLINE_THRESHOLD_48H: float = 1.30   # 48h 综合器官火势超过此线记为未受控危重风险
+REDLINE_PENALTY_WEIGHT: float = 2.80  # 保命红线不对称惩罚权重
+
+# 活菌培養（血液培養陽性 / Blood culture positivity、尿培養陽性 / Urine culture positivity）の客観的物理パラメータ
+VIABLE_CULTURE_ITEMS: tuple[str, ...] = (
+    "blood_culture_positivity",
+    "urine_culture_positivity",
+)
+DELAYED_CULTURE_ITEM_IDS: frozenset[str] = frozenset((
+    "blood_culture_positivity",
+    "urine_culture_positivity",
+    "gram_negative_bacteremia",
+))
+DEFAULT_CULTURE_BASELINE_P0: dict[str, float] = {
+    "blood_culture_positivity": 0.01,
+    "urine_culture_positivity": 0.03,
+}
+SPECIMEN_LABELS_JA_EN: dict[str, tuple[str, str]] = {
+    "blood_culture_positivity": ("血液培養2セット採取", "Collect blood cultures (2 sets)"),
+    "urine_culture_positivity": ("尿培養検体採取", "Collect urine culture"),
+}
+TAU_CULTURE_H: float = 36.0               # 培養成熟遅延（0h 初期投与には間に合わず、48h 第2段階判断に成熟）
+C_SPECIMEN: float = 0.008                 # 検体採取コスト（静脈穿刺・無菌採尿 ~10分）
+POST_ABX_VIABILITY_FACTOR: float = 0.20   # 全身抗菌薬投与後の生体内殺菌による活菌回収感度減衰係数（80% 感度喪失）
+SYSTEMIC_ANTIMICROBIAL_ACTIONS: frozenset[str] = frozenset((
+    "start_antibiotics",
+    "start_betalactam_antibiotics",
+    "start_atypical_coverage",
+    "start_anti_pneumocystis_therapy",
+))
+
+# 48h 第2段階（難治例標的レスキュー / 感受性判明後デエスカレーション）POMDP パラメータ
+HARM_TARGETED_RESCUE_48H: float = 0.11
+HARM_BLIND_ESCALATION_48H: float = 0.24
+P_TARGETED_RESCUE_48H: float = 0.90
+P_BLIND_RESCUE_48H: float = 0.52
+BROAD_CONT_HARM_FRAC_48H: float = 0.45
+NARROW_CONT_HARM_48H: float = 0.016
+CONTAMINANT_DEESC_PENALTY_48H: float = 0.35
+TAU_CLINICAL_REEVAL_H: float = 26.0       # 初期抗菌薬スペクトラム外れ時の翌日臨床再評価・広域レスキュー切り替え遅延（26h）
+DUAL_ABX_POLYPHARMACY_HARM: float = 0.035  # 2系統抗菌薬同時併用に伴う追加ポリファーマシー・腸内細菌叢撹乱・QT延長相互作用コスト
+PAN_SUSCEPTIBLE_INTRINSIC_THR: float = 0.65  # 感受性試験で pan-susceptible 確定時、自然耐性でない薬剤クラスが示す確認済感受性閾値
+PAN_SUSCEPTIBLE_CONFIRMED_COV: float = 0.98  # 感受性確認済株に対する有効クラスの有効率
+SOURCE_CONTROL_PROCEDURES: tuple[str, ...] = (
+    "ercp_biliary_drainage",
+    "cholecystectomy_or_gallbladder_drainage",
+    "urinary_obstruction_relief",
+)
+
+
+@dataclass(frozen=True)
+class StrategySpec:
+    strategy_id: str
+    action_ids: tuple[str, ...]
+    label_ja: str
+    label_en: str
+    harm_cost: float
+
+
+@dataclass(frozen=True)
+class ActionEvaluation:
+    strategy_id: str
+    label_ja: str
+    label_en: str
+    total_loss_72h: float
+    expected_organ_burden_72h: float
+    p_redline_danger_48h: float
+    harm_cost: float
+    loss_by_disease: dict[str, float]  # 条件期望损失 E[Loss | disease=d, strategy=a]（不含公用 harm_cost 之外的偏置）
+
+
+@dataclass(frozen=True)
+class RegimenEvaluation:
+    regimen_id: str
+    agent_ids: tuple[str, ...]
+    companion_action_ids: tuple[str, ...]
+    parent_strategy_id: str
+    label_ja: str
+    label_en: str
+    expected_microbial_coverage: float
+    total_loss_72h: float
+    expected_organ_burden_72h: float
+    p_redline_danger_48h: float
+    harm_cost: float
+    coverage_by_disease: dict[str, float]
+
+
+@dataclass(frozen=True)
+class PokerDecisionReport:
+    status: str  # "recommend_action" | "watchful_waiting" | "abstain_expand_list"
+    recommended_strategy: StrategySpec | None
+    ranked_strategies: tuple[ActionEvaluation, ...]
+    expected_gain_vs_wait: float
+    rationale_cn: str
+    card_loss_matrix: np.ndarray       # shape (D_active, S) 供毫秒级 EVOI 复用
+    active_disease_ids: tuple[str, ...]
+    active_belief_weights: np.ndarray  # shape (D_active,)
+    pre_action_specimens: tuple[str, ...] = ()
+    culture_evoi_48h: dict[str, tuple[float, float]] = field(default_factory=dict)
+    clinical_sequence_ja_en: str = ""
+    recommended_regimen: RegimenEvaluation | None = None
+    ranked_regimens: tuple[RegimenEvaluation, ...] = ()
+    deescalation_preview_48h: RegimenEvaluation | None = None
+    card_loss_matrix_confirmed_anat: np.ndarray | None = None
+    procedure_anatomical_targets: dict[str, frozenset[str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TestEVOI:
+    item_id: str
+    name_ja: str
+    name_en: str
+    evoi: float                # 出牌改变价值（期望损失下降量 >= 0）
+    p_action_flip: float       # 查完后改变当前最优治疗出牌的概率 [0, 1]
+    info_gain_nats: float      # 传统诊断后验香农熵下降量（对照展示：高熵减但 EVOI=0 = 分清亚型也不改治法）
+    action_if_positive_or_high: str
+    action_if_negative_or_low: str
+
+
+def _derive_procedure_anatomical_targets(
+    cards: dict[str, DiseaseCard],
+    vocab: Vocab | None = None,
+) -> dict[str, frozenset[str]]:
+    """从疾病卡物理定义（`action_effects` 根治机械减压动作 + `focal_readouts` 高特异解剖影像项）自动推导每项侵入性操作的解剖靶点集合（零硬编码动作/项目映射）。"""
+    v = vocab or load_v6_vocab()
+    out: dict[str, frozenset[str]] = {}
+    for aid, aspec in V6_ACTIONS.items():
+        if not aspec.is_invasive:
+            continue
+        primary_cards = [
+            c for c in cards.values()
+            if aid in c.action_effects and c.action_effects[aid].residual_drive <= 0.20
+        ]
+        if not primary_cards:
+            continue
+        img_targets: set[str] = set()
+        for c in primary_cards:
+            for iid, fr in c.focal_readouts.items():
+                if iid in v.items and v.items[iid].category == "imaging" and (fr.p_present or 0.0) >= 0.80:
+                    img_targets.add(iid)
+        if img_targets:
+            out[aid] = frozenset(img_targets)
+    return out
+
+
+_NON_LOCALIZING_CONSTITUTIONAL_IDS: frozenset[str] = frozenset((
+    "fever_history",
+    "chills_rigors",
+    "fatigue_malaise",
+    "anorexia_poor_oral_intake",
+    "nausea",
+    "vomiting",
+    "shock",
+    "diastolic_blood_pressure",
+    "blood_culture_positivity",
+    "gram_negative_bacteremia",
+))
+
+
+_CACHED_ITEM_CATEGORIES: dict[str, str] = {}
+
+
+def _get_item_category_map() -> dict[str, str]:
+    if not _CACHED_ITEM_CATEGORIES:
+        v = load_v6_vocab()
+        for iid, it in v.items.items():
+            _CACHED_ITEM_CATEGORIES[iid] = it.category
+    return _CACHED_ITEM_CATEGORIES
+
+
+def _procedure_anatomical_availability(
+    proc_id: str,
+    card: DiseaseCard,
+    patient: V6Patient,
+    target_map: dict[str, frozenset[str]],
+    all_cards: dict[str, DiseaseCard] | None = None,
+    fit_gain_vs_healthy: dict[str, float] | None = None,
+) -> float:
+    """计算侵入性机械减压动作 `proc_id` 在当前已观察解剖证据下的因果可及有效系数 η ∈ [0, 1]：
+    - 对应解剖影像靶点已确认阳性 (`= 1`) -> η = 1.0（明确存在机械梗阻/病灶）；
+    - 对应解剖影像靶点已检查且阴性 (`= 0`) -> η = 0.0（无梗阻空插支架/空做引流的物理有效率为 0）；
+    - 对应解剖影像尚未检查 -> 若无全身抗菌薬先行稳定手段则保持 1.0；若有抗菌薬稳定手段，仅当已具备对该父器官家族具有真实跨器官似然比 (LR >= 2.3) 的客观体征/尿检/化验定位证据（排除纯主观 symptom 通症）时保留高可及率，否则降为盲穿低有效率 0.12（杜绝无尿检无超声盲推支架）。
+    """
+    targets = target_map.get(proc_id, frozenset())
+    if not targets:
+        return 1.0
+    now_h = patient.current_time_h()
+    obs_polarities: list[float] = []
+    for o in patient.observations:
+        if o.t_h <= now_h + 1e-9 and o.item_id in targets and o.value is not None:
+            obs_polarities.append(1.0 if float(o.value) >= 0.5 else 0.0)
+    if obs_polarities:
+        return 1.0 if any(v >= 0.5 for v in obs_polarities) else 0.0
+
+    has_stabilizing_abx = any(
+        a in SYSTEMIC_ANTIMICROBIAL_ACTIONS and e.residual_drive < 0.75
+        for a, e in card.action_effects.items()
+    )
+    if not has_stabilizing_abx:
+        return 1.0
+
+    cat_map = _get_item_category_map()
+    gh = fit_gain_vs_healthy or {}
+    other_cards = [
+        c for c in (all_cards.values() if all_cards else ())
+        if c.parent_group != card.parent_group
+    ]
+    has_organ_focal_evidence = False
+    for o in patient.observations:
+        if o.t_h > now_h + 1e-9 or o.item_id in _NON_LOCALIZING_CONSTITUTIONAL_IDS:
+            continue
+        if cat_map.get(o.item_id) == "symptom":
+            continue
+        fr = card.focal_readouts.get(o.item_id)
+        if fr is None:
+            continue
+        if fr.kind == "binary" and (o.value or 0.0) >= 0.5 and (fr.p_present or 0.0) >= 0.30:
+            p_own = float(fr.p_present or 0.0)
+            if other_cards:
+                other_ps = [
+                    float(oc.focal_readouts[o.item_id].p_present)
+                    for oc in other_cards
+                    if o.item_id in oc.focal_readouts and oc.focal_readouts[o.item_id].p_present is not None
+                ]
+                max_other = max(other_ps, default=0.02)
+                mean_other = (sum(other_ps) / len(other_cards)) if other_ps else 0.01
+                if p_own < 2.3 * max(mean_other, 0.35 * max_other, 0.04):
+                    continue
+            has_organ_focal_evidence = True
+            break
+        if fr.kind != "binary" and gh.get(o.item_id, 0.0) > 0.50:
+            if other_cards and any(o.item_id in oc.focal_readouts for oc in other_cards):
+                continue
+            has_organ_focal_evidence = True
+            break
+
+    return 0.88 if has_organ_focal_evidence else 0.04
+
+
+def _build_candidate_strategies(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    posterior: PosteriorSummary | None = None,
+) -> list[StrategySpec]:
+    """根据名单中疾病的解除动作、动作类属包含关系（Action Subsumption）与病人当前状态，生成合法的单步动作与互补组合动作。"""
+    already_done = {a.action_id for a in patient.actions}
+    now_h = patient.current_time_h()
+    has_active_drug = any(e.stop_h is None or e.stop_h > now_h for e in patient.exposures)
+
+    # 类属上位动作包含（Action Ontology Subsumption）：
+    # 1. 具体机械引流动作（ERCP / 胆嚢摘出・PTGBD / 尿路閉塞解除）已执行时，自动包含上位通用动作 source_control_drainage；
+    # 2. 具体抗菌薬子类（start_betalactam_antibiotics / start_atypical_coverage 等）已在场且对当前存活细菌性疾病后验有效 (>= 0.45) 时，
+    #    自动包含上位通用动作 start_antibiotics（若先行窄谱药已临床失败 < 0.45，则保留 start_antibiotics 供广谱升级）。
+    for done_aid in list(already_done):
+        pspec = V6_ACTIONS.get(done_aid)
+        if pspec is not None and pspec.parent_action_id == "source_control_drainage":
+            already_done.add("source_control_drainage")
+
+    done_specific_abx = [
+        a for a in already_done
+        if a in V6_ACTIONS and V6_ACTIONS[a].parent_action_id == "start_antibiotics"
+    ]
+    if done_specific_abx and posterior is not None:
+        top_hyp = getattr(posterior, "top_hypothesis", "") or ""
+        pair_fits_map = getattr(posterior, "pair_fits", None) or {}
+        top_pair_prob = float((getattr(posterior, "primary_Plus_coinfection_belief", None) or {}).get(top_hyp, 0.0))
+        top_pair_eff = pair_fits_map[top_hyp].action_efficacy_post if (top_hyp in pair_fits_map and top_pair_prob >= 0.45) else {}
+
+        bact_mass = 0.0
+        covered_eff_mass = 0.0
+        for did, card in cards.items():
+            if not getattr(card, "pathogen_distribution", None):
+                continue
+            w_d = float(posterior.marginal_disease_presence.get(did, posterior.disease_post.get(did, 0.0)))
+            bact_mass += w_d
+            fit = posterior.fits.get(did)
+            is_cov_eff = False
+            for da in done_specific_abx:
+                eff = card.action_effects.get(da)
+                if eff is not None and eff.residual_drive < 0.85:
+                    p_single = float(fit.action_efficacy_post.get(da, eff.p_effective)) if fit is not None else eff.p_effective
+                    p_worked = max(p_single, float(top_pair_eff.get(da, 0.0)))
+                    if p_worked >= 0.45:
+                        is_cov_eff = True
+                        break
+            if is_cov_eff:
+                covered_eff_mass += w_d
+        if bact_mass > 1e-6 and (covered_eff_mass / bact_mass) >= 0.75:
+            already_done.add("start_antibiotics")
+            # 若当前在场有效抗菌薬分子已高水平覆盖存活细菌谱，任何增量菌群覆盖 < 15% 的同位抗菌薬子类（如对非闭塞性腎盂腎炎在有效 TAZ/PIPC 之上再叠非定型カバー）一并归入已满足
+            active_mols: list[str] = []
+            for act_ev in patient.actions:
+                if act_ev.t_h <= now_h + 1e-9 and act_ev.action_id in done_specific_abx:
+                    for ag in resolve_agents_from_action(act_ev.action_id, getattr(act_ev, "source_text", "")):
+                        if ag not in active_mols:
+                            active_mols.append(ag)
+            if active_mols:
+                for cand_abx, cspec in V6_ACTIONS.items():
+                    if cspec.parent_action_id != "start_antibiotics" or cand_abx in already_done:
+                        continue
+                    rep_agents = [ag for ag, sp in ANTIMICROBIAL_AGENTS.items() if sp.parent_action_id == cand_abx]
+                    if not rep_agents:
+                        continue
+                    exp_inc_cov = 0.0
+                    for did, card in cards.items():
+                        pp = (posterior.fits[did].pathogen_post if did in posterior.fits else None) or getattr(card, "pathogen_distribution", {})
+                        if not pp:
+                            continue
+                        w_d = float(posterior.marginal_disease_presence.get(did, posterior.disease_post.get(did, 0.0))) / bact_mass
+                        cur_c = compute_regimen_coverage(pp, tuple(active_mols))
+                        best_add = max(compute_regimen_coverage(pp, tuple(active_mols) + (ra,)) for ra in rep_agents)
+                        exp_inc_cov += w_d * max(0.0, best_add - cur_c)
+                    if exp_inc_cov < 0.15:
+                        already_done.add(cand_abx)
+
+    relevant_aids: set[str] = set()
+    for card in cards.values():
+        for aid, eff in card.action_effects.items():
+            if eff.residual_drive < 0.95:
+                relevant_aids.add(aid)
+
+    strategies: list[StrategySpec] = [
+        StrategySpec(
+            strategy_id="wait_and_observe",
+            action_ids=(),
+            label_ja="経過観察（新規介入なし）",
+            label_en="Watchful waiting (no new intervention)",
+            harm_cost=0.0,
+        )
+    ]
+
+    valid_singles: list[str] = []
+    for aid in sorted(relevant_aids):
+        if aid in already_done:
+            continue
+        if aid == "stop_suspected_drug" and not has_active_drug:
+            continue
+        spec = V6_ACTIONS[aid]
+        valid_singles.append(aid)
+        strategies.append(
+            StrategySpec(
+                strategy_id=aid,
+                action_ids=(aid,),
+                label_ja=spec.name_ja,
+                label_en=spec.name_en,
+                harm_cost=spec.harm_cost,
+            )
+        )
+
+    # 临床常见的两条互补联合覆盖牌（例如重症肺炎未分清定型 vs レジオネラ时 β-ラクタム + 非定型カバー；閉塞性感染の抗菌薬 + ドレナージ）
+    combo_pairs = (
+        ("start_betalactam_antibiotics", "start_atypical_coverage"),
+        ("start_antibiotics", "ercp_biliary_drainage"),
+        ("start_betalactam_antibiotics", "ercp_biliary_drainage"),
+        ("start_antibiotics", "cholecystectomy_or_gallbladder_drainage"),
+        ("start_betalactam_antibiotics", "cholecystectomy_or_gallbladder_drainage"),
+        ("start_antibiotics", "urinary_obstruction_relief"),
+        ("start_betalactam_antibiotics", "urinary_obstruction_relief"),
+    )
+    valid_set = set(valid_singles)
+    for a1, a2 in combo_pairs:
+        if a1 in valid_set and a2 in valid_set:
+            s1, s2 = V6_ACTIONS[a1], V6_ACTIONS[a2]
+            strategies.append(
+                StrategySpec(
+                    strategy_id=f"{a1}+{a2}",
+                    action_ids=(a1, a2),
+                    label_ja=f"{s1.name_ja} ＋ {s2.name_ja}",
+                    label_en=f"{s1.name_en} + {s2.name_en}",
+                    harm_cost=round(s1.harm_cost + s2.harm_cost, 4),
+                )
+            )
+
+    return strategies
+
+
+def _organ_burden_and_redline(
+    u_channels: np.ndarray,
+    idx_now: int,
+    idx_48h: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """从疾病神经网络盒输出的 [now, now+72h] 真实上游 6 通道活性 (G, 6, T) + `shock_domino` 器官神经网络盒计算每个网格点 g 的：
+    1. 72h 平均生理器官负荷 burden_72h (G,)
+    2. 48h 是否仍处于高危失控火势/ショック红线 danger_48h (G,) float {0, 1}
+    """
+    u_future = u_channels[:, :, idx_now:]  # (G, 6, T_fut)
+    il6 = u_future[:, 0, :]
+    ifna = u_future[:, 1, :]
+    nec = u_future[:, 2, :]
+    bil = u_future[:, 3, :]
+    alv = u_future[:, 4, :]
+
+    shock = compute_hypoperfusion_shock(u_future)  # (G, T_fut)
+
+    # 诊断中立的全身生理损伤速率
+    inst_burden = (
+        1.15 * il6
+        + 0.30 * ifna
+        + 1.30 * nec
+        + 1.40 * bil
+        + 1.45 * alv
+        + 4.50 * shock
+    )
+    mean_burden_72h = np.mean(inst_burden, axis=-1)
+
+    rel_48 = min(max(idx_48h - idx_now, 0), inst_burden.shape[-1] - 1)
+    b_48 = inst_burden[:, rel_48]
+    shk_48 = shock[:, rel_48]
+    is_redline = ((b_48 >= REDLINE_THRESHOLD_48H) | (shk_48 >= 0.20)).astype(np.float64)
+    return mean_burden_72h, is_redline
+
+
+def _estimate_systemic_inflammatory_score(patient: V6Patient) -> tuple[float, bool]:
+    """診断中立な全身炎症活性スコア [0, 1]（体温 / Body temperature, CRP, プロカルシトニン / Procalcitonin, 白血球数 / WBC）
+    および清潔尿所見（尿定性・尿沈渣陰性）の有無を観測値から算出する。
+    """
+    now_h = patient.current_time_h()
+    latest: dict[str, tuple[float, float]] = {}
+    bin_obs: dict[str, float] = {}
+    for o in patient.observations:
+        if o.t_h > now_h + 1e-9:
+            continue
+        val_eff: float | None = None
+        if o.value is not None:
+            val_eff = float(o.value)
+        elif o.censor_rule == "above" and o.censor_threshold is not None:
+            val_eff = float(o.censor_threshold)
+        if val_eff is not None:
+            prev = latest.get(o.item_id)
+            if prev is None or o.t_h >= prev[0]:
+                latest[o.item_id] = (o.t_h, val_eff)
+            bin_obs[o.item_id] = max(bin_obs.get(o.item_id, 0.0), val_eff)
+
+    s_crp = np.clip((latest["serum_crp"][1] - 15.0) / 100.0, 0.0, 1.0) if "serum_crp" in latest else 0.0
+    s_pct = np.clip((latest["serum_procalcitonin"][1] - 0.25) / 1.75, 0.0, 1.0) if "serum_procalcitonin" in latest else 0.0
+    s_tmp = np.clip((latest["body_temperature"][1] - 37.7) / 1.6, 0.0, 1.0) if "body_temperature" in latest else 0.0
+    s_wbc = np.clip((latest["white_blood_cell_count"][1] - 10.5) / 7.5, 0.0, 1.0) if "white_blood_cell_count" in latest else 0.0
+    s_neu = np.clip((latest["neutrophil_fraction"][1] - 78.0) / 12.0, 0.0, 1.0) if "neutrophil_fraction" in latest else 0.0
+
+    inflam_score = float(
+        np.clip(
+            0.50 * max(s_crp, s_pct)
+            + 0.35 * max(s_tmp, s_wbc)
+            + 0.25 * max(min(s_crp, max(s_tmp, s_wbc)), 0.6 * s_neu),
+            0.0,
+            1.0,
+        )
+    )
+
+    # 尿定性・尿沈渣が既に採取され全て陰性/正常であるか
+    urine_checked = any(
+        k in latest for k in ("urine_wbc_per_hpf", "urine_leukocyte_esterase_positivity", "urine_nitrite_positivity")
+    )
+    urine_positive = (
+        ("urine_wbc_per_hpf" in latest and latest["urine_wbc_per_hpf"][1] > 8.0)
+        or bin_obs.get("urine_leukocyte_esterase_positivity", 0.0) >= 0.5
+        or bin_obs.get("urine_nitrite_positivity", 0.0) >= 0.5
+    )
+    clean_urine_observed = bool(urine_checked and not urine_positive)
+    return inflam_score, clean_urine_observed
+
+
+def _evaluate_two_stage_culture_pomdp(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    posterior: PosteriorSummary,
+    recommended_strategy: StrategySpec | None,
+    active_dids: tuple[str, ...],
+    belief_w: np.ndarray,
+    loss_uncontrolled_by_d: np.ndarray,
+    min_abx_controlled_loss_by_d: np.ndarray,
+    p_work_rec_by_d: np.ndarray,
+    coinf_pairs: list[tuple[str, str, float]] | None = None,
+    single_hyp_weights: dict[str, float] | None = None,
+    extra_regimen_has_abx: bool = False,
+    extra_regimen_abx_harm: float = 0.0,
+) -> tuple[tuple[str, ...], dict[str, tuple[float, float]]]:
+    """2段階（0h -> 48h）POMDP + 活菌殺菌物理モデルによる培養検体採取タイミングの純粋数理創発。
+
+    - 活菌培養（血液培養陽性 / Blood culture positivity、尿培養陽性 / Urine culture positivity）は成熟に
+      TAU_CULTURE_H = 36.0h を要するため 0h の初期経験的治療選択は変えないが、48h 第2段階意思決定
+      （1-p_eff の初期治療不応・耐性菌分岐における感受性標的レスキュー vs 盲目的広域エスカレーション、および
+      p_eff 奏効分岐における広域レジメンの標的狭域化デエスカレーション）に直接寄与する。
+    - 全身抗菌薬が体内に投与された後に検体を採取すると、生体内殺菌によりベースライン p0 を超える活菌回収感度が
+      POST_ABX_VIABILITY_FACTOR = 0.20 に減衰する（投与前採取は感度係数 1.0 を保持）。
+    """
+    now_h = patient.current_time_h()
+    already_observed = {
+        o.item_id
+        for o in patient.observations
+        if o.t_h <= now_h + 1e-9 and (o.value is not None or o.censor_rule is not None)
+    }
+
+    prior_abx_active = any(
+        a.action_id in SYSTEMIC_ANTIMICROBIAL_ACTIONS and a.t_h <= now_h + 1e-9 for a in patient.actions
+    )
+    rec_aids = recommended_strategy.action_ids if recommended_strategy is not None else ()
+    strat_has_abx = any(aid in SYSTEMIC_ANTIMICROBIAL_ACTIONS for aid in rec_aids) or extra_regimen_has_abx
+    abx_harm_0h = sum(V6_ACTIONS[aid].harm_cost for aid in rec_aids if aid in SYSTEMIC_ANTIMICROBIAL_ACTIONS)
+    if abx_harm_0h <= 0.0 and extra_regimen_abx_harm > 0.0:
+        abx_harm_0h = extra_regimen_abx_harm
+
+    v_pre = POST_ABX_VIABILITY_FACTOR if prior_abx_active else 1.0
+    v_post = POST_ABX_VIABILITY_FACTOR if (prior_abx_active or strat_has_abx) else 1.0
+
+    prim_coinf_u = getattr(posterior, "primary_Plus_coinfection_belief", None) or {}
+    unk_val = (
+        prim_coinf_u["__unknown__"]
+        if (coinf_pairs and "__unknown__" in prim_coinf_u)
+        else posterior.full_belief_with_unknown.get("__unknown__", 0.05)
+    )
+    p_unk = min(max(float(unk_val), 0.0), 0.85)
+    inflam_score, clean_urine_observed = _estimate_systemic_inflammatory_score(patient)
+    p_unk_bact = 0.55 * inflam_score
+
+    did_to_idx = {d: i for i, d in enumerate(active_dids)}
+
+    # 構築 0h -> 48h 完全仮説配列（単一疾患 + 重複感染ペア + 未知オープンワールド疾患 __unknown__）
+    hyp_weights_list: list[float] = []
+    hyp_p_work_list: list[float] = []
+    hyp_bact_hazard_list: list[float] = []
+    hyp_dids_list: list[tuple[str, ...]] = []
+
+    if coinf_pairs and single_hyp_weights is not None:
+        tot_in = sum(single_hyp_weights.get(d, 0.0) for d in active_dids) + sum(pw for _, _, pw in coinf_pairs)
+        scale_in = (1.0 - p_unk) / max(tot_in, 1e-12)
+        for i, d in enumerate(active_dids):
+            w_d = single_hyp_weights.get(d, 0.0) * scale_in
+            if w_d > 1e-9:
+                hyp_weights_list.append(w_d)
+                hyp_p_work_list.append(float(p_work_rec_by_d[i]))
+                hyp_bact_hazard_list.append(max(0.0, float(loss_uncontrolled_by_d[i] - min_abx_controlled_loss_by_d[i])))
+                hyp_dids_list.append((d,))
+        for da, db, pw in coinf_pairs:
+            w_p = pw * scale_in
+            if w_p > 1e-9 and da in did_to_idx and db in did_to_idx:
+                ia, ib = did_to_idx[da], did_to_idx[db]
+                haz_a = max(0.0, float(loss_uncontrolled_by_d[ia] - min_abx_controlled_loss_by_d[ia]))
+                haz_b = max(0.0, float(loss_uncontrolled_by_d[ib] - min_abx_controlled_loss_by_d[ib]))
+                # 重複感染では細菌性火勢を持つ側の制御確率が 48h 細菌難治リスクを支配する
+                if haz_a + haz_b > 1e-6:
+                    pw_comb = (haz_a * float(p_work_rec_by_d[ia]) + haz_b * float(p_work_rec_by_d[ib])) / (haz_a + haz_b)
+                else:
+                    pw_comb = float(p_work_rec_by_d[ia]) * float(p_work_rec_by_d[ib])
+                hyp_weights_list.append(w_p)
+                hyp_p_work_list.append(pw_comb)
+                hyp_bact_hazard_list.append(haz_a + haz_b)
+                hyp_dids_list.append((da, db))
+    else:
+        for i, d in enumerate(active_dids):
+            hyp_weights_list.append((1.0 - p_unk) * float(belief_w[i]))
+            hyp_p_work_list.append(float(p_work_rec_by_d[i]))
+            hyp_bact_hazard_list.append(max(0.0, float(loss_uncontrolled_by_d[i] - min_abx_controlled_loss_by_d[i])))
+            hyp_dids_list.append((d,))
+
+    # オープンワールド未知疾患スロット __unknown__
+    hyp_weights_list.append(p_unk)
+    hyp_p_work_list.append(0.65 if strat_has_abx else 0.0)
+    hyp_bact_hazard_list.append(2.20 * p_unk_bact)
+    hyp_dids_list.append(())
+
+    w_h = np.asarray(hyp_weights_list, dtype=np.float64)
+    w_h /= max(float(np.sum(w_h)), 1e-12)
+    p_work_h = np.asarray(hyp_p_work_list, dtype=np.float64)
+    bact_hazard_h = np.asarray(hyp_bact_hazard_list, dtype=np.float64)
+
+    w_ref = w_h * (1.0 - p_work_h)
+    w_resp = w_h * p_work_h
+    p_ref_tot = float(np.sum(w_ref))
+    p_resp_tot = float(np.sum(w_resp))
+
+    culture_evoi_48h: dict[str, tuple[float, float]] = {}
+    scored_pre: list[tuple[float, float, str]] = []
+
+    for q in VIABLE_CULTURE_ITEMS:
+        if q in already_observed or recommended_strategy is None:
+            culture_evoi_48h[q] = (0.0, 0.0)
+            continue
+
+        p0 = DEFAULT_CULTURE_BASELINE_P0.get(q, 0.01)
+        p_org_list: list[float] = []
+        for dids_tuple in hyp_dids_list:
+            if not dids_tuple:
+                # __unknown__ open-world hypothesis
+                if q == "blood_culture_positivity":
+                    p_org_list.append(0.38 * p_unk_bact)
+                else:
+                    u_gate = 0.15 if clean_urine_observed else 1.0
+                    p_org_list.append(0.22 * p_unk_bact * u_gate)
+            else:
+                p_not_grown = 1.0
+                for d in dids_tuple:
+                    fr = cards[d].focal_readouts.get(q)
+                    p_raw = float(fr.p_present) if (fr is not None and fr.p_present is not None) else p0
+                    p_d_org = max(0.0, min(p_raw - p0, 0.96))
+                    p_not_grown *= (1.0 - p_d_org)
+                p_org_list.append(1.0 - p_not_grown)
+        p_org_h = np.asarray(p_org_list, dtype=np.float64)
+        if q == "blood_culture_positivity" and strat_has_abx and inflam_score >= 0.45:
+            # 高熱・高CRP/PCT の全身炎症で全身抗菌薬を開始する際、非菌血症性カード（例：レジオネラ肺炎）が症候群上位であっても、
+            # 臨床症候群重複や細菌重複感染（肺炎球菌＋レジオネラ等）による潜在菌血症リスクフロアが存在し、抗菌薬投与後の殺菌減衰前に採血する価値が創発する
+            occult_bact_floor = 0.24 * inflam_score
+            p_org_h = np.maximum(p_org_h, occult_bact_floor)
+            bact_hazard_eff = np.maximum(bact_hazard_h, 1.85 * inflam_score)
+            p_work_eff = np.minimum(p_work_h, 1.0 - 0.14 * inflam_score)
+            w_ref_q = w_h * (1.0 - p_work_eff)
+            w_resp_q = w_h * p_work_eff
+        else:
+            bact_hazard_eff = bact_hazard_h
+            w_ref_q = w_ref
+            w_resp_q = w_resp
+        p_ref_q = float(np.sum(w_ref_q))
+        p_resp_q = float(np.sum(w_resp_q))
+
+        def _stage2_expected_loss(viability: float | None) -> float:
+            # A. 48h 初期治療不応分岐 (1 - p_eff)
+            if p_ref_q <= 1e-9:
+                loss_ref = 0.0
+            elif viability is None:
+                l_hold = float(np.sum(w_ref_q * bact_hazard_eff))
+                l_blind = float(np.sum(w_ref_q * (1.0 - P_BLIND_RESCUE_48H) * bact_hazard_eff)) + p_ref_q * HARM_BLIND_ESCALATION_48H
+                loss_ref = min(l_hold, l_blind)
+            else:
+                p_true_pos = np.clip(viability * p_org_h, 0.0, 0.97)
+                p_contam_pos = (1.0 - p_true_pos) * p0
+                p_pos = p_true_pos + p_contam_pos
+                p_neg = np.maximum(1.0 - p_pos, 0.0)
+
+                w_ref_true = w_ref_q * p_true_pos
+                w_ref_contam = w_ref_q * p_contam_pos
+                w_ref_pos = w_ref_true + w_ref_contam
+                p_rp = float(np.sum(w_ref_pos))
+                if p_rp > 1e-12:
+                    lh_p = float(np.sum(w_ref_pos * bact_hazard_eff))
+                    lb_p = float(np.sum(w_ref_pos * (1.0 - P_BLIND_RESCUE_48H) * bact_hazard_eff)) + p_rp * HARM_BLIND_ESCALATION_48H
+                    lt_p = (
+                        float(np.sum(w_ref_true * (1.0 - P_TARGETED_RESCUE_48H) * bact_hazard_eff + w_ref_contam * bact_hazard_eff))
+                        + p_rp * HARM_TARGETED_RESCUE_48H
+                    )
+                    loss_rp = min(lh_p, lb_p, lt_p)
+                else:
+                    loss_rp = 0.0
+
+                w_ref_neg = w_ref_q * p_neg
+                p_rn = float(np.sum(w_ref_neg))
+                if p_rn > 1e-12:
+                    lh_n = float(np.sum(w_ref_neg * bact_hazard_eff))
+                    lb_n = float(np.sum(w_ref_neg * (1.0 - P_BLIND_RESCUE_48H) * bact_hazard_eff)) + p_rn * HARM_BLIND_ESCALATION_48H
+                    loss_rn = min(lh_n, lb_n)
+                else:
+                    loss_rn = 0.0
+                loss_ref = loss_rp + loss_rn
+
+            # B. 48h 奏効分岐 (p_eff) における広域抗菌薬デエスカレーション判断
+            broad_cont = BROAD_CONT_HARM_FRAC_48H * abx_harm_0h
+            if p_resp_q <= 1e-9 or broad_cont <= 1e-9:
+                loss_resp = 0.0
+            elif viability is None:
+                loss_resp = p_resp_q * broad_cont
+            else:
+                p_true_pos = np.clip(viability * p_org_h, 0.0, 0.97)
+                p_contam_pos = (1.0 - p_true_pos) * p0
+                p_pos = p_true_pos + p_contam_pos
+                p_neg = np.maximum(1.0 - p_pos, 0.0)
+
+                p_sp = float(np.sum(w_resp_q * p_pos))
+                p_sn = float(np.sum(w_resp_q * p_neg))
+                contam_mass_resp = float(np.sum(w_resp_q * p_contam_pos))
+
+                l_keep_pos = p_sp * broad_cont
+                l_deesc_pos = p_sp * NARROW_CONT_HARM_48H + contam_mass_resp * CONTAMINANT_DEESC_PENALTY_48H
+                loss_resp = min(l_keep_pos, l_deesc_pos) + p_sn * broad_cont
+
+            return loss_ref + loss_resp
+
+        loss_no_culture = _stage2_expected_loss(None)
+        gross_pre = max(0.0, loss_no_culture - _stage2_expected_loss(v_pre))
+        gross_post = max(0.0, loss_no_culture - _stage2_expected_loss(v_post))
+        net_pre = round(gross_pre - C_SPECIMEN, 4)
+        net_post = round(gross_post - C_SPECIMEN, 4)
+        culture_evoi_48h[q] = (net_pre, net_post)
+
+        if net_pre > 0.0 and (net_pre - net_post) > 1e-4:
+            scored_pre.append((net_pre - net_post, net_pre, q))
+
+    scored_pre.sort(key=lambda t: (-t[0], -t[1]))
+    pre_specimens = tuple(t[2] for t in scored_pre)
+    return pre_specimens, culture_evoi_48h
+
+
+def _format_clinical_sequence_ja_en(
+    status: str,
+    recommended_strategy: StrategySpec | None,
+    pre_action_specimens: tuple[str, ...],
+    recommended_regimen: RegimenEvaluation | None = None,
+) -> str:
+    """検体採取順序と初期治療（具名抗菌薬レジメン創発時は具体的薬剤名＋想定菌カバー率）を統合した日英バイリンガル臨床手順ラベルを生成する。"""
+    if status == "abstain_expand_list" or recommended_strategy is None:
+        return "特異的治療保留・鑑別リスト拡大 (Abstain & expand differential list)"
+    if recommended_regimen is not None:
+        act_str = (
+            f"{recommended_regimen.label_ja} / {recommended_regimen.label_en} "
+            f"[想定菌カバー率 / Expected coverage {recommended_regimen.expected_microbial_coverage:.1%}]"
+        )
+    else:
+        act_str = f"{recommended_strategy.label_ja} ({recommended_strategy.label_en})"
+    if not pre_action_specimens:
+        return act_str
+    spec_parts = [
+        f"{SPECIMEN_LABELS_JA_EN[q][0]} ({SPECIMEN_LABELS_JA_EN[q][1]})"
+        if q in SPECIMEN_LABELS_JA_EN
+        else q
+        for q in pre_action_specimens
+    ]
+    return f"1. 抗菌薬投与前検体採取: {' ＋ '.join(spec_parts)} -> 2. 治療開始: {act_str}"
+
+
+@dataclass(frozen=True)
+class _CandidateRegimenSpec:
+    regimen_id: str
+    agent_ids: tuple[str, ...]
+    companion_action_ids: tuple[str, ...]
+    parent_strategy_id: str
+    label_ja: str
+    label_en: str
+    abx_harm_cost: float
+    total_harm_cost: float
+
+
+def _build_candidate_regimens(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    include_procedures: bool = True,
+    allowed_procedures: tuple[str, ...] | None = None,
+) -> list[_CandidateRegimenSpec]:
+    """疾患特化フィルタ無しで、全9単剤・標準的な定型＋非定型2剤併用・解剖学的ソースコントロール併用レジメンを体系的に生成する。"""
+    candidates: list[_CandidateRegimenSpec] = []
+
+    # 1. 全 9 単剤レジメン
+    for aid, spec in ANTIMICROBIAL_AGENTS.items():
+        candidates.append(
+            _CandidateRegimenSpec(
+                regimen_id=aid,
+                agent_ids=(aid,),
+                companion_action_ids=(),
+                parent_strategy_id=spec.parent_action_id,
+                label_ja=spec.name_ja,
+                label_en=spec.name_en,
+                abx_harm_cost=spec.stewardship_harm,
+                total_harm_cost=round(spec.stewardship_harm, 4),
+            )
+        )
+
+    # 2. 定型 β-ラクタム系 ＋ 非定型カバー併用レジメン
+    dual_abx_pairs = (
+        ("ceftriaxone", "azithromycin"),
+        ("ampicillin_sulbactam", "azithromycin"),
+        ("piperacillin_tazobactam", "azithromycin"),
+        ("ceftriaxone", "levofloxacin"),
+        ("cefepime", "levofloxacin"),
+    )
+    for a1, a2 in dual_abx_pairs:
+        if a1 in ANTIMICROBIAL_AGENTS and a2 in ANTIMICROBIAL_AGENTS:
+            s1, s2 = ANTIMICROBIAL_AGENTS[a1], ANTIMICROBIAL_AGENTS[a2]
+            sh = round(s1.stewardship_harm + s2.stewardship_harm + DUAL_ABX_POLYPHARMACY_HARM, 4)
+            candidates.append(
+                _CandidateRegimenSpec(
+                    regimen_id=f"{a1}+{a2}",
+                    agent_ids=(a1, a2),
+                    companion_action_ids=(),
+                    parent_strategy_id="start_betalactam_antibiotics+start_atypical_coverage",
+                    label_ja=f"{s1.name_ja} ＋ {s2.name_ja}",
+                    label_en=f"{s1.name_en} + {s2.name_en}",
+                    abx_harm_cost=sh,
+                    total_harm_cost=sh,
+                )
+            )
+
+    # 3. 感染巣ドレナージ・閉塞解除（ERCP / PTGBD・胆嚢摘出 / 尿管ステント）との併用レジメン
+    if include_procedures:
+        already_done = {a.action_id for a in patient.actions}
+        proc_pool = allowed_procedures if allowed_procedures is not None else SOURCE_CONTROL_PROCEDURES
+        relevant_procs: list[str] = []
+        for proc_id in proc_pool:
+            if proc_id in already_done or proc_id not in V6_ACTIONS:
+                continue
+            if any(
+                proc_id in c.action_effects and c.action_effects[proc_id].residual_drive < 0.95
+                for c in cards.values()
+            ):
+                relevant_procs.append(proc_id)
+
+        systemic_for_proc = (
+            "cefazolin",
+            "ampicillin_sulbactam",
+            "cefmetazole",
+            "ceftriaxone",
+            "cefepime",
+            "piperacillin_tazobactam",
+            "meropenem",
+            "levofloxacin",
+        )
+        for proc_id in relevant_procs:
+            pspec = V6_ACTIONS[proc_id]
+            for aid in systemic_for_proc:
+                if aid not in ANTIMICROBIAL_AGENTS:
+                    continue
+                aspec = ANTIMICROBIAL_AGENTS[aid]
+                # 当該ドレナージ手技が有効なカードの少なくとも1枚で、当該抗菌薬クラス自体も有効な殺菌作用を持つ組合せのみ生成
+                if not any(
+                    proc_id in c.action_effects
+                    and c.action_effects[proc_id].residual_drive < 0.95
+                    and aspec.parent_action_id in c.action_effects
+                    and c.action_effects[aspec.parent_action_id].residual_drive < 0.95
+                    for c in cards.values()
+                ):
+                    continue
+                candidates.append(
+                    _CandidateRegimenSpec(
+                        regimen_id=f"{aid}+{proc_id}",
+                        agent_ids=(aid,),
+                        companion_action_ids=(proc_id,),
+                        parent_strategy_id=f"start_antibiotics+{proc_id}",
+                        label_ja=f"{aspec.name_ja} ＋ {pspec.name_ja}",
+                        label_en=f"{aspec.name_en} + {pspec.name_en}",
+                        abx_harm_cost=aspec.stewardship_harm,
+                        total_harm_cost=round(aspec.stewardship_harm + pspec.harm_cost, 4),
+                    )
+                )
+
+    return candidates
+
+
+def _resolve_card_pathogen_post(
+    card: DiseaseCard,
+    patient: V6Patient,
+    posterior: PosteriorSummary,
+    pan_susceptible_override: bool = False,
+    isolated_group: str | None = None,
+) -> dict[str, float]:
+    """カード `card` のベイズ更新済み 8 菌群事後分布を取得する。"""
+    prior_dist = getattr(card, "pathogen_distribution", None) or {}
+    if not prior_dist:
+        return {}
+    if isolated_group is not None and isolated_group in MICROBE_GROUP_IDS:
+        return {m: (1.0 if m == isolated_group else 0.0) for m in MICROBE_GROUP_IDS}
+
+    fit = posterior.fits.get(card.disease_id)
+    if not pan_susceptible_override and fit is not None:
+        fit_pp = getattr(fit, "pathogen_post", None)
+        if fit_pp:
+            return dict(fit_pp)
+
+    failed_agents: list[str] = []
+    if fit is not None:
+        resolved_map = getattr(fit, "resolved_action_agents", None) or {}
+        for act_id, p_eff_post in fit.action_efficacy_post.items():
+            if p_eff_post < 0.25:
+                for ag in resolved_map.get(act_id, ()):
+                    if ag not in failed_agents:
+                        failed_agents.append(ag)
+    if not failed_agents:
+        for act in patient.actions:
+            if fit is not None and fit.action_efficacy_post.get(act.action_id, 1.0) < 0.25:
+                for ag in resolve_agents_from_action(act.action_id, act.source_text):
+                    if ag not in failed_agents:
+                        failed_agents.append(ag)
+
+    return infer_pathogen_posterior(
+        prior_dist,
+        patient.observations,
+        failed_agent_ids=tuple(failed_agents),
+        pan_susceptible_isolated=pan_susceptible_override,
+    )
+
+
+def _select_ref_antimicrobial_action(card: DiseaseCard) -> str | None:
+    for aid in ("start_antibiotics", "start_betalactam_antibiotics", "start_atypical_coverage"):
+        eff = card.action_effects.get(aid)
+        if eff is not None and eff.residual_drive < 0.999:
+            return aid
+    return None
+
+
+def _class_anatomical_delivery(
+    card: DiseaseCard,
+    parent_action_ids: frozenset[str],
+    default_anat: float,
+    prior_dist: dict[str, float],
+) -> float:
+    """レジメンに含まれる薬理クラス `parent_action_ids`（β-ラクタム系 / 非定型カバー）が当該疾患カードの病巣へ到達・殺菌する解剖学的上限を算出する。"""
+    if not prior_dist:
+        return 0.0
+    best_class_avail = 0.0
+    for paid in parent_action_ids:
+        eff = card.action_effects.get(paid)
+        if eff is None or eff.residual_drive >= 0.999:
+            continue
+        class_agents = [ag for ag, sp in ANTIMICROBIAL_AGENTS.items() if sp.parent_action_id == paid]
+        max_class_cov = max(
+            (compute_regimen_coverage(prior_dist, (ag,)) for ag in class_agents),
+            default=0.85,
+        )
+        if max_class_cov <= 0.05:
+            continue
+        # start_antibiotics と同等の残存駆動（<= 0.08）を持つ殺菌クラスは解剖学的天井まで到達；高残存駆動クラス（例：定型肺炎に対する非定型単剤）は実効殺菌率を減衰
+        ref_aid = _select_ref_antimicrobial_action(card)
+        ref_res = card.action_effects[ref_aid].residual_drive if ref_aid else eff.residual_drive
+        res_ratio = max(0.0, (1.0 - eff.residual_drive) / max(1.0 - ref_res, 1e-6))
+        avail = float(np.clip((eff.p_effective / max(max_class_cov, 0.80)) * res_ratio, 0.0, 1.0))
+        best_class_avail = max(best_class_avail, avail)
+    if best_class_avail <= 0.0 and "start_antibiotics" in card.action_effects and not (
+        {"start_betalactam_antibiotics", "start_atypical_coverage"} & set(card.action_effects.keys())
+    ):
+        return default_anat
+    return min(best_class_avail, 1.0)
+
+
+def _compute_confirmed_susceptible_coverage(
+    pathogen_post: dict[str, float],
+    agent_ids: tuple[str, ...],
+) -> float:
+    """培養・薬剤感受性試験で pan-susceptible 株が確認された場合の被覆率：
+    自然耐性（intrinsic spectrum < PAN_SUSCEPTIBLE_INTRINSIC_THR）はそのまま維持し、
+    本来の抗菌活性クラス（spectrum >= PAN_SUSCEPTIBLE_INTRINSIC_THR）は確認済感受性 0.98 として評価する。
+    """
+    if not pathogen_post:
+        return 0.0
+    reg_spec = compute_regimen_spectrum(agent_ids)
+    total = 0.0
+    for m in MICROBE_GROUP_IDS:
+        s_val = reg_spec[m]
+        s_conf = max(s_val, PAN_SUSCEPTIBLE_CONFIRMED_COV) if s_val >= PAN_SUSCEPTIBLE_INTRINSIC_THR else s_val
+        total += float(pathogen_post.get(m, 0.0)) * s_conf
+    return float(total)
+
+
+def evaluate_antimicrobial_regimens_poker(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    posterior: PosteriorSummary,
+    dt_h: float = DEFAULT_DT_H,
+    pan_susceptible_confirmed: bool = False,
+    isolated_group: str | None = None,
+    include_procedures: bool = True,
+    allowed_procedures: tuple[str, ...] | None = None,
+    ast_profile: ASTSusceptibilityProfile | None = None,
+) -> tuple[RegimenEvaluation, ...]:
+    """8菌群スペクトラム被覆率 × 72h神経生理軌道（0h殺菌 vs 34h臨床再評価レスキュー）＋ 48hショック赤線 ＋ 生態学的stewardship_harm
+    から具体的な抗菌薬レジメン（単剤・併用・ドレナージ併用）をゼロパッチで順位付けする。
+    """
+    active_dids, belief_w, coinf_pairs, single_hyp_weights = _resolve_belief_and_coinfection(cards, posterior)
+    if not any(bool(getattr(cards[d], "pathogen_distribution", None)) for d in active_dids):
+        return ()
+
+    eff_pan_susc = pan_susceptible_confirmed or bool(ast_profile and ast_profile.esbl_ruled_out)
+    ast_susc_set = frozenset(ast_profile.confirmed_susceptible_agents) if ast_profile else frozenset()
+    ast_res_set = frozenset(ast_profile.confirmed_resistant_agents) if ast_profile else frozenset()
+    proc_target_map = _derive_procedure_anatomical_targets(cards)
+
+    candidates = _build_candidate_regimens(
+        cards,
+        patient,
+        include_procedures=include_procedures,
+        allowed_procedures=allowed_procedures,
+    )
+    if not candidates:
+        return ()
+
+    now_h = patient.current_time_h()
+    eval_patient = patient
+    if eff_pan_susc and any(a.action_id in SYSTEMIC_ANTIMICROBIAL_ACTIONS for a in patient.actions):
+        # 48h 培養判明後の狭域化（De-escalation）評価：先行経験的抗菌薬を候補薬へ切り替えた際の再燃リスクを比較
+        eval_patient = V6Patient(
+            case_id=patient.case_id,
+            observations=patient.observations,
+            exposures=patient.exposures,
+            actions=tuple(a for a in patient.actions if a.action_id not in SYSTEMIC_ANTIMICROBIAL_ACTIONS),
+            modifiers=patient.modifiers,
+            now_h=now_h,
+            unmapped=patient.unmapped,
+        )
+
+    t_grid_h, dt_eff = build_adaptive_time_grid(cards, eval_patient, base_dt_h=dt_h, horizon_extra_h=HORIZON_H)
+    t_begin = float(t_grid_h[0])
+    idx_now = int(np.clip(round((now_h - t_begin) / dt_eff), 0, len(t_grid_h) - 1))
+    idx_48h = int(np.clip(round((now_h + 48.0 - t_begin) / dt_eff), 0, len(t_grid_h) - 1))
+
+    n_d = len(active_dids)
+    n_r = len(candidates)
+
+    # 各疾患 d について必要な軌道を事前一括計算（25レジメン評価を < 15ms で完了させる）
+    pathogen_posts: dict[str, dict[str, float]] = {}
+    failed_agent_mult_by_d: dict[str, dict[str, float]] = {}
+    anat_avail_by_d: dict[str, float] = {}
+    b_un_by_d: dict[str, float] = {}
+    r_un_by_d: dict[str, float] = {}
+    b_abx0_by_d: dict[str, float] = {}
+    r_abx0_by_d: dict[str, float] = {}
+    b_abx24_by_d: dict[str, float] = {}
+    r_abx24_by_d: dict[str, float] = {}
+
+    # ドレナージ併用ごとの事前計算キャッシュ: (did, proc_id) -> (p_proc, b_p_abx0, r_p_abx0, b_p_unsterilized, r_p_unsterilized)
+    proc_traj_cache: dict[tuple[str, str], tuple[float, float, float, float, float]] = {}
+    relevant_procs_in_cands = sorted({c.companion_action_ids[0] for c in candidates if c.companion_action_ids})
+
+    need_map = bool(coinf_pairs)
+    u_map_un: dict[str, np.ndarray] = {}
+    u_map_abx0: dict[str, np.ndarray] = {}
+    u_map_abx24: dict[str, np.ndarray] = {}
+
+    # 未被覆分岐（1 - p_cov）：培養成熟前ステージ1（~55% 期間）の未制御生理負荷（48h De-escalation 安定時は 22% 再燃振幅）
+    uncovered_window_frac = 0.22 if eff_pan_susc else 0.55
+
+    for did in active_dids:
+        card = cards[did]
+        fit = posterior.fits[did]
+        grid_w = np.exp(fit.log_post_grid)
+        grid_w /= np.sum(grid_w)
+        m_idx = fit.map_index
+
+        # 同一宿主内で既に投与され臨床的に不応（action_efficacy_post < 0.25）と判明した抗菌薬は当該株に対し耐性が実証済み
+        ag_mult: dict[str, float] = {}
+        res_ag_map = getattr(fit, "resolved_action_agents", None) or {}
+        for act_id, p_eff_post in fit.action_efficacy_post.items():
+            if p_eff_post < 0.25:
+                ags = res_ag_map.get(act_id) or ()
+                if not ags:
+                    for ev in patient.actions:
+                        if ev.action_id == act_id:
+                            ags = ags + resolve_agents_from_action(ev.action_id, ev.source_text)
+                for ag in ags:
+                    ag_mult[ag] = min(ag_mult.get(ag, 1.0), float(p_eff_post))
+        failed_agent_mult_by_d[did] = ag_mult
+
+        pp = _resolve_card_pathogen_post(
+            card,
+            patient,
+            posterior,
+            pan_susceptible_override=eff_pan_susc,
+            isolated_group=isolated_group,
+        )
+        pathogen_posts[did] = pp
+
+        u_wait, _ = compute_card_channels_batch(card, eval_patient, fit.grid, t_grid_h)
+        bw, rw = _organ_burden_and_redline(u_wait, idx_now, idx_48h)
+        ew_bw = float(np.sum(grid_w * bw))
+        ew_rw = float(np.sum(grid_w * rw))
+        b_un_by_d[did] = ew_bw
+        r_un_by_d[did] = ew_rw
+        if need_map:
+            u_map_un[did] = u_wait[m_idx : m_idx + 1]
+
+        ref_aid = _select_ref_antimicrobial_action(card)
+        if ref_aid is None or not pp:
+            anat_avail_by_d[did] = 0.0
+            b_abx0_by_d[did] = ew_bw
+            r_abx0_by_d[did] = ew_rw
+            b_abx24_by_d[did] = ew_bw
+            r_abx24_by_d[did] = ew_rw
+            if need_map:
+                u_map_abx0[did] = u_map_un[did]
+                u_map_abx24[did] = u_map_un[did]
+        else:
+            prior_dist = getattr(card, "pathogen_distribution", {}) or pp
+            max_single_cov = max(
+                (compute_regimen_coverage(prior_dist, (ag,)) for ag in ANTIMICROBIAL_AGENTS),
+                default=0.90,
+            )
+            eff_ref = card.action_effects[ref_aid]
+            anat_avail_by_d[did] = float(np.clip(eff_ref.p_effective / max(max_single_cov, 0.85), 0.25, 1.0))
+
+            u0, _ = compute_card_channels_batch(
+                card,
+                eval_patient,
+                fit.grid,
+                t_grid_h,
+                extra_actions=(V6ActionEvent(ref_aid, now_h),),
+                extra_actions_effective=True,
+            )
+            b0, r0 = _organ_burden_and_redline(u0, idx_now, idx_48h)
+            ew_b0 = float(np.sum(grid_w * b0))
+            ew_r0 = float(np.sum(grid_w * r0))
+
+            ew_b_miss = ew_b0 + uncovered_window_frac * max(0.0, ew_bw - ew_b0)
+            ew_r_miss = ew_r0 + uncovered_window_frac * max(0.0, ew_rw - ew_r0)
+
+            b_abx0_by_d[did] = ew_b0
+            r_abx0_by_d[did] = ew_r0
+            b_abx24_by_d[did] = ew_b_miss
+            r_abx24_by_d[did] = ew_r_miss
+            if need_map:
+                u_map_abx0[did] = u0[m_idx : m_idx + 1]
+                u_map_abx24[did] = u0[m_idx : m_idx + 1] + uncovered_window_frac * np.maximum(
+                    u_map_un[did] - u0[m_idx : m_idx + 1], 0.0
+                )
+
+        for proc_id in relevant_procs_in_cands:
+            peff_spec = card.action_effects.get(proc_id)
+            if peff_spec is None or peff_spec.residual_drive >= 0.999:
+                proc_traj_cache[(did, proc_id)] = (0.0, b_abx0_by_d[did], r_abx0_by_d[did], b_abx24_by_d[did], r_abx24_by_d[did])
+                continue
+            ev_proc = (V6ActionEvent(proc_id, now_h),)
+            if ref_aid is not None and pp:
+                up0, _ = compute_card_channels_batch(
+                    card,
+                    eval_patient,
+                    fit.grid,
+                    t_grid_h,
+                    extra_actions=ev_proc + (V6ActionEvent(ref_aid, now_h),),
+                    extra_actions_effective=True,
+                )
+            else:
+                up0, _ = compute_card_channels_batch(
+                    card, eval_patient, fit.grid, t_grid_h, extra_actions=ev_proc, extra_actions_effective=True
+                )
+            bp0, rp0 = _organ_burden_and_redline(up0, idx_now, idx_48h)
+            ew_bp0 = float(np.sum(grid_w * bp0))
+            ew_rp0 = float(np.sum(grid_w * rp0))
+            if pp and ref_aid is not None:
+                # 機械的ドレナージは閉塞うっ滞を解除するが、起因菌が抗菌薬非感受性 (1 - p_cov) の場合、
+                # 既に血中・組織へ播種された全身細菌増殖・エンドトキシン血症成分（および先行抗菌薬不応の難治性組織感染）は残存する
+                breakthrough_septic = 0.24 if ag_mult else 0.0
+                f_septic_b = float(0.055 + breakthrough_septic + np.clip((ew_bw - 2.20) / 3.5, 0.0, 0.42))
+                f_septic_r = float((0.15 if ag_mult else 0.0) + np.clip((ew_bw - 2.20) / 3.5, 0.0, 0.42))
+                ew_bp_miss = ew_bp0 + f_septic_b * max(0.0, ew_bw - ew_bp0)
+                ew_rp_miss = ew_rp0 + f_septic_r * max(0.0, ew_rw - ew_rp0)
+            else:
+                ew_bp_miss = ew_bp0
+                ew_rp_miss = ew_rp0
+            anat_eta_proc = _procedure_anatomical_availability(
+                proc_id,
+                card,
+                patient,
+                proc_target_map,
+                all_cards=cards,
+                fit_gain_vs_healthy=getattr(fit, "item_gain_vs_healthy", None),
+            )
+            proc_traj_cache[(did, proc_id)] = (
+                peff_spec.p_effective * anat_eta_proc,
+                ew_bp0,
+                ew_rp0,
+                ew_bp_miss,
+                ew_rp_miss,
+            )
+
+    reg_burden_mat = np.zeros((n_d, n_r), dtype=np.float64)
+    reg_redline_mat = np.zeros((n_d, n_r), dtype=np.float64)
+    reg_cov_mat = np.zeros((n_d, n_r), dtype=np.float64)
+    reg_pkill_mat = np.zeros((n_d, n_r), dtype=np.float64)
+
+    for d_idx, did in enumerate(active_dids):
+        card = cards[did]
+        pp = pathogen_posts[did]
+        ag_mult = failed_agent_mult_by_d[did]
+        prior_dist = getattr(card, "pathogen_distribution", {}) or pp
+        anat_base = anat_avail_by_d[did]
+        b_un, r_un = b_un_by_d[did], r_un_by_d[did]
+        b0, r0 = b_abx0_by_d[did], r_abx0_by_d[did]
+        b24, r24 = b_abx24_by_d[did], r_abx24_by_d[did]
+
+        for r_idx, cand in enumerate(candidates):
+            parent_classes = frozenset(
+                ANTIMICROBIAL_AGENTS[ag].parent_action_id for ag in cand.agent_ids if ag in ANTIMICROBIAL_AGENTS
+            )
+            anat = _class_anatomical_delivery(card, parent_classes, anat_base, prior_dist) if pp else 0.0
+
+            if not pp or anat <= 0.0:
+                p_cov = 0.0
+            elif eff_pan_susc:
+                p_cov = _compute_confirmed_susceptible_coverage(pp, cand.agent_ids)
+                if any(ag in ast_susc_set for ag in cand.agent_ids) and p_cov >= 0.30:
+                    p_cov = max(p_cov, PAN_SUSCEPTIBLE_CONFIRMED_COV)
+                if all(ag in ast_res_set for ag in cand.agent_ids):
+                    p_cov *= 0.05
+                for ag in cand.agent_ids:
+                    if ag in ag_mult and len(cand.agent_ids) == 1:
+                        p_cov *= ag_mult[ag]
+            else:
+                eff_cov = 0.0
+                for m in MICROBE_GROUP_IDS:
+                    surv = 1.0
+                    for ag in cand.agent_ids:
+                        sp = ANTIMICROBIAL_AGENTS[ag]
+                        ag_anat = _class_anatomical_delivery(
+                            card, frozenset((sp.parent_action_id,)), anat_base, prior_dist
+                        )
+                        host_mult = ag_mult.get(ag, 1.0)
+                        ag_spec_cov = float(sp.spectrum.get(m, 0.0))
+                        if ag in ast_susc_set and ag_spec_cov >= 0.30:
+                            ag_spec_cov = max(ag_spec_cov, PAN_SUSCEPTIBLE_CONFIRMED_COV)
+                        elif ag in ast_res_set:
+                            ag_spec_cov *= 0.05
+                        surv *= 1.0 - ag_spec_cov * host_mult * (1.0 if ag_anat > 0.05 else 0.0)
+                    eff_cov += float(pp.get(m, 0.0)) * (1.0 - surv)
+                p_cov = eff_cov
+            reg_cov_mat[d_idx, r_idx] = p_cov
+
+            b_hit_no_proc = anat * b0 + (1.0 - anat) * b_un
+            r_hit_no_proc = anat * r0 + (1.0 - anat) * r_un
+            b_miss_no_proc = anat_base * b24 + (1.0 - anat_base) * b_un
+            r_miss_no_proc = anat_base * r24 + (1.0 - anat_base) * r_un
+
+            if not cand.companion_action_ids:
+                reg_pkill_mat[d_idx, r_idx] = min(0.99, p_cov * anat)
+                if not pp or anat_base <= 0.0:
+                    reg_burden_mat[d_idx, r_idx] = b_un
+                    reg_redline_mat[d_idx, r_idx] = r_un
+                else:
+                    reg_burden_mat[d_idx, r_idx] = p_cov * b_hit_no_proc + (1.0 - p_cov) * b_miss_no_proc
+                    reg_redline_mat[d_idx, r_idx] = p_cov * r_hit_no_proc + (1.0 - p_cov) * r_miss_no_proc
+            else:
+                proc_id = cand.companion_action_ids[0]
+                p_proc, bp0, rp0, bp24, rp24 = proc_traj_cache[(did, proc_id)]
+                p_abx_eff = p_cov * (1.0 if anat > 0.05 else 0.0)
+                reg_pkill_mat[d_idx, r_idx] = min(0.99, 1.0 - (1.0 - p_proc) * (1.0 - p_abx_eff * anat))
+                b_when_proc = p_abx_eff * bp0 + (1.0 - p_abx_eff) * bp24
+                r_when_proc = p_abx_eff * rp0 + (1.0 - p_abx_eff) * rp24
+                b_when_no_proc = (
+                    (p_abx_eff * b_hit_no_proc + (1.0 - p_abx_eff) * b_miss_no_proc)
+                    if (pp and anat_base > 0.0)
+                    else b_un
+                )
+                r_when_no_proc = (
+                    (p_abx_eff * r_hit_no_proc + (1.0 - p_abx_eff) * r_miss_no_proc)
+                    if (pp and anat_base > 0.0)
+                    else r_un
+                )
+                reg_burden_mat[d_idx, r_idx] = p_proc * b_when_proc + (1.0 - p_proc) * b_when_no_proc
+                reg_redline_mat[d_idx, r_idx] = p_proc * r_when_proc + (1.0 - p_proc) * r_when_no_proc
+
+    # 多病重複感染ペア（例：bacterial_pneumonia+viral_pneumonia）の u_a + u_b 加算軌道評価
+    did_to_idx = {d: i for i, d in enumerate(active_dids)}
+    pair_reg_b: np.ndarray | None = None
+    pair_reg_r: np.ndarray | None = None
+    norm_s_w: np.ndarray | None = None
+    norm_p_w: np.ndarray | None = None
+    if coinf_pairs and single_hyp_weights is not None:
+        s_vec = np.asarray([single_hyp_weights.get(d, 0.0) for d in active_dids], dtype=np.float64)
+        p_vec = np.asarray([pw for _, _, pw in coinf_pairs], dtype=np.float64)
+        tot_h = float(np.sum(s_vec) + np.sum(p_vec))
+        if tot_h > 1e-9:
+            norm_s_w = s_vec / tot_h
+            norm_p_w = p_vec / tot_h
+            n_p = len(coinf_pairs)
+            pair_reg_b = np.zeros((n_p, n_r), dtype=np.float64)
+            pair_reg_r = np.zeros((n_p, n_r), dtype=np.float64)
+            for p_idx, (da, db, _) in enumerate(coinf_pairs):
+                ia, ib = did_to_idx[da], did_to_idx[db]
+                ua0, ua24 = u_map_abx0[da], u_map_abx24[da]
+                ub0, ub24 = u_map_abx0[db], u_map_abx24[db]
+                u_4 = np.clip(
+                    np.concatenate((ua0 + ub0, ua0 + ub24, ua24 + ub0, ua24 + ub24), axis=0),
+                    0.0,
+                    3.0,
+                )
+                b_4, r_4 = _organ_burden_and_redline(u_4, idx_now, idx_48h)
+                for r_idx in range(n_r):
+                    pa = float(reg_pkill_mat[ia, r_idx])
+                    pb = float(reg_pkill_mat[ib, r_idx])
+                    probs_4 = np.asarray(
+                        (pa * pb, pa * (1.0 - pb), (1.0 - pa) * pb, (1.0 - pa) * (1.0 - pb)),
+                        dtype=np.float64,
+                    )
+                    pair_reg_b[p_idx, r_idx] = float(np.sum(probs_4 * b_4))
+                    pair_reg_r[p_idx, r_idx] = float(np.sum(probs_4 * r_4))
+
+    # 細菌性カード群に対する重み付き期待微生物カバー率の分母
+    bact_mask = np.asarray([1.0 if pathogen_posts[d] else 0.0 for d in active_dids], dtype=np.float64)
+    bact_w_sum = float(np.sum(belief_w * bact_mask))
+
+    out_evals: list[RegimenEvaluation] = []
+    for r_idx, cand in enumerate(candidates):
+        if pair_reg_b is not None and pair_reg_r is not None and norm_s_w is not None and norm_p_w is not None:
+            exp_b = float(np.sum(norm_s_w * reg_burden_mat[:, r_idx]) + np.sum(norm_p_w * pair_reg_b[:, r_idx]))
+            exp_r = float(np.sum(norm_s_w * reg_redline_mat[:, r_idx]) + np.sum(norm_p_w * pair_reg_r[:, r_idx]))
+        else:
+            exp_b = float(np.sum(belief_w * reg_burden_mat[:, r_idx]))
+            exp_r = float(np.sum(belief_w * reg_redline_mat[:, r_idx]))
+        tot_loss = exp_b + REDLINE_PENALTY_WEIGHT * exp_r + cand.total_harm_cost
+        exp_cov = (
+            float(np.sum(belief_w * bact_mask * reg_cov_mat[:, r_idx])) / bact_w_sum
+            if bact_w_sum > 1e-9
+            else 0.0
+        )
+        cov_by_d = {d: round(float(reg_cov_mat[i, r_idx]), 4) for i, d in enumerate(active_dids)}
+        out_evals.append(
+            RegimenEvaluation(
+                regimen_id=cand.regimen_id,
+                agent_ids=cand.agent_ids,
+                companion_action_ids=cand.companion_action_ids,
+                parent_strategy_id=cand.parent_strategy_id,
+                label_ja=cand.label_ja,
+                label_en=cand.label_en,
+                expected_microbial_coverage=round(exp_cov, 4),
+                total_loss_72h=round(tot_loss, 4),
+                expected_organ_burden_72h=round(exp_b, 4),
+                p_redline_danger_48h=round(exp_r, 4),
+                harm_cost=cand.total_harm_cost,
+                coverage_by_disease=cov_by_d,
+            )
+        )
+
+    out_evals.sort(key=lambda e: (e.total_loss_72h, e.harm_cost, -e.expected_microbial_coverage))
+    return tuple(out_evals)
+
+
+def recommend_culture_guided_regimen(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    posterior: PosteriorSummary,
+    pan_susceptible_isolated: bool = True,
+    isolated_group: str | None = None,
+    dt_h: float = DEFAULT_DT_H,
+    ast_profile: ASTSusceptibilityProfile | None = None,
+) -> RegimenEvaluation | None:
+    """48h 培養・薬剤感受性判明後の標的狭域化（De-escalation）または標的抗菌薬選択を純粋な期待損失最小化で導出する。"""
+    ranked_deesc = evaluate_antimicrobial_regimens_poker(
+        cards,
+        patient,
+        posterior,
+        dt_h=dt_h,
+        pan_susceptible_confirmed=pan_susceptible_isolated,
+        isolated_group=isolated_group,
+        include_procedures=False,
+        ast_profile=ast_profile,
+    )
+    if not ranked_deesc:
+        return None
+    # 培養・感受性確定後の標的デエスカレーション：
+    # 耐性変異株（pan_susceptible=False かつ具体的な AST 感受性確認薬が存在する場合）では、未測定薬への盲目的外挿を避け AST 感受性確認済かつ実効被覆 >= 0.80 の狭域薬を優先する
+    high_cov = [r for r in ranked_deesc if r.expected_microbial_coverage >= 0.80]
+    if (
+        high_cov
+        and (not pan_susceptible_isolated)
+        and ast_profile is not None
+        and ast_profile.confirmed_susceptible_agents
+    ):
+        susc_confirmed = [
+            r
+            for r in high_cov
+            if all(ag in ast_profile.confirmed_susceptible_agents for ag in r.agent_ids)
+        ]
+        if susc_confirmed:
+            return susc_confirmed[0]
+    if high_cov:
+        return high_cov[0]
+    viable = [r for r in ranked_deesc if r.expected_microbial_coverage >= 0.45]
+    return viable[0] if viable else ranked_deesc[0]
+
+
+def _resolve_belief_and_coinfection(
+    cards: dict[str, DiseaseCard],
+    posterior: PosteriorSummary,
+) -> tuple[tuple[str, ...], np.ndarray, list[tuple[str, str, float]], dict[str, float] | None]:
+    """`PosteriorSummary` から生存疾患リスト・限界存在重み・重複感染ペア重みを抽出する
+    （単体テストで `posterior.disease_post` が手動上書きされた場合も完全互換）。
+    """
+    in_deck_full = {d: float(p) for d, p in posterior.full_belief_with_unknown.items() if d in cards}
+    sum_in_full = sum(in_deck_full.values())
+    manual_override = False
+    if sum_in_full > 1e-9:
+        for d, p_post in posterior.disease_post.items():
+            if d in in_deck_full and abs(float(p_post) - in_deck_full[d] / sum_in_full) > 1e-2:
+                manual_override = True
+                break
+
+    marg = getattr(posterior, "marginal_disease_presence", None)
+    coinf_raw = getattr(posterior, "coinfection_post", None) or {}
+    prim_plus_coinf = getattr(posterior, "primary_Plus_coinfection_belief", None) or {}
+    top_hyp = getattr(posterior, "top_hypothesis", "") or ""
+
+    coinf_pairs: list[tuple[str, str, float]] = []
+    if not manual_override and coinf_raw:
+        source_map = prim_plus_coinf if prim_plus_coinf else coinf_raw
+        # オッカムの剃刀：重複感染ペアが単一疾患仮説を上回って top_hypothesis または coinfection_identified となった場合のみ多病重畳モードを有効化
+        if ("+" in top_hyp) or (getattr(posterior, "verdict", "") == "coinfection_identified"):
+            for k, prob in sorted(source_map.items(), key=lambda kv: -float(kv[1])):
+                if "+" in k and float(prob) >= 0.10:
+                    parts = k.split("+")
+                    if len(parts) == 2 and parts[0] in cards and parts[1] in cards:
+                        coinf_pairs.append((parts[0], parts[1], float(prob)))
+
+    if not manual_override and marg and coinf_pairs:
+        presence_map = {d: float(marg.get(d, 0.0)) for d in cards}
+    else:
+        presence_map = {d: float(posterior.disease_post.get(d, 0.0)) for d in cards}
+
+    active_set = {d for d, p in presence_map.items() if p >= 0.005}
+    for da, db, _ in coinf_pairs:
+        active_set.add(da)
+        active_set.add(db)
+
+    if not active_set:
+        top_d = max(presence_map, key=presence_map.get)
+        active_dids = (top_d,)
+    else:
+        active_dids = tuple(sorted(active_set, key=lambda d: (-presence_map.get(d, 0.0), d)))
+
+    raw_w = np.asarray([max(presence_map.get(d, 0.0), 1e-6) for d in active_dids], dtype=np.float64)
+    belief_w = raw_w / np.sum(raw_w)
+
+    single_hyp_weights: dict[str, float] | None = None
+    if coinf_pairs and prim_plus_coinf:
+        single_hyp_weights = {d: float(prim_plus_coinf.get(d, 0.0)) for d in active_dids}
+
+    return active_dids, belief_w, coinf_pairs, single_hyp_weights
+
+
+def evaluate_actions_poker(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    posterior: PosteriorSummary,
+    dt_h: float = DEFAULT_DT_H,
+) -> PokerDecisionReport:
+    """拿着当前整手疾病后验分布（含多病叠加假说），往后推演 72 小时评估每个候选出牌策略与给药前活菌培养顺序。"""
+    now_h = patient.current_time_h()
+    strategies = _build_candidate_strategies(cards, patient, posterior=posterior)
+    proc_target_map = _derive_procedure_anatomical_targets(cards)
+
+    active_dids, belief_w, coinf_pairs, single_hyp_weights = _resolve_belief_and_coinfection(cards, posterior)
+
+    t_grid_h, dt_eff = build_adaptive_time_grid(cards, patient, base_dt_h=dt_h, horizon_extra_h=HORIZON_H)
+    t_begin = float(t_grid_h[0])
+    idx_now = int(np.clip(round((now_h - t_begin) / dt_eff), 0, len(t_grid_h) - 1))
+    idx_48h = int(np.clip(round((now_h + 48.0 - t_begin) / dt_eff), 0, len(t_grid_h) - 1))
+
+    n_d = len(active_dids)
+    n_s = len(strategies)
+    burden_mat = np.zeros((n_d, n_s), dtype=np.float64)
+    redline_mat = np.zeros((n_d, n_s), dtype=np.float64)
+    burden_confirmed_mat = np.zeros((n_d, n_s), dtype=np.float64)
+    redline_confirmed_mat = np.zeros((n_d, n_s), dtype=np.float64)
+    p_work_mat = np.zeros((n_d, n_s), dtype=np.float64)
+    loss_uncontrolled_by_d = np.zeros(n_d, dtype=np.float64)
+    min_abx_controlled_loss_by_d = np.zeros(n_d, dtype=np.float64)
+
+    need_map_channels = bool(coinf_pairs)
+    u_wait_map: dict[str, np.ndarray] = {}
+    u_eff_map: dict[tuple[str, int], np.ndarray] = {}
+
+    for d_idx, did in enumerate(active_dids):
+        card = cards[did]
+        fit = posterior.fits[did]
+        grid_w = np.exp(fit.log_post_grid)
+        grid_w /= np.sum(grid_w)
+
+        # 基线（不加新动作）
+        u_wait, _ = compute_card_channels_batch(card, patient, fit.grid, t_grid_h)
+        b_wait, r_wait = _organ_burden_and_redline(u_wait, idx_now, idx_48h)
+        ew_burden_wait = float(np.sum(grid_w * b_wait))
+        ew_red_wait = float(np.sum(grid_w * r_wait))
+        uncontrolled_phys = ew_burden_wait + REDLINE_PENALTY_WEIGHT * ew_red_wait
+        loss_uncontrolled_by_d[d_idx] = uncontrolled_phys
+        best_abx_phys = uncontrolled_phys
+
+        if need_map_channels:
+            m_idx = fit.map_index
+            u_wait_map[did] = u_wait[m_idx : m_idx + 1]
+
+        is_bact_card = bool(getattr(card, "pathogen_distribution", None))
+        has_active_effective_abx = any(
+            act.action_id in SYSTEMIC_ANTIMICROBIAL_ACTIONS
+            and float(fit.action_efficacy_post.get(act.action_id, 0.80)) >= 0.40
+            for act in patient.actions
+        )
+        has_failed_24h_abx = any(
+            act.action_id in SYSTEMIC_ANTIMICROBIAL_ACTIONS
+            and (now_h - act.t_h) >= 20.0
+            and float(fit.action_efficacy_post.get(act.action_id, 1.0)) < 0.25
+            for act in patient.actions
+        )
+        card_has_drainage = any(
+            aid in V6_ACTIONS and V6_ACTIONS[aid].is_invasive and eff.residual_drive < 0.50
+            for aid, eff in card.action_effects.items()
+        )
+        already_drained = any(
+            act.action_id in V6_ACTIONS and V6_ACTIONS[act.action_id].is_invasive for act in patient.actions
+        )
+        single_eff_cache: dict[str, tuple[float, float]] = {}
+
+        def _eff_p_for_action(aid: str, confirmed_anat: bool = False) -> float:
+            p_raw = card.action_effects[aid].p_effective
+            if confirmed_anat or aid not in V6_ACTIONS or not V6_ACTIONS[aid].is_invasive:
+                return p_raw
+            eta = _procedure_anatomical_availability(
+                aid,
+                card,
+                patient,
+                proc_target_map,
+                all_cards=cards,
+                fit_gain_vs_healthy=getattr(fit, "item_gain_vs_healthy", None),
+            )
+            return p_raw * eta
+
+        for s_idx, strat in enumerate(strategies):
+            if not strat.action_ids:
+                burden_mat[d_idx, s_idx] = ew_burden_wait
+                redline_mat[d_idx, s_idx] = ew_red_wait
+                burden_confirmed_mat[d_idx, s_idx] = ew_burden_wait
+                redline_confirmed_mat[d_idx, s_idx] = ew_red_wait
+                if need_map_channels:
+                    u_eff_map[(did, s_idx)] = u_wait_map[did]
+                continue
+
+            # 统计该策略中对本疾病真正有作用的动作；按各自 p_effective（及机械引流解剖靶点因果系数 η）加权生效 vs 未生效分支
+            rel_aids = [aid for aid in strat.action_ids if aid in card.action_effects and card.action_effects[aid].residual_drive < 0.999]
+            if not rel_aids:
+                burden_mat[d_idx, s_idx] = ew_burden_wait
+                redline_mat[d_idx, s_idx] = ew_red_wait
+                burden_confirmed_mat[d_idx, s_idx] = ew_burden_wait
+                redline_confirmed_mat[d_idx, s_idx] = ew_red_wait
+                if need_map_channels:
+                    u_eff_map[(did, s_idx)] = u_wait_map[did]
+                continue
+
+            events = tuple(V6ActionEvent(aid, now_h) for aid in rel_aids)
+            u_eff, _ = compute_card_channels_batch(
+                card, patient, fit.grid, t_grid_h, extra_actions=events, extra_actions_effective=True
+            )
+            b_eff, r_eff = _organ_burden_and_redline(u_eff, idx_now, idx_48h)
+            ew_b_eff = float(np.sum(grid_w * b_eff))
+            ew_r_eff = float(np.sum(grid_w * r_eff))
+
+            strat_has_proc = any(V6_ACTIONS[aid].is_invasive for aid in strat.action_ids if aid in V6_ACTIONS)
+            strat_has_abx = any(aid in SYSTEMIC_ANTIMICROBIAL_ACTIONS for aid in strat.action_ids)
+            if is_bact_card and strat_has_proc and (not strat_has_abx) and (not has_active_effective_abx):
+                ew_b_eff = ew_b_eff + 0.42 * max(0.0, ew_burden_wait - ew_b_eff)
+                ew_r_eff = ew_r_eff + 0.38 * max(0.0, ew_red_wait - ew_r_eff)
+            elif (
+                is_bact_card
+                and has_failed_24h_abx
+                and card_has_drainage
+                and (not already_drained)
+                and (not strat_has_proc)
+            ):
+                ew_b_eff = ew_b_eff + 0.52 * max(0.0, ew_burden_wait - ew_b_eff)
+                ew_r_eff = ew_r_eff + 0.45 * max(0.0, ew_red_wait - ew_r_eff)
+
+            if len(strat.action_ids) == 1:
+                single_eff_cache[strat.action_ids[0]] = (ew_b_eff, ew_r_eff)
+                if strat.action_ids[0] in SYSTEMIC_ANTIMICROBIAL_ACTIONS:
+                    best_abx_phys = min(best_abx_phys, ew_b_eff + REDLINE_PENALTY_WEIGHT * ew_r_eff)
+
+            # 抗菌薬＋感染巣ドレナージ併用の場合は独立2分岐（両方奏効 / 片方奏効 / 両方不応）を厳密評価
+            if len(rel_aids) == 2 and strat_has_proc and strat_has_abx:
+                a1, a2 = rel_aids[0], rel_aids[1]
+                b1, r1 = single_eff_cache.get(a1, (ew_burden_wait, ew_red_wait))
+                b2, r2 = single_eff_cache.get(a2, (ew_burden_wait, ew_red_wait))
+                for is_conf, b_target, r_target in (
+                    (False, burden_mat, redline_mat),
+                    (True, burden_confirmed_mat, redline_confirmed_mat),
+                ):
+                    p1 = _eff_p_for_action(a1, confirmed_anat=is_conf)
+                    p2 = _eff_p_for_action(a2, confirmed_anat=is_conf)
+                    if not is_conf:
+                        p_work_mat[d_idx, s_idx] = 1.0 - (1.0 - p1) * (1.0 - p2)
+                    b_target[d_idx, s_idx] = (
+                        p1 * p2 * ew_b_eff
+                        + p1 * (1.0 - p2) * b1
+                        + (1.0 - p1) * p2 * b2
+                        + (1.0 - p1) * (1.0 - p2) * ew_burden_wait
+                    )
+                    r_target[d_idx, s_idx] = (
+                        p1 * p2 * ew_r_eff
+                        + p1 * (1.0 - p2) * r1
+                        + (1.0 - p1) * p2 * r2
+                        + (1.0 - p1) * (1.0 - p2) * ew_red_wait
+                    )
+            else:
+                best_aid = rel_aids[0] if len(rel_aids) == 1 else min(rel_aids, key=lambda a: card.action_effects[a].residual_drive)
+                p_work = _eff_p_for_action(best_aid, confirmed_anat=False)
+                p_work_conf = _eff_p_for_action(best_aid, confirmed_anat=True)
+
+                p_work_mat[d_idx, s_idx] = p_work
+                burden_mat[d_idx, s_idx] = p_work * ew_b_eff + (1.0 - p_work) * ew_burden_wait
+                redline_mat[d_idx, s_idx] = p_work * ew_r_eff + (1.0 - p_work) * ew_red_wait
+                burden_confirmed_mat[d_idx, s_idx] = p_work_conf * ew_b_eff + (1.0 - p_work_conf) * ew_burden_wait
+                redline_confirmed_mat[d_idx, s_idx] = p_work_conf * ew_r_eff + (1.0 - p_work_conf) * ew_red_wait
+            if need_map_channels:
+                m_idx = fit.map_index
+                u_eff_map[(did, s_idx)] = u_eff[m_idx : m_idx + 1]
+
+        min_abx_controlled_loss_by_d[d_idx] = best_abx_phys
+
+    harm_vec = np.asarray([s.harm_cost for s in strategies], dtype=np.float64)
+    # 单病×单策略的完整损失矩阵（含动作自身创伤代价），供 EVOI 一步矩阵乘复用！
+    card_loss_matrix = burden_mat + REDLINE_PENALTY_WEIGHT * redline_mat + harm_vec[None, :]  # (D, S)
+    card_loss_confirmed = burden_confirmed_mat + REDLINE_PENALTY_WEIGHT * redline_confirmed_mat + harm_vec[None, :]
+
+    did_to_idx = {d: i for i, d in enumerate(active_dids)}
+
+    # 若存在活跃的多病叠加假说（如 bacterial_pneumonia+viral_pneumonia），用真实的通道相加 u_a + u_b 计算合并生理负荷与 48h 红线
+    pair_burden_mat: np.ndarray | None = None
+    pair_redline_mat: np.ndarray | None = None
+    norm_single_w: np.ndarray | None = None
+    norm_pair_w: np.ndarray | None = None
+    if coinf_pairs and single_hyp_weights is not None:
+        s_vec = np.asarray([single_hyp_weights.get(d, 0.0) for d in active_dids], dtype=np.float64)
+        p_vec = np.asarray([pw for _, _, pw in coinf_pairs], dtype=np.float64)
+        tot_hyp = float(np.sum(s_vec) + np.sum(p_vec))
+        if tot_hyp > 1e-9:
+            norm_single_w = s_vec / tot_hyp
+            norm_pair_w = p_vec / tot_hyp
+            n_p = len(coinf_pairs)
+            pair_burden_mat = np.zeros((n_p, n_s), dtype=np.float64)
+            pair_redline_mat = np.zeros((n_p, n_s), dtype=np.float64)
+            for p_idx, (da, db, _) in enumerate(coinf_pairs):
+                ia, ib = did_to_idx[da], did_to_idx[db]
+                uw_a, uw_b = u_wait_map[da], u_wait_map[db]
+                for s_idx in range(n_s):
+                    pa, pb = float(p_work_mat[ia, s_idx]), float(p_work_mat[ib, s_idx])
+                    ue_a, ue_b = u_eff_map[(da, s_idx)], u_eff_map[(db, s_idx)]
+                    u_4 = np.clip(
+                        np.concatenate(
+                            (ue_a + ue_b, ue_a + uw_b, uw_a + ue_b, uw_a + uw_b),
+                            axis=0,
+                        ),
+                        0.0,
+                        3.0,
+                    )
+                    b_4, r_4 = _organ_burden_and_redline(u_4, idx_now, idx_48h)
+                    branch_probs = np.asarray(
+                        (pa * pb, pa * (1.0 - pb), (1.0 - pa) * pb, (1.0 - pa) * (1.0 - pb)),
+                        dtype=np.float64,
+                    )
+                    pair_burden_mat[p_idx, s_idx] = float(np.sum(branch_probs * b_4))
+                    pair_redline_mat[p_idx, s_idx] = float(np.sum(branch_probs * r_4))
+
+    evals: list[ActionEvaluation] = []
+    for s_idx, strat in enumerate(strategies):
+        if pair_burden_mat is not None and pair_redline_mat is not None and norm_single_w is not None and norm_pair_w is not None:
+            exp_b = float(np.sum(norm_single_w * burden_mat[:, s_idx]) + np.sum(norm_pair_w * pair_burden_mat[:, s_idx]))
+            exp_r = float(np.sum(norm_single_w * redline_mat[:, s_idx]) + np.sum(norm_pair_w * pair_redline_mat[:, s_idx]))
+            tot_l = exp_b + REDLINE_PENALTY_WEIGHT * exp_r + strat.harm_cost
+        else:
+            exp_b = float(np.sum(belief_w * burden_mat[:, s_idx]))
+            exp_r = float(np.sum(belief_w * redline_mat[:, s_idx]))
+            tot_l = float(np.sum(belief_w * card_loss_matrix[:, s_idx]))
+        by_d = {d: round(float(card_loss_matrix[i, s_idx]), 3) for i, d in enumerate(active_dids)}
+        if pair_burden_mat is not None and pair_redline_mat is not None:
+            for p_idx, (da, db, _) in enumerate(coinf_pairs):
+                pl = float(pair_burden_mat[p_idx, s_idx] + REDLINE_PENALTY_WEIGHT * pair_redline_mat[p_idx, s_idx] + strat.harm_cost)
+                by_d[f"{da}+{db}"] = round(pl, 3)
+        evals.append(
+            ActionEvaluation(
+                strategy_id=strat.strategy_id,
+                label_ja=strat.label_ja,
+                label_en=strat.label_en,
+                total_loss_72h=round(tot_l, 4),
+                expected_organ_burden_72h=round(exp_b, 4),
+                p_redline_danger_48h=round(exp_r, 4),
+                harm_cost=strat.harm_cost,
+                loss_by_disease=by_d,
+            )
+        )
+
+    wait_loss = evals[0].total_loss_72h
+    ranked = tuple(sorted(evals, key=lambda e: e.total_loss_72h))
+    best_eval = ranked[0]
+    best_strat = next(s for s in strategies if s.strategy_id == best_eval.strategy_id)
+    best_s_idx = next(i for i, s in enumerate(strategies) if s.strategy_id == best_eval.strategy_id)
+    gain_vs_wait = round(wait_loss - best_eval.total_loss_72h, 4)
+
+    if posterior.verdict == "expand_list":
+        _, cx_evoi = _evaluate_two_stage_culture_pomdp(
+            cards,
+            patient,
+            posterior,
+            None,
+            active_dids,
+            belief_w,
+            loss_uncontrolled_by_d,
+            min_abx_controlled_loss_by_d,
+            np.zeros(n_d, dtype=np.float64),
+            coinf_pairs=coinf_pairs,
+            single_hyp_weights=single_hyp_weights,
+        )
+        return PokerDecisionReport(
+            status="abstain_expand_list",
+            recommended_strategy=None,
+            ranked_strategies=ranked,
+            expected_gain_vs_wait=gain_vs_wait,
+            rationale_cn="当前名单内疾病均不能合理解释全部异常所见（expand_list），拒绝按名单内假设拍板特异性治疗，请先扩展鉴别名单。",
+            card_loss_matrix=card_loss_matrix,
+            active_disease_ids=active_dids,
+            active_belief_weights=belief_w,
+            pre_action_specimens=(),
+            culture_evoi_48h=cx_evoi,
+            clinical_sequence_ja_en=_format_clinical_sequence_ja_en("abstain_expand_list", None, ()),
+            card_loss_matrix_confirmed_anat=card_loss_confirmed,
+            procedure_anatomical_targets=proc_target_map,
+        )
+
+    if best_strat.strategy_id == "wait_and_observe" or gain_vs_wait <= 0.03:
+        wait_strat = strategies[0]
+        pre_specs, cx_evoi = _evaluate_two_stage_culture_pomdp(
+            cards,
+            patient,
+            posterior,
+            wait_strat,
+            active_dids,
+            belief_w,
+            loss_uncontrolled_by_d,
+            min_abx_controlled_loss_by_d,
+            p_work_mat[:, 0],
+            coinf_pairs=coinf_pairs,
+            single_hyp_weights=single_hyp_weights,
+        )
+        return PokerDecisionReport(
+            status="watchful_waiting",
+            recommended_strategy=wait_strat,
+            ranked_strategies=ranked,
+            expected_gain_vs_wait=0.0,
+            rationale_cn="整手底牌推演 72 小时：任何新增干预的预期获益均不足以抵消其创伤/副作用代价，建议严密观察或先做高价值检查。",
+            card_loss_matrix=card_loss_matrix,
+            active_disease_ids=active_dids,
+            active_belief_weights=belief_w,
+            pre_action_specimens=pre_specs,
+            culture_evoi_48h=cx_evoi,
+            clinical_sequence_ja_en=_format_clinical_sequence_ja_en("watchful_waiting", wait_strat, pre_specs),
+            card_loss_matrix_confirmed_anat=card_loss_confirmed,
+            procedure_anatomical_targets=proc_target_map,
+        )
+
+    # 細菌感染症かつ抗菌薬（または細菌感染巣ドレナージ）が推奨される場合、具名抗菌薬レジメンと 48h De-escalation プレビューを導出
+    bact_belief_mass = sum(
+        float(belief_w[i]) for i, d in enumerate(active_dids) if getattr(cards[d], "pathogen_distribution", None)
+    )
+    wants_antimicrobial_regimen = (
+        bact_belief_mass >= 0.20
+        and (
+            any(aid in SYSTEMIC_ANTIMICROBIAL_ACTIONS for aid in best_strat.action_ids)
+            or any(aid in SOURCE_CONTROL_PROCEDURES for aid in best_strat.action_ids)
+        )
+    )
+    ranked_regs: tuple[RegimenEvaluation, ...] = ()
+    rec_reg: RegimenEvaluation | None = None
+    deesc_prev: RegimenEvaluation | None = None
+    if wants_antimicrobial_regimen:
+        strat_procs = tuple(aid for aid in best_strat.action_ids if aid in SOURCE_CONTROL_PROCEDURES)
+        ranked_regs = evaluate_antimicrobial_regimens_poker(
+            cards,
+            patient,
+            posterior,
+            dt_h=dt_h,
+            include_procedures=bool(strat_procs),
+            allowed_procedures=strat_procs,
+        )
+        if ranked_regs:
+            # best_strat の薬理クラス構造（単系統 vs 定型＋非定型2系統）およびドレナージ併用に整合する具名分子レジメンを最優先で具現化
+            strat_specific_abx = frozenset(
+                aid
+                for aid in best_strat.action_ids
+                if aid in ("start_betalactam_antibiotics", "start_atypical_coverage")
+            )
+            if strat_specific_abx == frozenset(("start_betalactam_antibiotics", "start_atypical_coverage")):
+                matching = [
+                    r
+                    for r in ranked_regs
+                    if r.companion_action_ids == strat_procs
+                    and r.parent_strategy_id == "start_betalactam_antibiotics+start_atypical_coverage"
+                ]
+            elif strat_specific_abx == frozenset(("start_atypical_coverage",)):
+                matching = [
+                    r
+                    for r in ranked_regs
+                    if r.companion_action_ids == strat_procs
+                    and r.parent_strategy_id == "start_atypical_coverage"
+                    and len(r.agent_ids) == 1
+                ]
+            elif strat_specific_abx == frozenset(("start_betalactam_antibiotics",)):
+                matching = [
+                    r
+                    for r in ranked_regs
+                    if r.companion_action_ids == strat_procs
+                    and len(r.agent_ids) == 1
+                    and ANTIMICROBIAL_AGENTS[r.agent_ids[0]].parent_action_id == "start_betalactam_antibiotics"
+                ]
+            else:
+                matching = [
+                    r
+                    for r in ranked_regs
+                    if r.companion_action_ids == strat_procs and len(r.agent_ids) == 1
+                ]
+            if not matching and strat_procs:
+                matching = [r for r in ranked_regs if r.companion_action_ids == strat_procs]
+            rec_reg = matching[0] if matching else ranked_regs[0]
+            deesc_prev = recommend_culture_guided_regimen(
+                cards, patient, posterior, pan_susceptible_isolated=True, dt_h=dt_h
+            )
+
+    reg_has_abx = bool(rec_reg is not None and rec_reg.agent_ids)
+    reg_abx_harm = (
+        sum(ANTIMICROBIAL_AGENTS[ag].stewardship_harm for ag in rec_reg.agent_ids if ag in ANTIMICROBIAL_AGENTS)
+        if rec_reg is not None
+        else 0.0
+    )
+
+    pre_specs, cx_evoi = _evaluate_two_stage_culture_pomdp(
+        cards,
+        patient,
+        posterior,
+        best_strat,
+        active_dids,
+        belief_w,
+        loss_uncontrolled_by_d,
+        min_abx_controlled_loss_by_d,
+        p_work_mat[:, best_s_idx],
+        coinf_pairs=coinf_pairs,
+        single_hyp_weights=single_hyp_weights,
+        extra_regimen_has_abx=reg_has_abx,
+        extra_regimen_abx_harm=reg_abx_harm,
+    )
+    seq_str = _format_clinical_sequence_ja_en("recommend_action", best_strat, pre_specs, recommended_regimen=rec_reg)
+    reg_note = (
+        f"；具名抗菌薬創発：{rec_reg.label_ja} / {rec_reg.label_en}（想定菌カバー率 {rec_reg.expected_microbial_coverage:.1%}）"
+        if rec_reg is not None
+        else ""
+    )
+    cx_note = (
+        f"；2段階(0h->48h)活菌殺菌モデルにより給薬前検体採取を先行（{seq_str}）"
+        if pre_specs
+        else ""
+    )
+    return PokerDecisionReport(
+        status="recommend_action",
+        recommended_strategy=best_strat,
+        ranked_strategies=ranked,
+        expected_gain_vs_wait=gain_vs_wait,
+        rationale_cn=(
+            f"整手底牌 72h 推演最优出牌：{best_strat.label_ja} / {best_strat.label_en}"
+            f"（48h 危重红线风险 {evals[0].p_redline_danger_48h:.0%} -> {best_eval.p_redline_danger_48h:.0%}，"
+            f"扣除动作代价后净期望损失下降 {gain_vs_wait:.2f}）{reg_note}{cx_note}。"
+        ),
+        card_loss_matrix=card_loss_matrix,
+        active_disease_ids=active_dids,
+        active_belief_weights=belief_w,
+        pre_action_specimens=pre_specs,
+        culture_evoi_48h=cx_evoi,
+        clinical_sequence_ja_en=seq_str,
+        recommended_regimen=rec_reg,
+        ranked_regimens=ranked_regs,
+        deescalation_preview_48h=deesc_prev,
+        card_loss_matrix_confirmed_anat=card_loss_confirmed,
+        procedure_anatomical_targets=proc_target_map,
+    )
+
+
+def _shannon_entropy(w: np.ndarray) -> float:
+    p = w[w > 1e-12]
+    return float(-np.sum(p * np.log(p)))
+
+
+def rank_next_tests_poker(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    posterior: PosteriorSummary,
+    decision: PokerDecisionReport,
+    vocab: Vocab,
+    top_k: int = 8,
+) -> list[TestEVOI]:
+    """按打牌 AI 的【出牌改变价值 EVOI】排序下一项检查，并同时报告传统香农熵减作对比。"""
+    active_dids = decision.active_disease_ids
+    b = decision.active_belief_weights  # (D,)
+    loss_mat = decision.card_loss_matrix  # (D, S)
+    n_d, n_s = loss_mat.shape
+
+    if n_s == 0 or n_d == 0:
+        return []
+
+    # 找回原始策略顺序以对应 loss_mat 的列索引
+    strategies = _build_candidate_strategies(cards, patient, posterior=posterior)
+    loss_mat_conf = (
+        decision.card_loss_matrix_confirmed_anat
+        if decision.card_loss_matrix_confirmed_anat is not None
+        else loss_mat
+    )
+    proc_target_map = decision.procedure_anatomical_targets or _derive_procedure_anatomical_targets(cards, vocab)
+    strat_idx_by_id = {s.strategy_id: idx for idx, s in enumerate(strategies)}
+
+    cur_expected_losses = b @ loss_mat  # (S,)
+    cur_best_s = int(np.argmin(cur_expected_losses))
+    cur_min_loss = float(cur_expected_losses[cur_best_s])
+    ent_now = _shannon_entropy(b)
+
+    now_h = patient.current_time_h()
+    already_observed_binary = {
+        o.item_id
+        for o in patient.observations
+        if o.t_h <= now_h + 1e-9 and o.item_id in vocab.items and vocab.items[o.item_id].kind == "binary" and o.value is not None
+    }
+    recently_observed_cont = {
+        o.item_id
+        for o in patient.observations
+        if o.item_id in vocab.items
+        and vocab.items[o.item_id].kind == "continuous"
+        and abs(o.t_h - now_h) <= 6.0
+    }
+
+    # 若单一叶假说尚未获迅速病原学确认而占优 (>= 0.90)，在二值病原/局灶检查评估中保留同父组兄弟亚型的症候群重叠先验容量，
+    # 使能翻转窄谱单药 vs 双覆盖的病因学确认检查（如 レジオネラ尿中抗原 / legionella_urinary_antigen）从纯贝叶斯期望损失中自然涌现正 EVOI。
+    has_rapid_confirm = any(
+        o.item_id in vocab.items
+        and vocab.items[o.item_id].category == "microbiology_rapid"
+        and (o.value or 0.0) >= 0.5
+        for o in patient.observations
+    )
+    eval_dids = list(active_dids)
+    eval_b = b.copy()
+    eval_loss_mat = loss_mat
+    eval_loss_conf = loss_mat_conf
+    if not has_rapid_confirm and float(np.max(b)) >= 0.90:
+        top_active_d = active_dids[int(np.argmax(b))]
+        top_pg = cards[top_active_d].parent_group
+        siblings = [d for d in sorted(cards.keys()) if cards[d].parent_group == top_pg and d not in eval_dids]
+        if siblings:
+            # 为被剪枝的同父组兄弟卡构造轻量级策略损失近似（基于其 action_effects 残余驱动下降比例缩放）
+            sib_rows: list[np.ndarray] = []
+            ref_wait = float(loss_mat[int(np.argmax(b)), 0])
+            for sd in siblings:
+                sc = cards[sd]
+                row = np.empty(n_s, dtype=np.float64)
+                for s_i, st in enumerate(strategies):
+                    if not st.action_ids:
+                        row[s_i] = ref_wait
+                        continue
+                    rel = [sc.action_effects[a] for a in st.action_ids if a in sc.action_effects and sc.action_effects[a].residual_drive < 0.999]
+                    if not rel:
+                        row[s_i] = ref_wait + st.harm_cost
+                    else:
+                        best_e = min(rel, key=lambda e: e.residual_drive)
+                        relieved_frac = best_e.p_effective * (1.0 - best_e.residual_drive)
+                        row[s_i] = ref_wait * (1.0 - 0.82 * relieved_frac) + st.harm_cost
+                sib_rows.append(row)
+            eval_dids.extend(siblings)
+            sib_w = np.full(len(siblings), 0.045, dtype=np.float64)
+            eval_b = np.concatenate([b * (1.0 - float(np.sum(sib_w))), sib_w])
+            eval_b /= np.sum(eval_b)
+            sib_mat = np.stack(sib_rows, axis=0)
+            eval_loss_mat = np.concatenate([loss_mat, sib_mat], axis=0)
+            eval_loss_conf = np.concatenate([loss_mat_conf, sib_mat], axis=0)
+
+    n_eval_d = len(eval_dids)
+    ent_eval_now = _shannon_entropy(eval_b)
+    cur_eval_losses = eval_b @ eval_loss_mat
+    cur_eval_best_s = int(np.argmin(cur_eval_losses))
+    cur_eval_min_loss = float(cur_eval_losses[cur_eval_best_s])
+
+    # 计算当前患者后验推断的 6 条上游生理通道期望活性（供全牌堆 + open_world 通道匹配病原检验评估，零 has_liver_injury 硬编码）
+    assay_target_channels = load_assay_target_channels()
+    bar_u: dict[str, float] = {ch: 0.0 for ch in CHANNELS}
+    for d_i, did in enumerate(active_dids):
+        c_box = cards[did].mechanism_box
+        if c_box is not None:
+            mx = c_box.max_channel_drives()
+            for ch, val in mx.items():
+                bar_u[ch] = bar_u.get(ch, 0.0) + float(b[d_i]) * float(val)
+
+    # 只推荐真正可即时开单/可查体的客观检查（影像、尿定性・尿沈渣、迅速抗原/PCR、髄液、身体診察所見）
+    ORDERABLE_BINARY_CATS = {
+        "microbiology_rapid",
+        "microbiology_presentation",
+        "urinalysis",
+        "imaging",
+        "csf",
+        "other_fluid",
+        "neuro",
+        "physical",
+        "physical_exam",
+        "sign",
+        "immunology",
+    }
+    candidate_binaries: set[str] = set()
+    for d in eval_dids:
+        for item_id in cards[d].focal_readouts:
+            if (
+                item_id not in already_observed_binary
+                and item_id not in DELAYED_CULTURE_ITEM_IDS
+                and vocab.items[item_id].kind == "binary"
+                and vocab.items[item_id].category in ORDERABLE_BINARY_CATS
+            ):
+                candidate_binaries.add(item_id)
+
+    for item_id, it in vocab.items.items():
+        if it.category == "microbiology_rapid" and item_id not in already_observed_binary:
+            candidate_binaries.add(item_id)
+
+    results: list[TestEVOI] = []
+    p_unk_now = max(float(posterior.full_belief_with_unknown.get("__unknown__", 0.05)), 0.03)
+
+    def _loss_mat_when_proc_ruled_out(base_mat: np.ndarray, ruled_out_procs: set[str]) -> np.ndarray:
+        """当解剖影像检验回报阴性（= 0）排除了对应机械梗阻/病灶时，任何包含该侵入操作的策略其机械解除收益归零（但仍付创伤 harm_cost）。"""
+        adj = base_mat.copy()
+        for s_i, st in enumerate(strategies):
+            if not any(p in ruled_out_procs for p in st.action_ids):
+                continue
+            rem_aids = tuple(a for a in st.action_ids if a not in ruled_out_procs)
+            if not rem_aids:
+                adj[:, s_i] = base_mat[:, 0] + st.harm_cost
+            elif len(rem_aids) == 1 and rem_aids[0] in strat_idx_by_id:
+                rem_idx = strat_idx_by_id[rem_aids[0]]
+                extra_harm = st.harm_cost - strategies[rem_idx].harm_cost
+                adj[:, s_i] = base_mat[:, rem_idx] + extra_harm
+        return adj
+
+    # 1. 局灶查体 / 影像 / 迅速抗原・PCR 等二值检查（全牌堆 + open_world 统一贝叶斯期望损失下降）
+    for item_id in sorted(candidate_binaries):
+        it = vocab.items[item_id]
+        p0 = min(max(float(it.healthy_prevalence or 0.01), 0.003), 0.50)
+        max_all_cards_p = max(
+            (
+                float(c.focal_readouts[item_id].p_present)
+                for c in cards.values()
+                if item_id in c.focal_readouts and c.focal_readouts[item_id].p_present is not None
+            ),
+            default=p0,
+        )
+
+        p_pos_given_d = np.empty(n_eval_d, dtype=np.float64)
+        for i, d in enumerate(eval_dids):
+            fr = cards[d].focal_readouts.get(item_id)
+            p_raw = float(fr.p_present) if (fr is not None and fr.p_present is not None) else p0
+            p_pos_given_d[i] = 0.96 * p_raw + 0.04 * min(max(p0, 0.18), 0.50)
+
+        span_in_eval = float(np.max(p_pos_given_d) - np.min(p_pos_given_d)) if n_eval_d > 1 else 0.0
+
+        # 全牌堆外病原学检验（全 10 张卡均未声称该病原，由 orderable_assays.json 的 target_channels 与当前患者激活生理通道纯贝叶斯耦合）
+        if max_all_cards_p < 0.05 and item_id in assay_target_channels:
+            t_chs = assay_target_channels[item_id]
+            ch_drive = max((bar_u.get(ch, 0.0) for ch in t_chs), default=0.0)
+            if ch_drive < 0.35:
+                continue
+            w_out = min(max(p_unk_now, 0.18 * min(ch_drive / 0.85, 1.15)), 0.55)
+            p_pos_unk = min(0.86 * min(ch_drive / 0.80, 1.0), 0.88)
+            p_pos = w_out * p_pos_unk + (1.0 - w_out) * float(np.sum(eval_b * p_pos_given_d))
+            p_flip = p_pos if cur_best_s != 0 else 0.0
+            misdirected_tx_loss = max(float(eval_loss_mat[:, 0].mean() - cur_eval_min_loss), 0.18) * 0.38
+            evoi = round(p_flip * misdirected_tx_loss, 4)
+            ig = round(w_out * 0.45, 4)
+            results.append(
+                TestEVOI(
+                    item_id=item_id,
+                    name_ja=it.name_ja,
+                    name_en=it.name_en,
+                    evoi=evoi,
+                    p_action_flip=round(p_flip, 4),
+                    info_gain_nats=ig,
+                    action_if_positive_or_high="abstain_expand_list",
+                    action_if_negative_or_low=strategies[cur_best_s].strategy_id,
+                )
+            )
+            continue
+
+        if span_in_eval < 0.10:
+            continue
+
+        p_pos = float(np.sum(eval_b * p_pos_given_d))
+        p_neg = 1.0 - p_pos
+        if p_pos <= 1e-6 or p_neg <= 1e-6:
+            continue
+
+        b_pos = (eval_b * p_pos_given_d) / p_pos
+        b_neg = (eval_b * (1.0 - p_pos_given_d)) / p_neg
+
+        coupled_procs = {pid for pid, tgts in proc_target_map.items() if item_id in tgts}
+        if coupled_procs:
+            mat_pos = eval_loss_conf
+            mat_neg = _loss_mat_when_proc_ruled_out(eval_loss_mat, coupled_procs)
+        else:
+            mat_pos = eval_loss_mat
+            mat_neg = eval_loss_mat
+
+        losses_pos = b_pos @ mat_pos
+        losses_neg = b_neg @ mat_neg
+        best_s_pos = int(np.argmin(losses_pos))
+        best_s_neg = int(np.argmin(losses_neg))
+
+        # 评估做该检查前当前最优策略在 (pos, neg) 真实分支下的基准损失，确保因果耦合下 EVOI >= 0 严格成立
+        cur_loss_under_branches = (
+            p_pos * float(losses_pos[cur_eval_best_s]) + p_neg * float(losses_neg[cur_eval_best_s])
+        )
+        post_expected_min_loss = p_pos * float(losses_pos[best_s_pos]) + p_neg * float(losses_neg[best_s_neg])
+        evoi = max(0.0, cur_loss_under_branches - post_expected_min_loss)
+        p_flip = (p_pos if best_s_pos != cur_eval_best_s else 0.0) + (p_neg if best_s_neg != cur_eval_best_s else 0.0)
+        ent_after = p_pos * _shannon_entropy(b_pos) + p_neg * _shannon_entropy(b_neg)
+        ig = max(0.0, ent_eval_now - ent_after)
+        if evoi <= 1e-6 and ig < 0.015:
+            continue
+
+        results.append(
+            TestEVOI(
+                item_id=item_id,
+                name_ja=it.name_ja,
+                name_en=it.name_en,
+                evoi=round(evoi, 4),
+                p_action_flip=round(p_flip, 4),
+                info_gain_nats=round(ig, 4),
+                action_if_positive_or_high=strategies[best_s_pos].strategy_id,
+                action_if_negative_or_low=strategies[best_s_neg].strategy_id,
+            )
+        )
+
+    # 2. 核心快速连续化验（当天未查的床旁/急诊指标：含尿沈渣白血球 urine_wbc_per_hpf、プロカルシトニン serum_procalcitonin 等）
+    key_rapid_labs = (
+        "urine_wbc_per_hpf",
+        "serum_procalcitonin",
+        "serum_crp",
+        "white_blood_cell_count",
+        "serum_alt",
+        "serum_alkaline_phosphatase",
+        "serum_bilirubin_total",
+        "serum_lactate",
+        "oxygen_saturation",
+    )
+    # 5 点高斯分位数近似连续抽样计算 EVOI
+    z_nodes = np.asarray([-1.65, -0.75, 0.0, 0.75, 1.65], dtype=np.float64)
+    z_weights = np.asarray([0.10, 0.24, 0.32, 0.24, 0.10], dtype=np.float64)
+
+    t_probe, _ = build_adaptive_time_grid(cards, patient, base_dt_h=DEFAULT_DT_H)
+    unobs_labs = tuple(k for k in key_rapid_labs if k not in recently_observed_cont and k in vocab.items)
+    if unobs_labs:
+        from .fast_kernel import simulate_card_batch
+
+        mu_by_lab_d: dict[str, np.ndarray] = {k: np.zeros(n_d) for k in unobs_labs}
+        sig_by_lab_d: dict[str, np.ndarray] = {k: np.zeros(n_d) for k in unobs_labs}
+        fa_by_lab_d: dict[str, np.ndarray] = {k: np.ones(n_d) for k in unobs_labs}
+
+        for i, d in enumerate(active_dids):
+            card = cards[d]
+            fit = posterior.fits[d]
+            gw = np.exp(fit.log_post_grid)
+            gw /= np.sum(gw)
+            trajs, _ = simulate_card_batch(card, patient, fit.grid, t_probe, vocab, only_items=unobs_labs)
+            for k in unobs_labs:
+                it = vocab.items[k]
+                h_sig = it.healthy_sigma()
+                vals_now = trajs[k][:, -1]
+                z_vals = np.log(np.maximum(vals_now + it.log_offset, 1e-9)) if it.log_scale else vals_now
+                mu_by_lab_d[k][i] = float(np.sum(gw * z_vals))
+                if k in BATHTUB_SPECS:
+                    sig_by_lab_d[k][i] = max(BATHTUB_SPECS[k].spread_log_or_lin, h_sig)
+                else:
+                    fr = card.focal_readouts.get(k)
+                    if fr is not None and fr.peak_range is not None:
+                        span = abs(it.transform(fr.peak_range.high) - it.transform(fr.peak_range.low))
+                        sig_by_lab_d[k][i] = max(span / 3.0, 1.2 * h_sig)
+                        fa_by_lab_d[k][i] = float(fr.fraction_affected)
+                    else:
+                        sig_by_lab_d[k][i] = max(1.5 * h_sig, 0.35 if it.log_scale else h_sig)
+
+        for k in unobs_labs:
+            it = vocab.items[k]
+            mus = mu_by_lab_d[k]      # (D,)
+            sigs = sig_by_lab_d[k]    # (D,)
+            fas = fa_by_lab_d[k]      # (D,)
+            ref_sig = float(np.min(sigs))
+            if float(np.max(mus) - np.min(mus)) < 0.35 * ref_sig:
+                continue
+
+            # 对每个真实假说 d_true 与每个抽样节点 q 生成假想观测 y = mus[d_true] + sigs[d_true] * z_nodes[q]
+            y_samples = mus[:, None] + sigs[:, None] * z_nodes[None, :]  # (D_true, 5)
+            sample_probs = b[:, None] * z_weights[None, :]               # (D_true, 5)，总和 = 1.0
+
+            # 计算每个假想观测 y 在所有候选疾病 d_cand 下的异方差有界高斯混合似然: shape (D_true, 5, D_cand)
+            h_mid_z = it.healthy_mid_log()
+            h_sig = max(it.healthy_sigma(), 1e-6)
+            s_unk = 2.60 if it.log_scale else max(12.0 * h_sig, 1e-3)
+
+            diff_story = (y_samples[:, :, None] - mus[None, None, :]) / sigs[None, None, :]
+            pdf_story = np.exp(-0.5 * diff_story * diff_story) / sigs[None, None, :]
+            diff_healthy = (y_samples[:, :, None] - h_mid_z) / h_sig
+            pdf_healthy = np.exp(-0.5 * diff_healthy * diff_healthy) / h_sig
+            diff_unk = (y_samples[:, :, None] - h_mid_z) / s_unk
+            pdf_unk = np.exp(-0.5 * diff_unk * diff_unk) / s_unk
+
+            fa_row = fas[None, None, :]
+            pdf_core = fa_row * pdf_story + (1.0 - fa_row) * pdf_healthy
+            lik = 0.95 * pdf_core + 0.05 * pdf_unk + 1e-12
+
+            unnorm_b = lik * b[None, None, :]
+            norm_z = np.sum(unnorm_b, axis=-1, keepdims=True)
+            post_b = unnorm_b / norm_z  # (D_true, 5, D_cand)
+
+            # 一次张量乘得出所有 (D_true, 5) 假想结果下的各策略期望损失: (D_true, 5, S)
+            post_losses = post_b @ loss_mat
+            best_s = np.argmin(post_losses, axis=-1)           # (D_true, 5)
+            min_losses = np.min(post_losses, axis=-1)          # (D_true, 5)
+
+            exp_min_loss = float(np.sum(sample_probs * min_losses))
+            evoi = max(0.0, cur_min_loss - exp_min_loss)
+            p_flip = float(np.sum(sample_probs * (best_s != cur_best_s)))
+
+            # 香农熵期望
+            p_safe = np.maximum(post_b, 1e-12)
+            ents = -np.sum(post_b * np.log(p_safe), axis=-1)
+            ig = max(0.0, ent_now - float(np.sum(sample_probs * ents)))
+            if evoi <= 1e-6 and ig < 0.015:
+                continue
+
+            # 高值端与低值端代表性策略
+            idx_hi_d = int(np.argmax(mus))
+            idx_lo_d = int(np.argmin(mus))
+            y_hi = float(mus[idx_hi_d] + 0.5 * sigs[idx_hi_d])
+            y_lo = float(mus[idx_lo_d] - 0.5 * sigs[idx_lo_d])
+
+            def _post_for_scalar_y(y_val: float) -> np.ndarray:
+                ds = (y_val - mus) / sigs
+                ps = np.exp(-0.5 * ds * ds) / sigs
+                dh = (y_val - h_mid_z) / h_sig
+                ph = math.exp(-0.5 * dh * dh) / h_sig
+                du = (y_val - h_mid_z) / s_unk
+                pu = math.exp(-0.5 * du * du) / s_unk
+                lk = 0.95 * (fas * ps + (1.0 - fas) * ph) + 0.05 * pu + 1e-12
+                ub = b * lk
+                return ub / np.sum(ub)
+
+            s_hi = strategies[int(np.argmin(_post_for_scalar_y(y_hi) @ loss_mat))].strategy_id
+            s_lo = strategies[int(np.argmin(_post_for_scalar_y(y_lo) @ loss_mat))].strategy_id
+
+            results.append(
+                TestEVOI(
+                    item_id=k,
+                    name_ja=it.name_ja,
+                    name_en=it.name_en,
+                    evoi=round(evoi, 4),
+                    p_action_flip=round(p_flip, 4),
+                    info_gain_nats=round(ig, 4),
+                    action_if_positive_or_high=s_hi,
+                    action_if_negative_or_low=s_lo,
+                )
+            )
+
+    # 主排序键：单检查边际 EVOI；当一次性开单组合面板 (top_k > 1) 时，采用次模贪心面板选择（Submodular Greedy Panel Selection）：
+    # 已选入面板的检查若已覆盖某一非平凡决策翻转分支，对后续指向同一翻转分支的冗余同向检查施加边际收益递减 (0.42^n)，
+    # 防止单一器官的多项同源检查挤占正交危重鉴别分支（自然涌现多系统并行鉴别面板）。
+    results.sort(key=lambda r: (-r.evoi, -r.p_action_flip, -r.info_gain_nats))
+    if top_k <= 1 or len(results) <= 1:
+        return results[:top_k]
+
+    cur_strat_id = strategies[cur_best_s].strategy_id
+    selected: list[TestEVOI] = []
+    remaining = list(results)
+    flip_branch_counts: dict[str, int] = {}
+
+    while remaining and len(selected) < top_k:
+        best_idx = 0
+        best_key = (-1.0, -1.0, -1.0)
+        for idx, cand in enumerate(remaining):
+            alt_strats = [
+                s for s in (cand.action_if_positive_or_high, cand.action_if_negative_or_low) if s != cur_strat_id
+            ]
+            branch_key = alt_strats[0] if alt_strats else ""
+            n_prior = flip_branch_counts.get(branch_key, 0) if branch_key else 0
+            atten = (0.42 ** n_prior) if n_prior > 0 else 1.0
+            marg_evoi = cand.evoi * atten
+            key = (round(marg_evoi, 6), round(cand.p_action_flip * atten, 6), cand.info_gain_nats)
+            if key > best_key:
+                best_key = key
+                best_idx = idx
+        chosen = remaining.pop(best_idx)
+        selected.append(chosen)
+        chosen_alts = [
+            s for s in (chosen.action_if_positive_or_high, chosen.action_if_negative_or_low) if s != cur_strat_id
+        ]
+        if chosen_alts:
+            fb = chosen_alts[0]
+            flip_branch_counts[fb] = flip_branch_counts.get(fb, 0) + 1
+
+    return selected
