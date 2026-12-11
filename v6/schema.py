@@ -12,7 +12,14 @@ from engine.adapter import load_case as load_legacy_case
 from engine.schema import KNOWN_ACTIONS as ENGINE_KNOWN_ACTIONS
 
 from .boxes import BoxFormatError, DiseaseMechanismBox
-from .physiology import BATHTUB_SPECS, CHANNELS, HostModifiers
+from .physiology import (
+    BATHTUB_SPECS,
+    CHANNELS,
+    CONSTITUTIONAL_INFLAMMATORY_ITEMS,
+    HostModifiers,
+    age_resting_renal_capacity,
+    geriatric_pyrexia_gain,
+)
 
 ORDERABLE_ASSAYS_PATH: Path = Path(__file__).resolve().parent / "orderable_assays.json"
 
@@ -248,6 +255,67 @@ V6_ACTIONS: dict[str, ActionSpec] = {
 }
 
 
+# 自然な薬理クラス・手技同義語 -> V6 閉鎖アクションID 正規化辞書（盲検症例構造化での同義語表記ゆれを吸収）
+V6_ACTION_ALIASES: dict[str, str] = {
+    "start_macrolide_or_fluoroquinolone": "start_atypical_coverage",
+    "start_macrolide": "start_atypical_coverage",
+    "start_fluoroquinolone": "start_atypical_coverage",
+    "start_tetracycline": "start_atypical_coverage",
+    "start_doxycycline": "start_atypical_coverage",
+    "start_azithromycin": "start_atypical_coverage",
+    "start_levofloxacin": "start_atypical_coverage",
+    "start_atypical_antibiotics": "start_atypical_coverage",
+    "start_beta_lactam": "start_betalactam_antibiotics",
+    "start_betalactam": "start_betalactam_antibiotics",
+    "start_beta_lactam_antibiotics": "start_betalactam_antibiotics",
+    "start_cephalosporin": "start_betalactam_antibiotics",
+    "start_penicillin": "start_betalactam_antibiotics",
+    "start_carbapenem": "start_betalactam_antibiotics",
+    "start_broad_spectrum_antibiotics": "start_antibiotics",
+    "start_empiric_antibiotics": "start_antibiotics",
+    "antibiotic_therapy": "start_antibiotics",
+    "start_tmp_smx": "start_anti_pneumocystis_therapy",
+    "start_cotrimoxazole": "start_anti_pneumocystis_therapy",
+    "start_antiviral": "start_antivirals",
+    "start_antiviral_therapy": "start_antivirals",
+    "start_steroids": "start_corticosteroids",
+    "start_systemic_corticosteroids": "start_corticosteroids",
+    "corticosteroid_therapy": "start_corticosteroids",
+    "discontinue_suspected_drug": "stop_suspected_drug",
+    "stop_offending_drug": "stop_suspected_drug",
+    "drug_cessation": "stop_suspected_drug",
+    "withdraw_suspected_drug": "stop_suspected_drug",
+    "ercp": "ercp_biliary_drainage",
+    "biliary_drainage": "ercp_biliary_drainage",
+    "enbd": "ercp_biliary_drainage",
+    "ebs": "ercp_biliary_drainage",
+    "cholecystectomy": "cholecystectomy_or_gallbladder_drainage",
+    "ptgbd": "cholecystectomy_or_gallbladder_drainage",
+    "gallbladder_drainage": "cholecystectomy_or_gallbladder_drainage",
+    "percutaneous_cholecystostomy": "cholecystectomy_or_gallbladder_drainage",
+    "ureteral_stent": "urinary_obstruction_relief",
+    "nephrostomy": "urinary_obstruction_relief",
+    "percutaneous_nephrostomy": "urinary_obstruction_relief",
+    "urinary_decompression": "urinary_obstruction_relief",
+    "abscess_drainage": "source_control_drainage",
+    "thoracentesis_or_chest_tube": "source_control_drainage",
+    "surgical_debridement": "source_control_drainage",
+    "drainage": "source_control_drainage",
+    "cardiac_valve_surgery": "valve_surgery",
+    "valve_replacement": "valve_surgery",
+}
+
+
+def resolve_v6_action_id(raw_action_id: str | None) -> str | None:
+    """生の `action_id` 文字列を正規の `V6_ACTIONS` キーへ解決する（未知の場合は None）。"""
+    if not raw_action_id:
+        return None
+    norm = str(raw_action_id).strip().lower()
+    if norm in V6_ACTIONS:
+        return norm
+    return V6_ACTION_ALIASES.get(norm)
+
+
 @dataclass(frozen=True)
 class RangeH:
     low: float
@@ -422,10 +490,11 @@ class DiseaseCard:
         return frozenset(claimed)
 
     def active_systemic_coupled_items(self) -> frozenset[str]:
-        """返回由上游 6 通道直接物理激发的公共非浴缸耦合读数（`diastolic_blood_pressure`、`shock`、重度肝壊死/重度肝内胆汁うっ滞 `gallbladder_wall_thickening`）。"""
+        """返回由上游 6 通道直接物理激发的公共非浴缸耦合读数（`diastolic_blood_pressure`、`shock`、重度肝壊死/重度肝内胆汁うっ滞 `gallbladder_wall_thickening`、およびサイトカイン随伴症状）。"""
         assert self.mechanism_box is not None
         ch = self.mechanism_box.max_channel_drives()
         il6 = ch.get("il6_push", 0.0)
+        ifna = ch.get("ifna_brake", 0.0)
         nec = ch.get("hepatocyte_necrosis", 0.0)
         bil = ch.get("biliary_stasis", 0.0)
         alv = ch.get("alveolar_shunt", 0.0)
@@ -437,6 +506,8 @@ class DiseaseCard:
             out.add("shock")
         if nec > 0.85 or bil > 0.95:
             out.add("gallbladder_wall_thickening")
+        if il6 > 0.02 or ifna > 0.02:
+            out.update(CONSTITUTIONAL_INFLAMMATORY_ITEMS)
         return frozenset(out)
 
     def organ_bathtub_fraction_affected(self, item_id: str, is_vital: bool = False) -> float:
@@ -609,19 +680,50 @@ class V6Patient:
     modifiers: HostModifiers = HostModifiers()
     now_h: float | None = None
     unmapped: tuple[tuple[str, Any, float], ...] = ()
+    age_years: float | None = None
 
     def __post_init__(self) -> None:
-        if (
+        has_ctx_obs = bool(
             self.observations
-            and self.modifiers == HostModifiers()
             and any(
                 o.item_id in (_ESRD_CONTEXT_TOKENS | _CKD_CONTEXT_TOKENS | _DECOMP_CIRRHOSIS_TOKENS | _CIRRHOSIS_CONTEXT_TOKENS)
                 and o.value is not None
                 and float(o.value) >= 0.5
                 for o in self.observations
             )
-        ):
-            object.__setattr__(self, "modifiers", derive_host_modifiers_from_context(self.observations))
+        )
+        if self.modifiers == HostModifiers() and (has_ctx_obs or self.age_years is not None):
+            object.__setattr__(
+                self,
+                "modifiers",
+                derive_host_modifiers_from_context(self.observations, age_years=self.age_years),
+            )
+        elif self.age_years is not None and self.modifiers.age_years is None:
+            pg = (
+                geriatric_pyrexia_gain(self.age_years)
+                if (self.modifiers.pyrexia_gain is None or abs(float(self.modifiers.pyrexia_gain) - 1.0) < 1e-9)
+                else self.modifiers.pyrexia_gain
+            )
+            rc = (
+                min(self.modifiers.renal_capacity, age_resting_renal_capacity(self.age_years))
+                if abs(self.modifiers.renal_capacity - 1.0) < 1e-9
+                else self.modifiers.renal_capacity
+            )
+            object.__setattr__(
+                self,
+                "modifiers",
+                HostModifiers(
+                    liver_capacity=self.modifiers.liver_capacity,
+                    renal_capacity=rc,
+                    tocilizumab_block=self.modifiers.tocilizumab_block,
+                    antipyretic_block=self.modifiers.antipyretic_block,
+                    z_amplitude=self.modifiers.z_amplitude,
+                    age_years=float(self.age_years),
+                    pyrexia_gain=pg,
+                ),
+            )
+        elif self.age_years is None and self.modifiers.age_years is not None:
+            object.__setattr__(self, "age_years", self.modifiers.age_years)
 
     def current_time_h(self) -> float:
         if self.now_h is not None:
@@ -650,6 +752,7 @@ class V6Patient:
             modifiers=self.modifiers,
             now_h=cutoff_h,
             unmapped=tuple(u for u in self.unmapped if u[2] <= cutoff_h + 1e-9),
+            age_years=self.age_years,
         )
 
 
@@ -680,22 +783,59 @@ _CIRRHOSIS_CONTEXT_TOKENS: frozenset[str] = frozenset((
 ))
 
 
+def _extract_patient_age_years(
+    raw_case: dict[str, Any] | None = None,
+    raw_modifiers: dict[str, Any] | None = None,
+) -> float | None:
+    """症例JSONの `demographics.age` / `patient.age` / `age` / `modifiers.age` から年齢（歳）を安全に抽出する。"""
+    import re
+
+    candidates: list[Any] = []
+    if isinstance(raw_case, dict):
+        for blk_key in ("demographics", "patient", "patient_demographics"):
+            blk = raw_case.get(blk_key)
+            if isinstance(blk, dict):
+                candidates.extend((blk.get("age"), blk.get("age_years")))
+        candidates.extend((raw_case.get("age"), raw_case.get("age_years")))
+    if isinstance(raw_modifiers, dict):
+        candidates.extend((raw_modifiers.get("age"), raw_modifiers.get("age_years")))
+
+    for val in candidates:
+        if val is None or isinstance(val, bool):
+            continue
+        if isinstance(val, (int, float)):
+            af = float(val)
+            if math.isfinite(af) and 0.0 <= af <= 130.0:
+                return af
+        elif isinstance(val, str):
+            m = re.match(r"^\s*(\d+(?:\.\d+)?)", val)
+            if m:
+                af = float(m.group(1))
+                if 0.0 <= af <= 130.0:
+                    return af
+    return None
+
+
 def derive_host_modifiers_from_context(
     observations: tuple[V6Observation, ...],
     vocab: Vocab | None = None,
     unmapped_axes: tuple[str, ...] = (),
     raw_modifiers: dict[str, Any] | None = None,
     raw_case: dict[str, Any] | None = None,
+    age_years: float | None = None,
 ) -> HostModifiers:
-    """从病例基线宿主背景（`category == 'context'` 词表项、显式 `modifiers` 或基线慢性肾/肝病背景轴）因果投射 `HostModifiers`：
+    """从病例基线宿主背景（`category == 'context'` 词表项、`demographics.age`、显式 `modifiers` 或基线慢性肾/肝病背景轴）因果投射 `HostModifiers`：
     - 透析用バスキュラーアクセス / Hemodialysis access (`hemodialysis_access_present = 1`, 基线存在) -> `renal_capacity = 0.08` (维持血液透析慢性排泄底子)；
     - 慢性腎臓病 / Chronic kidney disease (`chronic_kidney_disease`) -> `renal_capacity = 0.42`；
-    - 肝硬変 / Cirrhosis (`cirrhosis` / `decompensated_cirrhosis`) -> `liver_capacity = 2/3` 或 `1/3`。
+    - 肝硬変 / Cirrhosis (`cirrhosis` / `decompensated_cirrhosis`) -> `liver_capacity = 2/3` 或 `1/3`；
+    - 高齢者生理投射 (`demographics.age >= 65`) -> 視床下部発熱応答ゲイン `pyrexia_gain` 滑らか鈍麻 + 生理的安静時 `renal_capacity` 微調整。
     """
     liver_cap = 1.0
     renal_cap = 1.0
     toci_blk = 0.0
     apyr_blk = 0.0
+    explicit_pyrexia_gain: float | None = None
+    resolved_age = age_years if age_years is not None else _extract_patient_age_years(raw_case, raw_modifiers)
 
     if isinstance(raw_modifiers, dict):
         if "liver_capacity" in raw_modifiers and raw_modifiers["liver_capacity"] is not None:
@@ -706,6 +846,8 @@ def derive_host_modifiers_from_context(
             toci_blk = max(toci_blk, float(raw_modifiers["tocilizumab_block"]))
         if "antipyretic_block" in raw_modifiers and raw_modifiers["antipyretic_block"] is not None:
             apyr_blk = max(apyr_blk, float(raw_modifiers["antipyretic_block"]))
+        if "pyrexia_gain" in raw_modifiers and raw_modifiers["pyrexia_gain"] is not None:
+            explicit_pyrexia_gain = float(raw_modifiers["pyrexia_gain"])
 
         liver_grade = str((raw_modifiers.get("liver") or {}).get("grade", "none")).lower() if isinstance(raw_modifiers.get("liver"), dict) else ""
         liver_map = {
@@ -783,11 +925,19 @@ def derive_host_modifiers_from_context(
         elif tok in _CIRRHOSIS_CONTEXT_TOKENS:
             liver_cap = min(liver_cap, 2.0 / 3.0)
 
+    if resolved_age is not None:
+        renal_cap = min(renal_cap, age_resting_renal_capacity(resolved_age))
+    eff_pyrexia_gain = (
+        explicit_pyrexia_gain if explicit_pyrexia_gain is not None else geriatric_pyrexia_gain(resolved_age)
+    )
+
     return HostModifiers(
         liver_capacity=min(max(liver_cap, 0.0), 1.0),
         renal_capacity=min(max(renal_cap, 0.05), 1.5),
         tocilizumab_block=min(max(toci_blk, 0.0), 1.0),
         antipyretic_block=min(max(apyr_blk, 0.0), 1.0),
+        age_years=resolved_age,
+        pyrexia_gain=min(max(eff_pyrexia_gain, 0.50), 1.25),
     )
 
 
@@ -849,9 +999,11 @@ def load_patient_from_case_json(
             "cirrhosis_decompensated": 1.0 / 3.0,
             "acute_liver_failure": 0.0,
         }
+        age_crp = _extract_patient_age_years(raw, raw.get("modifiers") if isinstance(raw.get("modifiers"), dict) else None)
         mods = HostModifiers(
             liver_capacity=liver_map.get(liver_grade, 1.0),
             tocilizumab_block=1.0 if toci_on else 0.0,
+            age_years=age_crp,
         )
         now_h = cutoff_day * 24.0 if cutoff_day is not None else (max(o.t_h for o in obs_list) if obs_list else 0.0)
         return V6Patient(
@@ -860,6 +1012,7 @@ def load_patient_from_case_json(
             actions=tuple(acts_list),
             modifiers=mods,
             now_h=now_h,
+            age_years=age_crp,
         )
 
     # 格式 A：多指标按天病例（通过 engine.adapter.load_case 走统一词表与单位换算）
@@ -897,11 +1050,19 @@ def load_patient_from_case_json(
         )
         for e in legacy.exposures
     )
-    v6_acts = tuple(
-        V6ActionEvent(action_id=a.action_id, t_h=float(a.day) * 24.0, source_text=a.source_text)
-        for a in legacy.actions
-        if a.action_id in V6_ACTIONS
-    )
+    resolved_acts_list: list[V6ActionEvent] = []
+    seen_act_keys: set[tuple[str, float, str]] = set()
+    for a in legacy.actions:
+        canon_aid = resolve_v6_action_id(a.action_id)
+        if canon_aid is None:
+            continue
+        th_a = float(a.day) * 24.0
+        stxt_a = str(a.source_text or "")
+        dedup_k = (canon_aid, round(th_a, 4), stxt_a)
+        if dedup_k not in seen_act_keys:
+            seen_act_keys.add(dedup_k)
+            resolved_acts_list.append(V6ActionEvent(action_id=canon_aid, t_h=th_a, source_text=stxt_a))
+    v6_acts = tuple(resolved_acts_list)
     v6_unmapped = tuple((str(u), "", 0.0) for u in legacy.unmapped)
     derived_mods = derive_host_modifiers_from_context(
         tuple(v6_obs),
@@ -918,6 +1079,7 @@ def load_patient_from_case_json(
         modifiers=derived_mods,
         now_h=float(legacy.now()) * 24.0,
         unmapped=v6_unmapped,
+        age_years=derived_mods.age_years,
     )
     if cutoff_day is not None:
         return pat.truncated(float(cutoff_day) * 24.0)

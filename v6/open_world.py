@@ -23,6 +23,7 @@ from vocab.vocab import Item, Vocab
 from .physiology import (
     BATHTUB_SPECS,
     CHANNELS,
+    CONSTITUTIONAL_INFLAMMATORY_ITEMS,
     apply_steroid_demargination_to_trajectories,
     compute_action_physiological_effects,
     compute_hypoperfusion_shock,
@@ -140,12 +141,17 @@ def build_open_world_basis(
     _add_state({}, env_sustained, 1.20)
 
     # 1. 単一チャネル優位状態（オッカム事前重み高：単一生理軸の全身炎症・肝炎・胆汁うっ滞・低酸素・ショック）
-    # ch 0: il6_push（未局在の全身性細菌感染・炎症：菌血症、深部膿瘍、心内膜炎、皮膚軟部組織感染、成人Still病など）
-    # 重度全身炎症 (il6 >= 1.15) では軽度の敗血症反応性サイトカイン肝漏出 (necrosis <= 0.05) を伴い得る
-    for lvl in (0.35, 0.75, 1.15, 1.65):
+    # ch 0: il6_push（未局在の全身性細菌感染・炎症：菌血症、偽痛風/結晶誘発性関節炎、深部膿瘍、心内膜炎、皮膚軟部組織感染、成人Still病など）
+    # カード側の対数正規重症度事前分布と対称に、軽中等度炎症の疫学頻度を極端な劇症炎症より自然に高く保つ
+    for lvl, w_s, w_a in (
+        (0.35, 1.35, 1.15),
+        (0.75, 1.20, 1.00),
+        (1.15, 0.90, 0.75),
+        (1.65, 0.65, 0.55),
+    ):
         react_nec = 0.05 if lvl >= 1.10 else 0.0
-        _add_state({0: lvl, 2: react_nec}, env_sustained, 0.90)
-        _add_state({0: lvl, 2: react_nec}, env_acute, 0.75)
+        _add_state({0: lvl, 2: react_nec}, env_sustained, w_s)
+        _add_state({0: lvl, 2: react_nec}, env_acute, w_a)
     for lvl in (0.95, 1.45):
         _add_state({0: lvl, 2: 0.04}, env_resolving, 0.65)
 
@@ -331,7 +337,10 @@ def compute_open_world_organ_loglik(
     shock_u = compute_hypoperfusion_shock(u_open)  # (G_open, T)
     sys_open = (
         compute_systemic_coupled_readouts(u_open, dt_h=dt_h, shock_precomputed=shock_u)
-        if (set(prepared.keys()) & {"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"})
+        if (
+            set(prepared.keys())
+            & ({"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"} | set(CONSTITUTIONAL_INFLAMMATORY_ITEMS))
+        )
         else None
     )
     claimed_bathtub_masks = _open_state_claimed_masks(u_open)
@@ -426,21 +435,36 @@ def compute_open_world_organ_loglik(
                     )
             continue
 
-        # 2. 全身サイトカイン直結の非局在性憲法症状（発熱歴・悪寒・倦怠感）
-        if item_id in _CYTOKINE_CONSTITUTIONAL_WEIGHTS and it.kind == "binary":
-            p_max, w_il6, w_ifna = _CYTOKINE_CONSTITUTIONAL_WEIGHTS[item_id]
-            p0 = min(max(float(it.healthy_prevalence or 0.01), 0.002), 0.50)
-            q_unk = min(max(p0, 0.18), 0.50)
-            c_drive = np.clip(w_il6 * il6_u + w_ifna * ifna_u, 0.0, 1.0)
-            p_traj = np.clip(p0 + (p_max - p0) * c_drive, 0.03, 0.97)
+        # 2. 全身サイトカイン直結の非局在性随伴症状（カード側 `compute_systemic_coupled_readouts` と完全対称な飽和応答）
+        if item_id in CONSTITUTIONAL_INFLAMMATORY_ITEMS and it.kind == "binary" and sys_open is not None:
+            p0, q_unk, eps_bin = _binary_noise_params(it)
+            p_ex = sys_open[f"{item_id}_excess"]
+            p_traj = np.clip(p0 + (1.0 - p0) * p_ex, 0.005, 0.97)
             for blk in blocks:
                 pos = np.clip((blk.t_h - t0_grid) / dt_h, 0.0, t_len - 1.000001)
                 idx0 = np.floor(pos).astype(np.int64)
                 frac = (pos - idx0)[None, :]
                 pred_p = (1.0 - frac) * p_traj[:, idx0] + frac * p_traj[:, idx0 + 1]
-                p_mix = 0.96 * np.clip(pred_p, 0.005, 0.985) + 0.04 * q_unk
+                p_mix = (1.0 - eps_bin) * np.clip(pred_p, 0.005, 0.985) + eps_bin * q_unk
                 y_row = blk.y_trans[None, :]
-                total_ll_open += np.sum(np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
+                w_row = (blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans))[None, :]
+                total_ll_open += np.sum(w_row * np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
+            continue
+
+        if item_id in _CYTOKINE_CONSTITUTIONAL_WEIGHTS and it.kind == "binary":
+            p_max, w_il6, w_ifna = _CYTOKINE_CONSTITUTIONAL_WEIGHTS[item_id]
+            p0, q_unk, eps_bin = _binary_noise_params(it)
+            c_drive = np.clip(w_il6 * il6_u + w_ifna * ifna_u, 0.0, 1.0)
+            p_traj = np.clip(p0 + (p_max - p0) * c_drive, 0.005, 0.97)
+            for blk in blocks:
+                pos = np.clip((blk.t_h - t0_grid) / dt_h, 0.0, t_len - 1.000001)
+                idx0 = np.floor(pos).astype(np.int64)
+                frac = (pos - idx0)[None, :]
+                pred_p = (1.0 - frac) * p_traj[:, idx0] + frac * p_traj[:, idx0 + 1]
+                p_mix = (1.0 - eps_bin) * np.clip(pred_p, 0.005, 0.985) + eps_bin * q_unk
+                y_row = blk.y_trans[None, :]
+                w_row = (blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans))[None, :]
+                total_ll_open += np.sum(w_row * np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
             continue
 
         # 3. 公共全身循環・IL-6非浸透圧性AVP分泌(SIADH低Na)・重度肝壊死直結項目
@@ -543,11 +567,11 @@ def compute_open_world_organ_loglik(
                 else:
                     if (
                         (it.category in OPEN_STRUCTURAL_BIN_CATS and p0_raw <= 0.02)
-                        or (it.category in ("physical", "physical_exam", "sign") and p0_raw <= 0.005)
+                        or (it.category in ("physical", "physical_exam", "sign") and p0_raw <= 0.01)
                         or (it.category == "symptom" and p0_raw <= 0.0025)
                     ):
-                        p_open = min(max(p0_raw * 8.0, 0.055), 0.16)
-                    elif it.category in ("physical", "physical_exam", "sign") and p0 >= 0.01:
+                        p_open = min(max(p0_raw * 9.0, 0.055), 0.16)
+                    elif it.category in ("physical", "physical_exam", "sign") and p0 >= 0.015:
                         p_open = (1.0 - 0.16) * p_s + 0.16 * q_unk
                     else:
                         p_open = (1.0 - 0.075) * p_s + 0.075 * q_unk

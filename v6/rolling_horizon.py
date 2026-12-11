@@ -93,6 +93,10 @@ class RollingRoundRecord:
     recommended_regimen_cov: float | None = None
     deescalation_regimen_id: str | None = None
     pre_escalation_regimen_id: str | None = None
+    decision_status: str = ""
+    posterior: PosteriorSummary | None = None
+    decision: PokerDecisionReport | None = None
+    evoi_tests: tuple[TestEVOI, ...] = ()
 
 
 @dataclass
@@ -627,11 +631,15 @@ def run_rolling_horizon_case(
             actions=cur_acts,
             modifiers=full_pat.modifiers,
             now_h=cut_h,
+            age_years=full_pat.age_years,
         )
 
         post: PosteriorSummary = infer_posterior(cards, step_pat, vocab)
         dec: PokerDecisionReport = evaluate_actions_poker(cards, step_pat, post)
-        next_tests: list[TestEVOI] = rank_next_tests_poker(cards, step_pat, post, dec, vocab, top_k=order_top_k)
+        ext_tests: list[TestEVOI] = rank_next_tests_poker(
+            cards, step_pat, post, dec, vocab, top_k=max(order_top_k, 8)
+        )
+        next_tests: list[TestEVOI] = ext_tests[:order_top_k]
 
         # 若本轮时刻 cut_h 恰有新增救命升级操作（如 Day 2 Cefazolin 失败行 PTGBD 或换 Meropenem），同时记录该操作执行前瞬间的升级建议
         pre_esc_reg_id: str | None = None
@@ -704,9 +712,8 @@ def run_rolling_horizon_case(
             if tid in IMAGING_ITEM_IDS:
                 ordered_imaging_ids.add(tid)
 
-        # 同时：若当前处于 pneumonia / dili 鉴别分裂池，检查迅速病原 panel（临床标准呼吸道/肝炎迅速筛查医嘱）是否在候选队列前 6 名内
-        ext_tests = rank_next_tests_poker(cards, step_pat, post, dec, vocab, top_k=8)
-        for t in ext_tests:
+        # 同时：若当前处于鉴别分裂池，检查候选队列前 8 名内的迅速病原 panel（临床标准呼吸道/肝炎迅速筛查医嘱）
+        for t in ext_tests[:8]:
             if vocab.items[t.item_id].category == "microbiology_rapid":
                 ordered_assay_ids.add(t.item_id)
 
@@ -718,7 +725,11 @@ def run_rolling_horizon_case(
         rec_act = (
             "abstain_expand_list"
             if dec.status == "abstain_expand_list"
-            else (dec.recommended_strategy.strategy_id if dec.recommended_strategy else dec.ranked_strategies[0].strategy_id)
+            else (
+                "defer_for_rapid_workup"
+                if dec.status == "defer_for_rapid_workup"
+                else (dec.recommended_strategy.strategy_id if dec.recommended_strategy else dec.ranked_strategies[0].strategy_id)
+            )
         )
         wait_eval = next((e for e in dec.ranked_strategies if e.strategy_id == "wait_and_observe"), dec.ranked_strategies[-1])
         best_eval = dec.ranked_strategies[0]
@@ -760,6 +771,10 @@ def run_rolling_horizon_case(
                 ),
                 deescalation_regimen_id=deesc_reg_id,
                 pre_escalation_regimen_id=pre_esc_reg_id,
+                decision_status=dec.status,
+                posterior=post,
+                decision=dec,
+                evoi_tests=tuple(next_tests),
             )
         )
 
@@ -842,6 +857,111 @@ def run_rolling_horizon_case(
         final_parent_top1_ok=final_parent_ok,
         final_zero_false_coronation=final_no_false_cor,
         final_expand_ok=final_expand_ok,
+    )
+
+
+def run_door_triage_r0(
+    case_path: str | Path,
+    cards: dict[str, DiseaseCard] | None = None,
+    vocab: Vocab | None = None,
+    order_top_k: int = 6,
+) -> RollingRoundRecord:
+    """R0 来院時ドアトリアージ評価ヘルパー：
+    症例を初診時刻 `t_init` の【主訴症状 (`category == 'symptom'`) ＋ 体温 (`body_temperature`) ＋ 年齢・宿主背景 (`age / category == 'context'`)】のみにマスクし
+    （血圧・心拍数・呼吸数・SpO2・GCS・身体診察・血液/尿検査・画像・迅速抗原・治療をすべて隠蔽）、
+    超疎なドアトリアージ段階での `P(__unknown__)`、POMDP `Defer(Δτ)` 最適停止、およびベッドサイドバイタル最優先 EVOI オーダーを検証する。
+    """
+    v = vocab or load_v6_vocab()
+    deck = cards if cards is not None else load_all_cards(Path(__file__).resolve().parent / "cards", v)
+    t0_wall = time.perf_counter()
+
+    full_pat = load_patient_from_case_json(case_path, v, cutoff_day=None)
+    checkpoints = _select_rolling_checkpoints(full_pat)
+    t_init = checkpoints[0][1] if checkpoints else 0.0
+
+    r0_obs = tuple(
+        o
+        for o in full_pat.observations
+        if o.t_h <= t_init + 1e-9
+        and o.item_id in v.items
+        and (v.items[o.item_id].category in ("symptom", "context") or o.item_id == "body_temperature")
+    )
+    r0_exps = tuple(
+        V6Exposure(
+            e.drug,
+            e.start_h,
+            e.stop_h if (e.stop_h is not None and e.stop_h <= t_init + 1e-9) else None,
+            e.source_text,
+        )
+        for e in full_pat.exposures
+        if e.start_h <= t_init + 1e-9
+    )
+    r0_pat = V6Patient(
+        case_id=full_pat.case_id,
+        observations=r0_obs,
+        exposures=r0_exps,
+        actions=(),
+        modifiers=full_pat.modifiers,
+        now_h=t_init,
+        age_years=full_pat.age_years,
+    )
+
+    post = infer_posterior(deck, r0_pat, v)
+    dec = evaluate_actions_poker(deck, r0_pat, post)
+    next_tests = rank_next_tests_poker(deck, r0_pat, post, dec, v, top_k=order_top_k)
+
+    top_leaf = max(post.disease_post, key=post.disease_post.get)
+    top_parent = max(post.parent_post, key=post.parent_post.get)
+    top_hyp = getattr(post, "top_hypothesis", "") or top_leaf
+    prim_coinf_map = getattr(post, "primary_Plus_coinfection_belief", None) or post.full_belief_with_unknown
+    top_hyp_prob = float(prim_coinf_map.get(top_hyp, post.disease_post.get(top_leaf, 0.0)))
+    rec_act = (
+        "abstain_expand_list"
+        if dec.status == "abstain_expand_list"
+        else (
+            "defer_for_rapid_workup"
+            if dec.status == "defer_for_rapid_workup"
+            else (dec.recommended_strategy.strategy_id if dec.recommended_strategy else dec.ranked_strategies[0].strategy_id)
+        )
+    )
+    wait_eval = next((e for e in dec.ranked_strategies if e.strategy_id == "wait_and_observe"), dec.ranked_strategies[-1])
+    best_eval = dec.ranked_strategies[0]
+    ms = (time.perf_counter() - t0_wall) * 1000.0
+
+    return RollingRoundRecord(
+        round_idx=0,
+        stage_label=f"t={t_init / 24.0:+.1f}d [0.ドアトリアージ:主訴・体温のみ / Door Triage]",
+        t_h=t_init,
+        n_obs=len(r0_obs),
+        n_actions_so_far=0,
+        top_leaf=top_leaf,
+        top_leaf_prob=post.disease_post[top_leaf],
+        top_parent=top_parent,
+        top_parent_prob=post.parent_post[top_parent],
+        true_leaf_prob=None,
+        true_parent_prob=None,
+        p_unknown=float(prim_coinf_map.get("__unknown__", post.full_belief_with_unknown["__unknown__"])),
+        verdict=post.verdict,
+        parent_verdict=post.parent_verdict,
+        recommended_action=rec_act,
+        p_redline_wait_48h=wait_eval.p_redline_danger_48h,
+        p_redline_best_48h=best_eval.p_redline_danger_48h,
+        prior_tx_efficacy={},
+        ordered_tests=tuple(t.item_id for t in next_tests),
+        newly_unsealed=(),
+        elapsed_ms=ms,
+        top_hypothesis=top_hyp,
+        top_hypothesis_prob=top_hyp_prob,
+        pre_action_specimens=dec.pre_action_specimens,
+        clinical_sequence_ja_en=dec.clinical_sequence_ja_en,
+        recommended_regimen_id=dec.recommended_regimen.regimen_id if dec.recommended_regimen is not None else None,
+        recommended_regimen_cov=(
+            dec.recommended_regimen.expected_microbial_coverage if dec.recommended_regimen is not None else None
+        ),
+        decision_status=dec.status,
+        posterior=post,
+        decision=dec,
+        evoi_tests=tuple(next_tests),
     )
 
 

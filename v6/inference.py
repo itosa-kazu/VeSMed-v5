@@ -43,6 +43,7 @@ from .open_world import compute_open_world_organ_loglik
 from .physiology import (
     BATHTUB_SPECS,
     CHANNELS,
+    CONSTITUTIONAL_INFLAMMATORY_ITEMS,
     apply_steroid_demargination_to_trajectories,
     compute_action_physiological_effects,
     compute_organ_trajectories,
@@ -58,7 +59,7 @@ AR_JIT_TAU_H: float = 24.0
 AR_DEV_TAU_H: float = 120.0
 AR_UNK_DEV_TAU_H: float = 72.0
 LOG2PI: float = math.log(2.0 * math.pi)
-PRIOR_UNKNOWN_MASS: float = 0.08  # 牌堆外"鬼牌（名单外疾病）"的显式先验槽位
+PRIOR_UNKNOWN_MASS: float = 0.20  # 牌堆外"鬼牌（名单外疾病家族）"与 4 个已知父家族均等对齐的开放世界先验 (1 / (4 + 1) = 0.20)
 LOG_COINFECTION_PRIOR_PENALTY: float = math.log(0.035)  # 奥卡姆剃刀：双病并发相对单病的先验惩罚 (~ -3.35 nats)
 IDENTIFIED_MIN_OPEN_LOG_BF: float = 1.40  # 单病或父组加冕 identified 需相对开放世界人体基线具备真实局灶区分度
 
@@ -215,11 +216,11 @@ def _score_block_batch(
 
 def _binary_noise_params(it: Item) -> tuple[float, float, float]:
     """返回二值所见的 (p0, q_unk, eps_mix)：
-    床旁非特异听诊/查体（如 肺ラ音 / crackles, category == 'physical' 且 p0 >= 0.01）在急性期住院患者中存在一定偶发背景率；
-    器质性影像、微生物学与罕见特异体征（p0 < 0.01）保持高特异度 ε=0.04。
+    床旁非特异听诊/查体（如 肺ラ音 / crackles, category == 'physical' 且 p0 >= 0.015）在急性期住院患者中存在一定偶发背景率；
+    器质性影像、微生物学与特异性查体体征（p0 <= 0.01，如 筋力低下 / muscle_weakness、関節腫脹 / joint_swelling 等）保持高特异度 ε=0.04。
     """
     p0 = min(max(float(it.healthy_prevalence or 0.01), 0.002), 0.50)
-    if it.category in ("physical", "physical_exam", "sign") and p0 >= 0.01:
+    if it.category in ("physical", "physical_exam", "sign") and p0 >= 0.015:
         q_unk = min(max(p0, 0.25), 0.50)
         eps_mix = 0.14
     else:
@@ -1080,19 +1081,40 @@ def _focal_unclipped_binary_resp(
     p0: float,
     dt_h: float,
     is_imaging: bool = False,
-    has_invasive_drain: bool = False,
+    t_h: np.ndarray | None = None,
+    t_inv_drain: float | None = None,
 ) -> np.ndarray:
     """计算单卡在给定 fire(M, T) 上对局灶二值项的未截断激发概率轨迹（unaffected 时恒等于 p0，保证 Noisy-OR 精确恒等性）。"""
     m_len, t_len = fire.shape
     fr: FocalReadout | None = card.focal_readouts.get(item_id)
     if fr is None or fr.p_present is None:
         return np.full((m_len, t_len), p0, dtype=np.float64)
-    f_resp = exact_bathtub_integrate(fire, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(m_len))
-    if is_imaging and not has_invasive_drain:
-        decay_slow = 0.5 ** (dt_h / 192.0)
+    is_drained_closed_coll = (
+        is_imaging
+        and t_inv_drain is not None
+        and t_h is not None
+        and item_id in ("pleural_effusion", "perinephric_collection", "intra_abdominal_abscess_collection")
+    )
+    if is_drained_closed_coll:
+        has_ign = np.maximum.accumulate(fire, axis=1) > 0.25
+        local_coll_drive = np.where(has_ign & (t_h[None, :] <= t_inv_drain + 1e-9), np.maximum(fire, 0.95), fire)
+        f_resp = exact_bathtub_integrate(
+            local_coll_drive, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(m_len)
+        )
+    else:
+        f_resp = exact_bathtub_integrate(fire, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(m_len))
+    if is_imaging:
+        pre_drain_hl = 480.0 if is_drained_closed_coll else 192.0
+        decay_slow = 0.5 ** (dt_h / pre_drain_hl)
+        decay_drain = 0.5 ** (dt_h / 18.0)
         f_env = f_resp.copy()
-        for t_i in range(1, t_len):
-            f_env[:, t_i] = np.maximum(f_env[:, t_i], decay_slow * f_env[:, t_i - 1])
+        if t_inv_drain is None or t_h is None:
+            for t_i in range(1, t_len):
+                f_env[:, t_i] = np.maximum(f_env[:, t_i], decay_slow * f_env[:, t_i - 1])
+        else:
+            for t_i in range(1, t_len):
+                dec = decay_slow if float(t_h[t_i]) <= t_inv_drain + 1e-9 else decay_drain
+                f_env[:, t_i] = np.maximum(f_env[:, t_i], dec * f_env[:, t_i - 1])
         f_resp = f_env
     if fr.lag_h > 0:
         steps = int(round(fr.lag_h / dt_h))
@@ -1182,7 +1204,10 @@ def score_coinfection_pair(
 
     sys_ab = (
         compute_systemic_coupled_readouts(u_ab, dt_h=dt_h)
-        if (set(prepared.keys()) & {"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"})
+        if (
+            set(prepared.keys())
+            & ({"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"} | set(CONSTITUTIONAL_INFLAMMATORY_ITEMS))
+        )
         else None
     )
     active_sys_ab = card_a.active_systemic_coupled_items() | card_b.active_systemic_coupled_items()
@@ -1190,17 +1215,20 @@ def score_coinfection_pair(
     ch_a = card_a.mechanism_box.max_channel_drives()
     ch_b = card_b.mechanism_box.max_channel_drives()
     ch_ab_max = {c: ch_a.get(c, 0.0) + ch_b.get(c, 0.0) for c in set(ch_a) | set(ch_b)}
+    pair_is_cytokine = max(float(ch_ab_max.get("il6_push", 0.0)), float(ch_ab_max.get("ifna_brake", 0.0))) > 0.25
 
-    pair_has_inv_drain = any(
-        a.t_h <= now_h_ab + 1e-9
+    pair_drain_times = [
+        a.t_h
+        for a in patient.actions
+        if a.t_h <= now_h_ab + 1e-9
         and a.action_id in (
             "ercp_biliary_drainage",
             "cholecystectomy_or_gallbladder_drainage",
             "urinary_obstruction_relief",
             "source_control_drainage",
         )
-        for a in patient.actions
-    )
+    ]
+    pair_t_inv_drain = min(pair_drain_times) if pair_drain_times else None
     pair_culturable_frac = max(
         routine_culturable_fraction(getattr(card_a, "pathogen_distribution", None)),
         routine_culturable_fraction(getattr(card_b, "pathogen_distribution", None)),
@@ -1222,6 +1250,9 @@ def score_coinfection_pair(
         v_item = vocab.items[item_id]
         if v_item.kind == "binary":
             p0 = float(v_item.healthy_prevalence or 0.01)
+            if item_id in CONSTITUTIONAL_INFLAMMATORY_ITEMS and sys_ab is not None and pair_is_cytokine:
+                trajs_ab[item_id] = np.clip(p0 + (1.0 - p0) * sys_ab[f"{item_id}_excess"], 0.005, 0.97)
+                continue
             if item_id == "blood_culture_positivity" and pair_culturable_frac < 0.05 and any(
                 float(np.max(b.y_trans)) > 0.5 for b in prepared[item_id]
             ):
@@ -1230,13 +1261,17 @@ def score_coinfection_pair(
                 continue
             is_img_item = v_item.category == "imaging"
             pa = _focal_unclipped_binary_resp(
-                card_a, fire_a, item_id, p0, dt_h, is_imaging=is_img_item, has_invasive_drain=pair_has_inv_drain
+                card_a, fire_a, item_id, p0, dt_h, is_imaging=is_img_item, t_h=t_grid_h, t_inv_drain=pair_t_inv_drain
             )  # (Ma, T)
             pb = _focal_unclipped_binary_resp(
-                card_b, fire_b, item_id, p0, dt_h, is_imaging=is_img_item, has_invasive_drain=pair_has_inv_drain
+                card_b, fire_b, item_id, p0, dt_h, is_imaging=is_img_item, t_h=t_grid_h, t_inv_drain=pair_t_inv_drain
             )  # (Mb, T)
             denom = max(1.0 - p0, 0.5)
             p_comb = (1.0 - ((1.0 - pa[:, None, :]) * (1.0 - pb[None, :, :]) / denom)).reshape(g_ab, t_len)
+            if item_id in CONSTITUTIONAL_INFLAMMATORY_ITEMS and sys_ab is not None:
+                p_comb = 1.0 - (1.0 - np.clip(p_comb, 0.0, 0.99)) * (1.0 - sys_ab[f"{item_id}_excess"])
+                trajs_ab[item_id] = np.clip(p_comb, 0.005, 0.97)
+                continue
             if item_id == "gallbladder_wall_thickening" and sys_ab is not None:
                 p_comb = 1.0 - (1.0 - np.clip(p_comb, 0.0, 0.99)) * (1.0 - sys_ab["gallbladder_wall_thickening_reactive"])
             trajs_ab[item_id] = np.clip(p_comb, 0.03, 0.97)
@@ -1723,9 +1758,13 @@ def _select_candidate_coinfection_pairs(
             else:
                 if not (organ_anchored[da] and organ_anchored[db]):
                     continue
-                # 同一父臓器内の2亜型重複感染は、共通炎症浴槽の減衰差だけでなく各亜型が非浴槽局所所見（迅速抗原・培養・特徴画像・局所症状）で相手の未説明短板を救済する場合のみ識別可能
+                # 同一父臓器内の2亜型重複感染は、共通炎症浴槽および全身サイトカイン随伴症状の減衰差だけでなく各亜型が非浴槽局所所見（迅速抗原・培養・特徴画像・局所症状）で相手の未説明短板を救済する場合のみ識別可能
+                sys_non_focal = frozenset(BATHTUB_SPECS.keys()) | frozenset(CONSTITUTIONAL_INFLAMMATORY_ITEMS) | {
+                    "diastolic_blood_pressure",
+                    "shock",
+                }
                 a_focal_edge = any(
-                    (k not in BATHTUB_SPECS)
+                    (k not in sys_non_focal)
                     and gh_a.get(k, 0.0) > 0.35
                     and bf_a.get(k, 0.0) > 0.20
                     and (bf_a.get(k, 0.0) - bf_b.get(k, 0.0)) >= 0.45
@@ -1733,7 +1772,7 @@ def _select_candidate_coinfection_pairs(
                     for k in abn_items
                 )
                 b_focal_edge = any(
-                    (k not in BATHTUB_SPECS)
+                    (k not in sys_non_focal)
                     and gh_b.get(k, 0.0) > 0.35
                     and bf_b.get(k, 0.0) > 0.20
                     and (bf_b.get(k, 0.0) - bf_a.get(k, 0.0)) >= 0.45
@@ -1822,7 +1861,7 @@ def infer_posterior(
     if prepared:
         log_lik_open_organ = compute_open_world_organ_loglik(patient, vocab, prepared, t_grid_h, dt_eff)
         log_lik_unknown = float(
-            np.logaddexp(math.log(0.80) + log_lik_open_organ, math.log(0.20) + log_lik_flat_unknown)
+            np.logaddexp(math.log(0.95) + log_lik_open_organ, math.log(0.05) + log_lik_flat_unknown)
         )
     else:
         log_lik_unknown = 0.0

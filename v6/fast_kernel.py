@@ -17,6 +17,7 @@ from .physiology import (
     BATHTUB_SPECS,
     CHANNEL_INDEX,
     CHANNELS,
+    CONSTITUTIONAL_INFLAMMATORY_ITEMS,
     HostModifiers,
     apply_steroid_demargination_to_trajectories,
     compute_action_physiological_effects,
@@ -295,11 +296,15 @@ def compute_upstream_fire_batch(
         elif act.action_id in _ANTIMICROBIAL_ACTION_IDS:
             if has_undrained_closed_space and eff.residual_drive <= 0.15:
                 dt_since_abx = np.maximum(t_row - (act.t_h + eff.lag_h), 0.0)
-                eff_res_t = np.where(
-                    t_row < t_first_drain,
-                    np.maximum(eff.residual_drive, 0.50 * np.exp(-dt_since_abx / 168.0)),
-                    eff.residual_drive,
-                )
+                if drain_times:
+                    # 侵襲的ドレナージ (source_control_drainage 等) を要した閉鎖腔膿胸・膿瘍では、ドレナージ施行時点 (t <= t_first_drain) まで被包化膿瘍腔の残存炎症火勢が持続し、ドレナージ後 (t > t_first_drain) に速やかに消退する
+                    pre_drain_res = np.maximum(
+                        eff.residual_drive,
+                        np.maximum(0.36, 0.55 * np.exp(-dt_since_abx / 168.0)),
+                    )
+                    eff_res_t = np.where(t_row <= t_first_drain, pre_drain_res, eff.residual_drive)
+                else:
+                    eff_res_t = np.maximum(eff.residual_drive, 0.50 * np.exp(-dt_since_abx / 168.0))
                 mult = np.where(eff_col, eff_res_t, 1.0)
             else:
                 mult = np.where(eff_col, eff.residual_drive, 1.0)
@@ -450,11 +455,13 @@ def simulate_card_batch(
     act_fx = compute_action_physiological_effects(act_tuples, t_h, dt_h)
     apply_steroid_demargination_to_trajectories(trajectories, act_fx)
 
-    # 非浴缸局灶项（二值体征/影像的概率轨迹，或局部连续项如 serum_sodium / eosinophils）及公共全身血流动力学/重度肝壊死耦合项
+    # 非浴缸局灶项（二值体征/影像的概率轨迹，或局部连续项如 serum_sodium / eosinophils）及公共全身血流动力学/サイトカイン/重度肝壊死耦合项
     sys_coupled: dict[str, np.ndarray] | None = None
-    if wanted & {"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"}:
+    if wanted & ({"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"} | set(CONSTITUTIONAL_INFLAMMATORY_ITEMS)):
         sys_coupled = compute_systemic_coupled_readouts(u_channels, dt_h=dt_h)
     active_sys_items = card.active_systemic_coupled_items()
+    max_ch_card = card.mechanism_box.max_channel_drives() if card.mechanism_box is not None else {}
+    is_cytokine_card = max(float(max_ch_card.get("il6_push", 0.0)), float(max_ch_card.get("ifna_brake", 0.0))) > 0.25
 
     t_onset_col = _effective_onset_h_col(card, patient, grid)  # (G, 1)
     t_row = t_h[None, :]  # (1, T)
@@ -485,16 +492,41 @@ def simulate_card_batch(
         fr: FocalReadout | None = card.focal_readouts.get(item_id)
         if v_item.kind == "binary":
             p0 = float(v_item.healthy_prevalence or 0.01)
+            if item_id in CONSTITUTIONAL_INFLAMMATORY_ITEMS and sys_coupled is not None and is_cytokine_card:
+                p_sys = p0 + (1.0 - p0) * sys_coupled[f"{item_id}_excess"]
+                trajectories[item_id] = np.clip(p_sys, 0.005, 0.97)
+                continue
             if fr is None:
                 p_base = np.full((g_len, t_len), p0, dtype=np.float64)
             else:
-                f_resp = exact_bathtub_integrate(fire, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(g_len))
-                if v_item.category == "imaging" and t_inv_drain is None:
-                    # 解剖学的画像浸潤影・胸水（肺コンソリデーション・浸潤影・胸水等）は急性滲出形成（~24h）が速く、細菌殺菌後のマクロファージ吸収に ~8日 (192h) を要する非対称包絡に従う
-                    decay_slow = 0.5 ** (dt_h / 192.0)
+                is_drained_closed_coll = (
+                    t_inv_drain is not None
+                    and item_id in ("pleural_effusion", "perinephric_collection", "intra_abdominal_abscess_collection")
+                )
+                if is_drained_closed_coll:
+                    has_ign = np.maximum.accumulate(fire, axis=1) > 0.25
+                    local_coll_drive = np.where(has_ign & (t_row <= t_inv_drain + 1e-9), np.maximum(fire, 0.95), fire)
+                    f_resp = exact_bathtub_integrate(
+                        local_coll_drive, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(g_len)
+                    )
+                else:
+                    f_resp = exact_bathtub_integrate(
+                        fire, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(g_len)
+                    )
+                if v_item.category == "imaging":
+                    # 解剖学的画像浸潤影はドレナージ前マクロファージ緩徐吸収 (192h)、閉鎖腔液体貯留（胸水・膿胸・腎周囲/腹腔内膿瘍）は
+                    # ドレナージ施行時刻 t <= t_inv_drain まで隔壁内蓄積・残存 (480h) し、ドレナージ施行後 (t > t_inv_drain) に急速排出 (18h) される
+                    pre_drain_hl = 480.0 if is_drained_closed_coll else 192.0
+                    decay_slow = 0.5 ** (dt_h / pre_drain_hl)
+                    decay_drain = 0.5 ** (dt_h / 18.0)
                     f_env = f_resp.copy()
-                    for t_i in range(1, t_len):
-                        f_env[:, t_i] = np.maximum(f_env[:, t_i], decay_slow * f_env[:, t_i - 1])
+                    if t_inv_drain is None:
+                        for t_i in range(1, t_len):
+                            f_env[:, t_i] = np.maximum(f_env[:, t_i], decay_slow * f_env[:, t_i - 1])
+                    else:
+                        for t_i in range(1, t_len):
+                            dec = decay_slow if float(t_h[t_i]) <= t_inv_drain + 1e-9 else decay_drain
+                            f_env[:, t_i] = np.maximum(f_env[:, t_i], dec * f_env[:, t_i - 1])
                     f_resp = f_env
                 if fr.lag_h > 0:
                     steps = int(round(fr.lag_h / dt_h))
@@ -509,6 +541,14 @@ def simulate_card_batch(
                         f_prod = exact_bathtub_integrate(prod_raw, dt_h=dt_h, half_life_h=3.0, c0=np.zeros(g_len))
                         f_resp = np.where(is_peri_ign, np.maximum(f_resp, f_prod), f_resp)
                 p_base = p0 + (float(fr.p_present) - p0) * np.clip(f_resp, 0.0, 1.0)
+            if item_id in CONSTITUTIONAL_INFLAMMATORY_ITEMS and sys_coupled is not None:
+                p_ex = sys_coupled[f"{item_id}_excess"]
+                p_base = 1.0 - (1.0 - np.clip(p_base, 0.0, 0.99)) * (1.0 - p_ex)
+                if fr is None and item_id not in active_sys_items:
+                    trajectories[item_id] = np.full((g_len, t_len), p0, dtype=np.float64)
+                    continue
+                trajectories[item_id] = np.clip(p_base, 0.005, 0.97)
+                continue
             if item_id == "gallbladder_wall_thickening" and sys_coupled is not None:
                 p_react = sys_coupled["gallbladder_wall_thickening_reactive"]
                 p_base = 1.0 - (1.0 - np.clip(p_base, 0.0, 0.99)) * (1.0 - p_react)

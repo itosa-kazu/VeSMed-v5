@@ -101,18 +101,68 @@ BATHTUB_SPECS: dict[str, BathtubSpec] = {
 
 BATHTUB_ITEM_IDS: tuple[str, ...] = tuple(BATHTUB_SPECS.keys())
 
+# 視床下部・脳幹サイトカイン応答（IL-6 / IFN-α）に直結する非局在性全身炎症随伴症状（カード側と U_open で完全対称に評価）
+CONSTITUTIONAL_INFLAMMATORY_ITEMS: tuple[str, ...] = (
+    "fever_history",
+    "fatigue_malaise",
+    "chills_rigors",
+    "anorexia_poor_oral_intake",
+)
+
+
+def geriatric_pyrexia_gain(age_years: float | None) -> float:
+    """高齢者発熱鈍麻（Geriatric pyrexia blunting; Castle 1991 / Norman 2000）：
+    - age_years is None または <= 60歳：視床下部発熱応答ゲイン 1.00；
+    - 60歳超で滑らかに減衰し（C^1 連続）、65歳 ~0.93、75歳 ~0.76、80歳 ~0.72、85歳 0.70（約30%鈍麻）、超高齢下限 0.65。
+    """
+    if age_years is None:
+        return 1.0
+    age = float(age_years)
+    if not math.isfinite(age) or age <= 60.0:
+        return 1.0
+    x = (age - 60.0) / 25.0
+    blunt = 0.35 * (x * x) / (1.0 / 6.0 + x * x)
+    return float(min(max(1.0 - blunt, 0.65), 1.0))
+
+
+def age_resting_renal_capacity(age_years: float | None) -> float:
+    """生理的加齢に伴う安静時腎予備能の緩やかな低下（CKD/維持透析の明示がない場合のベースライン）：
+    55歳以下 1.00、70歳 ~0.94、80歳 ~0.90、85歳 ~0.88、下限 0.85（加齢性サルコペニアによるクレアチニン産生低下とバランス）。
+    """
+    if age_years is None:
+        return 1.0
+    age = float(age_years)
+    if not math.isfinite(age) or age <= 55.0:
+        return 1.0
+    frac = min(max((age - 55.0) / 35.0, 0.0), 1.0714)
+    return float(min(max(1.0 - 0.14 * frac, 0.85), 1.0))
+
 
 @dataclass(frozen=True)
 class HostModifiers:
     """宿主底子与阻断读数的对症/受体药物（作用在器官水龙头层，对所有病统一生效）。"""
 
     liver_capacity: float = 1.0        # 1.0 = 正常, 2/3 = 代償性肝硬変, 1/3 = 非代償性肝硬変, 0.0 = 劇症肝不全
-    renal_capacity: float = 1.0        # 1.0 = 正常, <1.0 = 慢性腎臓病 (CKD) 基线排泄下降
+    renal_capacity: float = 1.0        # 1.0 = 正常, <1.0 = 慢性腎臓病 (CKD) / 加齢性排泄予備能低下
     tocilizumab_block: float = 0.0     # 0..1: トシリズマブ / tocilizumab IL-6R 阻断
     antipyretic_block: float = 0.0     # 0..1: 解熱薬 / antipyretics 体温中枢压制
     z_amplitude: float = 0.0           # 个体反应幅度旋钮（标准正态先验）
+    age_years: float | None = None     # 宿主年齢（歳；None = 標準成人）
+    pyrexia_gain: float | None = None  # 視床下部発熱ゲイン（None 時は age_years から自動導出；60歳以下 1.0）
 
     def __post_init__(self) -> None:
+        if self.age_years is not None:
+            age_f = float(self.age_years)
+            if not math.isfinite(age_f) or not (0.0 <= age_f <= 130.0):
+                raise ValueError(f"age_years must be in [0, 130], got {self.age_years}")
+            object.__setattr__(self, "age_years", age_f)
+            if self.pyrexia_gain is None:
+                object.__setattr__(self, "pyrexia_gain", geriatric_pyrexia_gain(age_f))
+            if abs(self.renal_capacity - 1.0) < 1e-9:
+                object.__setattr__(self, "renal_capacity", age_resting_renal_capacity(age_f))
+        elif self.pyrexia_gain is None:
+            object.__setattr__(self, "pyrexia_gain", 1.0)
+
         if not (0.0 <= self.liver_capacity <= 1.0):
             raise ValueError(f"liver_capacity must be in [0, 1], got {self.liver_capacity}")
         if not (0.05 <= self.renal_capacity <= 1.5):
@@ -121,6 +171,9 @@ class HostModifiers:
             raise ValueError(f"tocilizumab_block must be in [0, 1], got {self.tocilizumab_block}")
         if not (0.0 <= self.antipyretic_block <= 1.0):
             raise ValueError(f"antipyretic_block must be in [0, 1], got {self.antipyretic_block}")
+        assert self.pyrexia_gain is not None
+        if not (0.50 <= float(self.pyrexia_gain) <= 1.25):
+            raise ValueError(f"pyrexia_gain must be in [0.50, 1.25], got {self.pyrexia_gain}")
 
 
 def exact_bathtub_integrate(
@@ -225,14 +278,19 @@ def compute_systemic_coupled_readouts(
     shock_precomputed: np.ndarray | None = None,
     organ_bank: OrganFaucetBank | None = None,
 ) -> dict[str, np.ndarray]:
-    """计算由全身血流动力学、重度肝実質壊死与重度肝内胆汁うっ滞直接驱动的公共跨疾病耦合读数（对全部疾病卡、双病叠加与 `open_world` 统一生效）：
+    """计算由全身血流动力学、サイトカイン発熱・倦怠感中枢、重度肝実質壊死与重度肝内胆汁うっ滞直接驱动的公共跨疾病耦合读数
+    （对全部疾病卡、双病叠加与 `open_world` 统一对称生效）：
     1. `diastolic_blood_pressure`（拡張期血圧 / Diastolic blood pressure, mmHg）：随 `hypoperfusion_shock` 与 `il6_push` 血管拡張下降，半衰期 2.0h；
     2. `shock`（ショック / Clinical shock, binary）：`hypoperfusion_shock` 的床旁临床低灌注表征確率；
     3. `gallbladder_wall_thickening_reactive`（反応性胆嚢壁浮腫性肥厚 / Reactive non-calculous gallbladder wall serosal edema）：
-       在重度肝細胞壊死 (`hepatocyte_necrosis > 0.85`) 或持続性重度肝内胆汁うっ滞 (`biliary_stasis > 0.95`) 伴門脈・リンパ還流鬱滞/漿膜浮腫時激発，与原発胆道病巣局所確率按 Noisy-OR 合成。
+       在重度肝細胞壊死 (`hepatocyte_necrosis > 0.85`) 或持続性重度肝内胆汁うっ滞 (`biliary_stasis > 0.95`) 伴門脈・リンパ還流鬱滞/漿膜浮腫時激発；
+    4. 非局在性全身サイトカイン随伴症状超過確率 (`*_excess`，健康安静 `il6_push = 0, ifna_brake = 0` 時厳密に `0.0`)：
+       `fever_history`（発熱の訴え / History of fever）、`fatigue_malaise`（倦怠感 / Fatigue or malaise）、
+       `chills_rigors`（悪寒・戦慄 / Chills or rigors）、`anorexia_poor_oral_intake`（食欲不振 / Anorexia or poor oral intake）。
     """
     u = np.maximum(np.asarray(channel_drives, dtype=np.float64), 0.0)
     il6 = u[..., 0, :]
+    ifna = u[..., 1, :]
     nec = u[..., 2, :]
     bil = u[..., 3, :]
     shock = shock_precomputed if shock_precomputed is not None else compute_hypoperfusion_shock(u, organ_bank=organ_bank)
@@ -251,10 +309,23 @@ def compute_systemic_coupled_readouts(
     p_gb_bil = np.clip(0.44 * np.clip((bil_36h - 0.95) / 0.95, 0.0, 1.0), 0.0, 0.44)
     p_reactive_gb = 1.0 - (1.0 - p_gb_nec) * (1.0 - p_gb_bil)
 
+    # 視床下部PGE2発熱中枢・脳幹sickness behavior飽和応答（il6 == 0 かつ ifna == 0 で恒等的に 0.0）
+    cyt_pyro_6h = exact_bathtub_integrate(il6 + 0.85 * ifna, dt_h=dt_h, half_life_h=6.0, c0=0.0)
+    cyt_rigor_6h = exact_bathtub_integrate(il6 + 0.40 * ifna, dt_h=dt_h, half_life_h=6.0, c0=0.0)
+    cyt_sick_14h = exact_bathtub_integrate(il6 + 0.80 * ifna, dt_h=dt_h, half_life_h=14.0, c0=0.0)
+    p_fev_ex = 0.90 * (1.0 - np.exp(-3.5 * np.maximum(cyt_pyro_6h, 0.0)))
+    p_fat_ex = 0.78 * (1.0 - np.exp(-3.0 * np.maximum(cyt_sick_14h, 0.0)))
+    p_chi_ex = 0.66 * (1.0 - np.exp(-2.1 * np.maximum(cyt_rigor_6h, 0.0)))
+    p_ano_ex = 0.68 * (1.0 - np.exp(-2.5 * np.maximum(cyt_sick_14h, 0.0)))
+
     return {
         "diastolic_blood_pressure": dbp_traj,
         "shock": p_shock,
         "gallbladder_wall_thickening_reactive": p_reactive_gb,
+        "fever_history_excess": p_fev_ex,
+        "fatigue_malaise_excess": p_fat_ex,
+        "chills_rigors_excess": p_chi_ex,
+        "anorexia_poor_oral_intake_excess": p_ano_ex,
     }
 
 
@@ -435,7 +506,11 @@ def compute_organ_trajectories(
             if "absolute_neutrophil_count" in wanted:
                 targets["absolute_neutrophil_count"] = wbc_t * (nf_t / 100.0)
         if "body_temperature" in wanted:
-            targets["body_temperature"] = BATHTUB_SPECS["body_temperature"].basal + dy_inf[..., 5]
+            raw_bt = BATHTUB_SPECS["body_temperature"].basal + dy_inf[..., 5]
+            pg = float(modifiers.pyrexia_gain if modifiers.pyrexia_gain is not None else 1.0)
+            if abs(pg - 1.0) > 1e-9:
+                raw_bt = np.where(raw_bt > 36.8, 36.8 + pg * (raw_bt - 36.8), raw_bt)
+            targets["body_temperature"] = raw_bt
         if "serum_albumin" in wanted:
             targets["serum_albumin"] = BATHTUB_SPECS["serum_albumin"].basal + dy_inf[..., 6]
 
@@ -692,6 +767,28 @@ def verify_organ_hard_constraints(organ_bank: OrganFaucetBank | None = None) -> 
     sys_zero = compute_systemic_coupled_readouts(zero_u, dt_h, organ_bank=bank)
     if float(np.max(sys_zero["gallbladder_wall_thickening_reactive"])) > 1e-12:
         violations.append("Reactive gallbladder wall edema zero-point violated at zero hepatocyte_necrosis and biliary_stasis")
+    for c_iid in CONSTITUTIONAL_INFLAMMATORY_ITEMS:
+        ex_key = f"{c_iid}_excess"
+        if float(np.max(np.abs(sys_zero[ex_key]))) > 1e-12:
+            violations.append(f"Constitutional symptom zero-point violated for {c_iid} at zero il6_push/ifna_brake")
+    u_il6_scan = np.zeros((len(levels), len(CHANNELS), 72), dtype=np.float64)
+    u_il6_scan[:, 0, :] = levels[:, None]
+    sys_il6 = compute_systemic_coupled_readouts(u_il6_scan, dt_h, organ_bank=bank)
+    for c_iid in CONSTITUTIONAL_INFLAMMATORY_ITEMS:
+        if np.any(np.diff(sys_il6[f"{c_iid}_excess"][:, -1]) < -1e-7):
+            violations.append(f"Systemic scan violated: {c_iid}_excess not monotone non-decreasing in il6_push")
+    r_temp_adult = compute_organ_trajectories(
+        u_il6_scan, dt_h, modifiers=HostModifiers(age_years=40.0), only_items=("body_temperature",), organ_bank=bank
+    )["body_temperature"][:, -1]
+    r_temp_elder = compute_organ_trajectories(
+        u_il6_scan, dt_h, modifiers=HostModifiers(age_years=85.0), only_items=("body_temperature",), organ_bank=bank
+    )["body_temperature"][:, -1]
+    if not (36.3 <= float(r_temp_elder[0]) <= 37.4):
+        violations.append(f"Geriatric healthy zero-point violated for body_temperature: {r_temp_elder[0]:.3f}")
+    if np.any(np.diff(r_temp_elder) < -1e-7):
+        violations.append("Geriatric scan violated: body_temperature not monotone non-decreasing in il6_push at age=85")
+    if float(r_temp_elder[-1] - 36.8) >= 0.80 * float(r_temp_adult[-1] - 36.8):
+        violations.append("Geriatric pyrexia blunting violated: age=85 fever rise not attenuated relative to age=40")
     sys_nec = compute_systemic_coupled_readouts(u_nec, dt_h, organ_bank=bank)
     if np.any(np.diff(sys_nec["gallbladder_wall_thickening_reactive"][:, -1]) < -1e-7):
         violations.append("Systemic scan violated: reactive gallbladder wall edema not monotone in hepatocyte_necrosis")
