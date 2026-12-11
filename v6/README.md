@@ -25,6 +25,7 @@
 - **双钟动态迷雾打牌 + 主动拆信封收敛报告（8 张神经卡 4,648 参数 + 逐轮回放）**：`v6/RESULTS_2026-12-10_rolling_poker.md`
 - **Phase-4 演进与 `PMC13773744` 一发盲测报告（10 张神经卡）**：`v6/RESULTS_2026-12-10_phase4_and_blind2.md`
 - **Wave-1/Wave-2（12 例全新在线 PMC 纵向病例）双盲测与 Phase-5 第一性原理涌现演进报告（2026-12-11）**：`v6/RESULTS_2026-12-11_phase5_and_blind_waves.md`
+- **Phase-6/Phase-7 第一性原理涌现演进与 Wave-3/Wave-4（12 例全新在线 PMC 纵向病例）双闭环盲测报告（2026-12-11，46/46 单元测试，Wave-4 6/6 零假加冕 & 4/4 叶层第一 & 10/10 轮近邻扩名单）**：`v6/RESULTS_2026-12-11_phase6_phase7_blind_loop.md`
 
 ## 命令行入口
 
