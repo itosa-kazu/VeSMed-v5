@@ -331,9 +331,9 @@ def extract_sealed_envelope(case_path: str | Path) -> tuple[SealedAssayItem, ...
             if pol is not None:
                 _record_assay("pneumococcal_rapid_antigen", t_h, pol, blob)
 
-        # C. 呼吸器ウイルス迅速抗原・PCR（インフルエンザ / SARS-CoV-2 / アデノ / RSV / hMPV / パラインフルエンザ / ライノ・エンテロ / 呼吸器ウイルスマルチプレックスパネル）
+        # C. 呼吸器ウイルス迅速抗原・PCR（インフルエンザ / SARS-CoV-2 / 2019-nCoV / アデノ / RSV / hMPV / パラインフルエンザ / ライノ・エンテロ / 呼吸器ウイルスマルチプレックスパネル）
         primary_viral_pat = (
-            r"sars-cov-2|covid-19|influenza|adenovirus|respiratory syncytial|\brsv\b|"
+            r"sars-cov-2|covid-19|2019-ncov|coronavirus|influenza|adenovirus|respiratory syncytial|\brsv\b|"
             r"metapneumovirus|parainfluenza|rhinovirus|enterovirus|viral pathogens"
         )
         if re.search(primary_viral_pat, low) and any(w in low for w in ("pcr", "rt-pcr", "antigen", "swab", "panel")):

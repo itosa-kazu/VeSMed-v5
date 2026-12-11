@@ -18,6 +18,8 @@ from .physiology import (
     CHANNEL_INDEX,
     CHANNELS,
     HostModifiers,
+    apply_steroid_demargination_to_trajectories,
+    compute_action_physiological_effects,
     compute_organ_trajectories,
     compute_systemic_coupled_readouts,
     exact_bathtub_integrate,
@@ -407,6 +409,13 @@ def simulate_card_batch(
             )
         )
 
+    now_h = patient.current_time_h()
+    act_tuples = tuple((a.action_id, a.t_h) for a in patient.actions if a.t_h <= now_h + 1e-9) + tuple(
+        (a.action_id, a.t_h) for a in extra_actions
+    )
+    act_fx = compute_action_physiological_effects(act_tuples, t_h, dt_h)
+    apply_steroid_demargination_to_trajectories(trajectories, act_fx)
+
     # 非浴缸局灶项（二值体征/影像的概率轨迹，或局部连续项如 serum_sodium / eosinophils）及公共全身血流动力学/重度肝壊死耦合项
     sys_coupled: dict[str, np.ndarray] | None = None
     if wanted & {"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"}:
@@ -460,15 +469,23 @@ def simulate_card_batch(
         elif v_item.kind == "continuous":
             h_mid_z = v_item.healthy_mid_log()
             if fr is None or fr.peak_range is None:
-                trajectories[item_id] = np.full((g_len, t_len), v_item.untransform(h_mid_z), dtype=np.float64)
+                z_traj = np.full((g_len, t_len), h_mid_z, dtype=np.float64)
             else:
                 f_resp = exact_bathtub_integrate(fire, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(g_len))
                 peak_mid = fr.peak_range.mid(log=v_item.log_scale)
                 peak_z = v_item.transform(peak_mid)
                 z_traj = h_mid_z + sev_col * f_resp * (peak_z - h_mid_z)
-                if v_item.log_scale:
-                    trajectories[item_id] = np.maximum(np.exp(z_traj) - v_item.log_offset, 1e-6)
-                else:
-                    trajectories[item_id] = z_traj
+            if item_id == "serum_amylase" and "serum_amylase_log_delta" in act_fx:
+                z_traj = z_traj + act_fx["serum_amylase_log_delta"][None, :]
+            elif item_id == "serum_lipase" and "serum_lipase_log_delta" in act_fx:
+                z_traj = z_traj + act_fx["serum_lipase_log_delta"][None, :]
+            elif item_id == "lymphocyte_fraction" and "lym_frac_delta" in act_fx:
+                z_traj = np.clip(z_traj + act_fx["lym_frac_delta"][None, :], 2.0, 95.0)
+            elif item_id == "absolute_lymphocyte_count" and "alc_delta" in act_fx:
+                z_traj = np.clip(z_traj + act_fx["alc_delta"][None, :], 0.12, 20.0)
+            if v_item.log_scale:
+                trajectories[item_id] = np.maximum(np.exp(z_traj) - v_item.log_offset, 1e-6)
+            else:
+                trajectories[item_id] = z_traj
 
     return trajectories, fire

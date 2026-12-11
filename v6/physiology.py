@@ -225,15 +225,16 @@ def compute_systemic_coupled_readouts(
     shock_precomputed: np.ndarray | None = None,
     organ_bank: OrganFaucetBank | None = None,
 ) -> dict[str, np.ndarray]:
-    """计算由全身血流动力学与重度肝実質壊死直接驱动的公共跨疾病耦合读数（对全部疾病卡、双病叠加与 `open_world` 统一生效）：
+    """计算由全身血流动力学、重度肝実質壊死与重度肝内胆汁うっ滞直接驱动的公共跨疾病耦合读数（对全部疾病卡、双病叠加与 `open_world` 统一生效）：
     1. `diastolic_blood_pressure`（拡張期血圧 / Diastolic blood pressure, mmHg）：随 `hypoperfusion_shock` 与 `il6_push` 血管拡張下降，半衰期 2.0h；
     2. `shock`（ショック / Clinical shock, binary）：`hypoperfusion_shock` 的床旁临床低灌注表征確率；
-    3. `gallbladder_wall_thickening_reactive`（反応性胆嚢壁浮腫性肥厚 / Reactive parenchymal-hepatitis gallbladder wall edema）：
-       仅在重度肝細胞壊死 (`hepatocyte_necrosis > 0.85`) 伴门脉/淋巴回流受阻时激发，与原发胆道病灶局灶概率按 Noisy-OR 合成。
+    3. `gallbladder_wall_thickening_reactive`（反応性胆嚢壁浮腫性肥厚 / Reactive non-calculous gallbladder wall serosal edema）：
+       在重度肝細胞壊死 (`hepatocyte_necrosis > 0.85`) 或持続性重度肝内胆汁うっ滞 (`biliary_stasis > 0.95`) 伴門脈・リンパ還流鬱滞/漿膜浮腫時激発，与原発胆道病巣局所確率按 Noisy-OR 合成。
     """
     u = np.maximum(np.asarray(channel_drives, dtype=np.float64), 0.0)
     il6 = u[..., 0, :]
     nec = u[..., 2, :]
+    bil = u[..., 3, :]
     shock = shock_precomputed if shock_precomputed is not None else compute_hypoperfusion_shock(u, organ_bank=organ_bank)
 
     dbp_target = np.clip(75.0 - 24.0 * np.clip(shock, 0.0, 1.35) - 2.5 * np.clip(il6, 0.0, 1.5), 30.0, 120.0)
@@ -245,13 +246,89 @@ def compute_systemic_coupled_readouts(
     p_shock = np.clip(p0_shock + (0.92 - p0_shock) * np.clip(1.15 * shock_2h, 0.0, 1.0), p0_shock, 0.95)
 
     nec_24h = exact_bathtub_integrate(nec, dt_h=dt_h, half_life_h=24.0, c0=0.0)
-    p_reactive_gb = np.clip(0.54 * np.clip((nec_24h - 0.85) / 0.90, 0.0, 1.0), 0.0, 0.54)
+    bil_36h = exact_bathtub_integrate(bil, dt_h=dt_h, half_life_h=36.0, c0=0.0)
+    p_gb_nec = np.clip(0.54 * np.clip((nec_24h - 0.85) / 0.90, 0.0, 1.0), 0.0, 0.54)
+    p_gb_bil = np.clip(0.44 * np.clip((bil_36h - 0.95) / 0.95, 0.0, 1.0), 0.0, 0.44)
+    p_reactive_gb = 1.0 - (1.0 - p_gb_nec) * (1.0 - p_gb_bil)
 
     return {
         "diastolic_blood_pressure": dbp_traj,
         "shock": p_shock,
         "gallbladder_wall_thickening_reactive": p_reactive_gb,
     }
+
+
+def compute_action_physiological_effects(
+    action_events: tuple[tuple[str, float], ...],
+    t_h: np.ndarray,
+    dt_h: float,
+) -> dict[str, np.ndarray]:
+    """医師処置・薬剤投与そのものが下流検査値に及ぼす疾患横断的な薬理・手技物理応答 (A -> Y_iatrogenic(t))：
+    1. `ercp_biliary_drainage`（ERCP・胆道ドレナージ / ERCP or biliary drainage）：
+       十二指腸乳頭・膵管口へのカニュレーション機械刺激と一過性乳頭浮腫（処置後 0..36h 放出窓、酵素クリアランス半減期 26h）により、
+       胆管炎本体の消退とは独立に一過性高アミラーゼ・高リパーゼ血症（`serum_amylase`, `serum_lipase` 対数空間パルス）を誘導する。
+    2. `start_corticosteroids`（全身ステロイド投与の開始 / Start systemic corticosteroids）：
+       血管内皮 L-セレクチン脱落とリンパ組織再分布（半減期 12h）により、感染悪化に依存しない好中球デマージネーション白血球増多
+       （`white_blood_cell_count`, `neutrophil_fraction`, `absolute_neutrophil_count` 上昇と `lymphocyte_fraction` 低下）を誘導する。
+    処置が存在しない場合は空辞書を返し、健康ゼロ点・U1-U10 に一切影響しない。
+    """
+    t_len = len(t_h)
+    if t_len == 0 or not action_events:
+        return {}
+
+    ercp_times = [th for aid, th in action_events if aid == "ercp_biliary_drainage"]
+    steroid_times = [th for aid, th in action_events if aid == "start_corticosteroids"]
+    out: dict[str, np.ndarray] = {}
+
+    if ercp_times:
+        pap_imp = np.zeros(t_len, dtype=np.float64)
+        for te in ercp_times:
+            pap_imp = np.maximum(pap_imp, ((t_h >= te) & (t_h <= (te + 36.0))).astype(np.float64))
+        e_ercp = exact_bathtub_integrate(pap_imp, dt_h=dt_h, half_life_h=26.0, c0=0.0)
+        out["ercp_papillary_pulse"] = e_ercp
+        out["serum_amylase_log_delta"] = 3.30 * e_ercp
+        out["serum_lipase_log_delta"] = 3.20 * e_ercp
+
+    if steroid_times:
+        cs_imp = np.zeros(t_len, dtype=np.float64)
+        for ts in steroid_times:
+            cs_imp = np.maximum(cs_imp, ((t_h >= (ts + 2.0)) & (t_h <= (ts + 240.0))).astype(np.float64))
+        g_cs = exact_bathtub_integrate(cs_imp, dt_h=dt_h, half_life_h=12.0, c0=0.0)
+        out["steroid_demargination_env"] = g_cs
+        out["wbc_delta"] = 4.8 * g_cs
+        out["nf_delta"] = 13.5 * g_cs
+        out["anc_delta"] = 4.2 * g_cs
+        out["lym_frac_delta"] = -8.5 * g_cs
+        out["alc_delta"] = -0.42 * g_cs
+
+    return out
+
+
+def apply_steroid_demargination_to_trajectories(
+    trajs: dict[str, np.ndarray],
+    act_fx: dict[str, np.ndarray],
+) -> None:
+    """有限血管内辺縁プール（Marginated Granulocyte Pool, MGP）飽和則に基づきグルココルチコイド脱辺縁化シフトを適用する：
+    - 非好中球性/ウイルス性/安静状態（WBC ~ 5–7, NF ~ 55–62%）では未動員 MGP が完全に循環血へ放出される；
+    - 既に G-CSF / IL-6 / カテコラミンで辺縁プールが完全動員済みの重症細菌性好中球増多（WBC >= 14, NF >= 84%）では二重加算しない。
+    """
+    if "steroid_demargination_env" not in act_fx:
+        return
+    if "white_blood_cell_count" in trajs:
+        sp = BATHTUB_SPECS["white_blood_cell_count"]
+        base = trajs["white_blood_cell_count"]
+        sat = np.clip((14.0 - base) / 7.5, 0.0, 1.0)
+        trajs["white_blood_cell_count"] = np.clip(base + sat * act_fx["wbc_delta"][None, :], sp.min_val, sp.max_val)
+    if "neutrophil_fraction" in trajs:
+        sp = BATHTUB_SPECS["neutrophil_fraction"]
+        base = trajs["neutrophil_fraction"]
+        sat = np.clip((84.0 - base) / 26.0, 0.0, 1.0)
+        trajs["neutrophil_fraction"] = np.clip(base + sat * act_fx["nf_delta"][None, :], sp.min_val, sp.max_val)
+    if "absolute_neutrophil_count" in trajs:
+        sp = BATHTUB_SPECS["absolute_neutrophil_count"]
+        base = trajs["absolute_neutrophil_count"]
+        sat = np.clip((11.0 - base) / 6.8, 0.0, 1.0)
+        trajs["absolute_neutrophil_count"] = np.clip(base + sat * act_fx["anc_delta"][None, :], sp.min_val, sp.max_val)
 
 
 def compute_tubular_injury(shock: np.ndarray, dt_h: float) -> np.ndarray:
@@ -614,7 +691,27 @@ def verify_organ_hard_constraints(organ_bank: OrganFaucetBank | None = None) -> 
         violations.append("Systemic scan violated: clinical shock probability not monotone non-decreasing in direct_shock")
     sys_zero = compute_systemic_coupled_readouts(zero_u, dt_h, organ_bank=bank)
     if float(np.max(sys_zero["gallbladder_wall_thickening_reactive"])) > 1e-12:
-        violations.append("Reactive gallbladder wall edema zero-point violated at zero hepatocyte_necrosis")
+        violations.append("Reactive gallbladder wall edema zero-point violated at zero hepatocyte_necrosis and biliary_stasis")
+    sys_nec = compute_systemic_coupled_readouts(u_nec, dt_h, organ_bank=bank)
+    if np.any(np.diff(sys_nec["gallbladder_wall_thickening_reactive"][:, -1]) < -1e-7):
+        violations.append("Systemic scan violated: reactive gallbladder wall edema not monotone in hepatocyte_necrosis")
+    sys_bil = compute_systemic_coupled_readouts(u_bil, dt_h, organ_bank=bank)
+    if np.any(np.diff(sys_bil["gallbladder_wall_thickening_reactive"][:, -1]) < -1e-7):
+        violations.append("Systemic scan violated: reactive gallbladder wall edema not monotone in biliary_stasis")
+
+    # 慢性腎予備能 (renal_capacity) 単調性・維持透析基線検査
+    prev_ren_cr = 1e9
+    for r_cap in (0.08, 0.25, 0.50, 1.0):
+        cr_val = float(
+            compute_organ_trajectories(
+                zero_u, dt_h, HostModifiers(renal_capacity=r_cap), only_items=("serum_creatinine",), organ_bank=bank
+            )["serum_creatinine"][-1]
+        )
+        if cr_val > prev_ren_cr + 1e-7:
+            violations.append("Renal scan violated: serum_creatinine not monotone non-increasing in renal_capacity")
+        if r_cap == 0.08 and cr_val < 8.0:
+            violations.append(f"ESRD maintenance dialysis baseline violated at renal_capacity=0.08: Cr={cr_val:.2f} < 8.0")
+        prev_ren_cr = cr_val
 
     # 5. 2時定数遅状態（marrow_mobilized / tubular_injury）の健康ゼロ点および二相性白血球減少・ショック後 ATN クレアチニン遷延検査
     ti_zero = compute_tubular_injury(np.full(t_steps, 0.35, dtype=np.float64), dt_h)

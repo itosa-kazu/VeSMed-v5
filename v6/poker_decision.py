@@ -208,6 +208,42 @@ def _get_item_category_map() -> dict[str, str]:
     return _CACHED_ITEM_CATEGORIES
 
 
+_LOCALIZING_EXAM_AND_FLUID_CATS: frozenset[str] = frozenset((
+    "physical",
+    "physical_exam",
+    "sign",
+    "urinalysis",
+    "imaging",
+    "microbiology_rapid",
+    "microbiology_presentation",
+    "csf",
+    "other_fluid",
+))
+
+
+def _is_hemodynamically_unstable(patient: V6Patient, now_h: float) -> bool:
+    """判定当前时刻患者是否处于急性血流动力学失代偿/敗血症性ショック（需紧急复苏与减压抢救）：
+    `shock >= 0.5`、`SBP < 90 mmHg`、`MAP < 65 mmHg` 或 `serum_lactate >= 4.0 mmol/L`。
+    """
+    latest: dict[str, tuple[float, float]] = {}
+    for o in patient.observations:
+        if o.t_h > now_h + 1e-9 or o.value is None:
+            continue
+        if o.item_id in ("shock", "systolic_blood_pressure", "mean_arterial_pressure", "serum_lactate"):
+            prev = latest.get(o.item_id)
+            if prev is None or o.t_h >= prev[0]:
+                latest[o.item_id] = (o.t_h, float(o.value))
+    if "shock" in latest and latest["shock"][1] >= 0.5:
+        return True
+    if "systolic_blood_pressure" in latest and latest["systolic_blood_pressure"][1] < 90.0:
+        return True
+    if "mean_arterial_pressure" in latest and latest["mean_arterial_pressure"][1] < 65.0:
+        return True
+    if "serum_lactate" in latest and latest["serum_lactate"][1] >= 4.0:
+        return True
+    return False
+
+
 def _procedure_anatomical_availability(
     proc_id: str,
     card: DiseaseCard,
@@ -215,11 +251,15 @@ def _procedure_anatomical_availability(
     target_map: dict[str, frozenset[str]],
     all_cards: dict[str, DiseaseCard] | None = None,
     fit_gain_vs_healthy: dict[str, float] | None = None,
+    has_failed_24h_abx: bool = False,
 ) -> float:
     """计算侵入性机械减压动作 `proc_id` 在当前已观察解剖证据下的因果可及有效系数 η ∈ [0, 1]：
-    - 对应解剖影像靶点已确认阳性 (`= 1`) -> η = 1.0（明确存在机械梗阻/病灶）；
-    - 对应解剖影像靶点已检查且阴性 (`= 0`) -> η = 0.0（无梗阻空插支架/空做引流的物理有效率为 0）；
-    - 对应解剖影像尚未检查 -> 若无全身抗菌薬先行稳定手段则保持 1.0；若有抗菌薬稳定手段，仅当已具备对该父器官家族具有真实跨器官似然比 (LR >= 2.3) 的客观体征/尿检/化验定位证据（排除纯主观 symptom 通症）时保留高可及率，否则降为盲穿低有效率 0.12（杜绝无尿检无超声盲推支架）。
+    - 对应解剖影像靶点已确认阳性 (`= 1`，如 `biliary_duct_dilation=1` / `hydronephrosis=1` / `gallbladder_wall_thickening=1`) -> η = 1.0；
+    - 对应解剖影像靶点已检查且阴性 (`= 0`) -> η = 0.0（无机械梗阻空做 ERCP/插支架的物理收益为 0）；
+    - 对应解剖影像尚未检查：
+      * 仅认真正的局灶查体/体液定位所见（`physical` / `urinalysis` 等，严禁把非特异全身酶学 `lab_other` 如轻度 `serum_lipase` 当作胆管扩张解剖证据）；
+      * 若患者处于急性ショック失代偿 (`_is_hemodynamically_unstable`) 或 >=20h 先行抗菌薬治疗失败 (`has_failed_24h_abx`) 且具脏器定位/黄疸表现，赋予紧急抢救可及率 η = 0.88；
+      * 若血流动力学稳定且尚未做靶点影像（无论该卡是否有抗菌薬稳定手段，如无热黄疸未查超声前），保持审慎先验 η ∈ {0.04, 0.16}，避免未查超声盲上侵入性 ERCP/支架，同时自然涌现靶点影像的高 Decision-Flip EVOI。
     """
     targets = target_map.get(proc_id, frozenset())
     if not targets:
@@ -232,13 +272,6 @@ def _procedure_anatomical_availability(
     if obs_polarities:
         return 1.0 if any(v >= 0.5 for v in obs_polarities) else 0.0
 
-    has_stabilizing_abx = any(
-        a in SYSTEMIC_ANTIMICROBIAL_ACTIONS and e.residual_drive < 0.75
-        for a, e in card.action_effects.items()
-    )
-    if not has_stabilizing_abx:
-        return 1.0
-
     cat_map = _get_item_category_map()
     gh = fit_gain_vs_healthy or {}
     other_cards = [
@@ -246,10 +279,16 @@ def _procedure_anatomical_availability(
         if c.parent_group != card.parent_group
     ]
     has_organ_focal_evidence = False
+    has_icteric_cholestasis = False
     for o in patient.observations:
         if o.t_h > now_h + 1e-9 or o.item_id in _NON_LOCALIZING_CONSTITUTIONAL_IDS:
             continue
-        if cat_map.get(o.item_id) == "symptom":
+        if o.item_id == "jaundice" and (o.value or 0.0) >= 0.5:
+            has_icteric_cholestasis = True
+        elif o.item_id == "serum_bilirubin_total" and (o.value or 0.0) >= 2.5:
+            has_icteric_cholestasis = True
+        ocat = cat_map.get(o.item_id, "")
+        if ocat not in _LOCALIZING_EXAM_AND_FLUID_CATS:
             continue
         fr = card.focal_readouts.get(o.item_id)
         if fr is None:
@@ -274,7 +313,40 @@ def _procedure_anatomical_availability(
             has_organ_focal_evidence = True
             break
 
-    return 0.88 if has_organ_focal_evidence else 0.04
+    has_stabilizing_abx = any(
+        aid in SYSTEMIC_ANTIMICROBIAL_ACTIONS and eff.residual_drive < 0.75
+        for aid, eff in card.action_effects.items()
+    )
+    own_ch = card.mechanism_box.max_channel_drives() if card.mechanism_box is not None else {}
+    has_competing_non_surgical_etiology = bool(patient.exposures)
+    if (not has_competing_non_surgical_etiology) and all_cards:
+        for oc in all_cards.values():
+            if oc.disease_id == card.disease_id:
+                continue
+            oc_eff = oc.action_effects.get(proc_id)
+            if oc_eff is not None and oc_eff.residual_drive < 0.90:
+                continue
+            oc_ch = oc.mechanism_box.max_channel_drives() if oc.mechanism_box is not None else {}
+            if any(
+                own_ch.get(ch_k, 0.0) > 0.35 and oc_ch.get(ch_k, 0.0) > 0.35
+                for ch_k in ("biliary_stasis", "hepatocyte_necrosis", "alveolar_shunt")
+            ):
+                has_competing_non_surgical_etiology = True
+                break
+    if (not has_stabilizing_abx) and (not has_competing_non_surgical_etiology):
+        return 1.0
+
+    is_urgent_rescue = _is_hemodynamically_unstable(patient, now_h) or has_failed_24h_abx
+    biliary_shock_localized = (
+        is_urgent_rescue
+        and has_icteric_cholestasis
+        and ("biliary_duct_dilation" in targets or "gallbladder_wall_thickening" in targets)
+    )
+    if is_urgent_rescue and (has_organ_focal_evidence or biliary_shock_localized):
+        return 0.88
+    if has_organ_focal_evidence:
+        return 0.16
+    return 0.04
 
 
 def _build_candidate_strategies(
@@ -1168,6 +1240,12 @@ def evaluate_antimicrobial_regimens_poker(
             else:
                 ew_bp_miss = ew_bp0
                 ew_rp_miss = ew_rp0
+            has_failed_abx_d = any(
+                act.action_id in SYSTEMIC_ANTIMICROBIAL_ACTIONS
+                and (now_h - act.t_h) >= 20.0
+                and float(fit.action_efficacy_post.get(act.action_id, 1.0)) < 0.25
+                for act in patient.actions
+            )
             anat_eta_proc = _procedure_anatomical_availability(
                 proc_id,
                 card,
@@ -1175,6 +1253,7 @@ def evaluate_antimicrobial_regimens_poker(
                 proc_target_map,
                 all_cards=cards,
                 fit_gain_vs_healthy=getattr(fit, "item_gain_vs_healthy", None),
+                has_failed_24h_abx=has_failed_abx_d,
             )
             proc_traj_cache[(did, proc_id)] = (
                 peff_spec.p_effective * anat_eta_proc,
@@ -1530,6 +1609,7 @@ def evaluate_actions_poker(
                 proc_target_map,
                 all_cards=cards,
                 fit_gain_vs_healthy=getattr(fit, "item_gain_vs_healthy", None),
+                has_failed_24h_abx=has_failed_24h_abx,
             )
             return p_raw * eta
 

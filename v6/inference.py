@@ -41,6 +41,9 @@ from .microbiology import (
 from .open_world import compute_open_world_organ_loglik
 from .physiology import (
     BATHTUB_SPECS,
+    CHANNELS,
+    apply_steroid_demargination_to_trajectories,
+    compute_action_physiological_effects,
     compute_organ_trajectories,
     compute_systemic_coupled_readouts,
     exact_bathtub_integrate,
@@ -260,6 +263,16 @@ def prepare_patient_evidence(patient: V6Patient, vocab: Vocab) -> dict[str, list
 
     prepared: dict[str, list[PreparedItemEvidence]] = {}
 
+    # 若宿主存在慢性腎予備能/肝予備能低下 (HostModifiers)，计算无急性病驱动 (U=0) 时的宿主静息器官基线稳态，
+    # 使慢性維持透析基线 Cr/BUN 等由宿主慢性排泄底子对全体疾病卡与 U_open 统一中立解释，绝不伪装成新发败血症性 ATN。
+    has_chronic_renal_mod = patient.modifiers.renal_capacity < 0.99
+    has_chronic_liver_mod = patient.modifiers.liver_capacity < 0.99
+    host_rest_steady: dict[str, float] = {}
+    if has_chronic_renal_mod or has_chronic_liver_mod:
+        zero_u_rest = np.zeros((len(CHANNELS), 24), dtype=np.float64)
+        rest_trajs = compute_organ_trajectories(zero_u_rest, dt_h=2.0, modifiers=patient.modifiers)
+        host_rest_steady = {k: float(v[-1]) for k, v in rest_trajs.items()}
+
     # 1. 连续数值轨迹块
     for item_id, bucket_map in cont_pts.items():
         it = vocab.items[item_id]
@@ -269,14 +282,38 @@ def prepare_patient_evidence(patient: V6Patient, vocab: Vocab) -> dict[str, list
 
         h_mid = it.healthy_mid_log()
         h_sig = it.healthy_sigma()
+
+        # 临床参考上限/下限 (ULN/LLN) 连续边界平滑：当词表 ULN 宽于 healthy_range[1]（如血小板 healthy_range=[150,350], ULN=450）
+        # 且观测位于上侧正常/临界区时，令 ULN 对应 ~2σ，防止 451 × 10^9/L (1.002×ULN) 被误判为 4σ 器质性剧变，同时保持下侧血小板减少灵敏度不变。
+        if it.uln is not None and float(np.min(y_arr)) > h_mid:
+            z_uln = it.transform(float(it.uln))
+            if z_uln > h_mid + 2.0 * h_sig:
+                h_sig = max(h_sig, 0.5 * (z_uln - h_mid))
+        elif it.lln is not None and float(np.max(y_arr)) < h_mid:
+            z_lln = it.transform(float(it.lln))
+            if z_lln < h_mid - 2.0 * h_sig:
+                h_sig = max(h_sig, 0.5 * (h_mid - z_lln))
+
+        if has_chronic_renal_mod and item_id in ("serum_creatinine", "blood_urea_nitrogen") and item_id in host_rest_steady:
+            h_mid = it.transform(host_rest_steady[item_id])
+            if item_id == "serum_creatinine":
+                h_sig = max(BATHTUB_SPECS[item_id].spread_log_or_lin / max(patient.modifiers.renal_capacity, 0.12), h_sig)
+            else:
+                h_sig = max(BATHTUB_SPECS[item_id].spread_log_or_lin / math.sqrt(max(patient.modifiers.renal_capacity, 0.08)), h_sig)
+
         s_jit = 0.14 if it.log_scale else 0.25 * h_sig
-        s_unk = 2.60 if it.log_scale else max(12.0 * h_sig, 1e-3)
+        s_unk = 2.60 if it.log_scale else max(12.0 * it.healthy_sigma(), 3.0 * h_sig, 1e-3)
 
         cov_h = _build_cov_block(t_arr, s_off=h_sig, s_dev=0.50 * h_sig, s_jit=s_jit)
         cov_u = _build_cov_block(t_arr, s_off=s_unk, s_dev=0.75 * s_unk, s_jit=s_jit, dev_tau_h=AR_UNK_DEV_TAU_H)
 
         if item_id in BATHTUB_SPECS:
-            s_story = max(BATHTUB_SPECS[item_id].spread_log_or_lin, h_sig)
+            base_sp = BATHTUB_SPECS[item_id].spread_log_or_lin
+            if has_chronic_renal_mod and item_id == "serum_creatinine":
+                base_sp = base_sp / max(patient.modifiers.renal_capacity, 0.12)
+            elif has_chronic_renal_mod and item_id == "blood_urea_nitrogen":
+                base_sp = base_sp / math.sqrt(max(patient.modifiers.renal_capacity, 0.08))
+            s_story = max(base_sp, h_sig)
         else:
             s_story = max(1.5 * h_sig, 0.35 if it.log_scale else h_sig)
 
@@ -411,6 +448,8 @@ class CardFitDetail:
     resolved_action_agents: dict[str, tuple[str, ...]] = field(default_factory=dict)  # 已发生治疗解析出的具体抗菌薬分子
     mol_p_eff_by_action: dict[str, float] = field(default_factory=dict)
     item_gain_vs_healthy: dict[str, float] = field(default_factory=dict)  # 每项相对健康静息分布的对数似然净增益
+    has_focal_organ_anchor: bool = False  # 是否已观察到该疾病卡声明的目标脏器/病因特异性阳性锚定（未锚定前不得加冕 identified）
+    has_parent_organ_anchor: bool = False  # 是否已观察到该父器官家族的特异性阳性定位锚定
 
 
 CardFitResult = CardFitDetail
@@ -538,8 +577,24 @@ def score_single_card(
 
     active_bathtubs = card.active_bathtub_items()
     active_sys_items = card.active_systemic_coupled_items()
+    has_ercp_tx = any(a.action_id == "ercp_biliary_drainage" and a.t_h <= now_h + 1e-9 for a in patient.actions)
+    has_steroid_tx = any(a.action_id == "start_corticosteroids" and a.t_h <= now_h + 1e-9 for a in patient.actions)
+    iatrogenic_items: set[str] = set()
+    if has_ercp_tx:
+        iatrogenic_items.update(("serum_amylase", "serum_lipase"))
+    if has_steroid_tx:
+        iatrogenic_items.update((
+            "white_blood_cell_count",
+            "neutrophil_fraction",
+            "absolute_neutrophil_count",
+            "lymphocyte_fraction",
+            "absolute_lymphocyte_count",
+        ))
+
     claimed_obs_items = tuple(
-        k for k in prepared if (k in active_bathtubs) or (k in active_sys_items) or (k in card.focal_readouts)
+        k
+        for k in prepared
+        if (k in active_bathtubs) or (k in active_sys_items) or (k in card.focal_readouts) or (k in iatrogenic_items)
     )
     trajs, _ = (
         simulate_card_batch(card, patient, grid, t_grid_h, vocab, only_items=claimed_obs_items)
@@ -563,8 +618,9 @@ def score_single_card(
         it: Item = vocab.items[item_id]
         is_claimed_bathtub = item_id in active_bathtubs
         is_claimed_sys = item_id in active_sys_items
+        is_claimed_iatro = item_id in iatrogenic_items
         focal = card.focal_readouts.get(item_id)
-        is_claimed = is_claimed_bathtub or is_claimed_sys or (focal is not None)
+        is_claimed = is_claimed_bathtub or is_claimed_sys or is_claimed_iatro or (focal is not None)
         traj_item = trajs.get(item_id)
         h_mid_item = it.healthy_mid_log() if it.kind == "continuous" else None
 
@@ -594,7 +650,10 @@ def score_single_card(
                     else:
                         mu_pred = pred_raw
                     cov_s = blk.cov_story_default
-                    if focal is not None and focal.peak_range is not None and item_id != "diastolic_blood_pressure":
+                    if has_ercp_tx and item_id in ("serum_amylase", "serum_lipase"):
+                        s_ercp = max(0.75, 1.5 * it.healthy_sigma())
+                        cov_s = _build_cov_block(blk.t_h, s_off=s_ercp, s_dev=0.60 * s_ercp, s_jit=0.22)
+                    elif focal is not None and focal.peak_range is not None and item_id != "diastolic_blood_pressure":
                         span = abs(it.transform(focal.peak_range.high) - it.transform(focal.peak_range.low))
                         s_focal = max(span / 3.0, 1.2 * it.healthy_sigma())
                         s_jit = 0.14 if it.log_scale else 0.25 * it.healthy_sigma()
@@ -603,12 +662,22 @@ def score_single_card(
                         cov_s = _build_cov_block(blk.t_h, s_off=s_focal, s_dev=0.55 * s_focal, s_jit=s_jit)
 
                     ll_story, z2_story = _score_block_batch(blk.y_trans, mu_pred, cov_s, h_mid=h_mid_item)
-                    if item_id in BATHTUB_SPECS:
+                    if has_ercp_tx and item_id in ("serum_amylase", "serum_lipase"):
+                        fa = max(float(focal.fraction_affected) if focal is not None else 0.0, 0.55)
+                    elif has_steroid_tx and item_id in (
+                        "white_blood_cell_count",
+                        "neutrophil_fraction",
+                        "absolute_neutrophil_count",
+                    ):
+                        fa = max(card.organ_bathtub_fraction_affected(item_id, is_vital=False), 0.80)
+                    elif item_id in BATHTUB_SPECS:
                         fa = card.organ_bathtub_fraction_affected(item_id, is_vital=(it.category == "vital"))
                     elif item_id == "diastolic_blood_pressure":
                         fa = 0.78
                     elif focal is not None:
                         fa = float(focal.fraction_affected)
+                    elif has_steroid_tx and item_id in ("lymphocyte_fraction", "absolute_lymphocyte_count"):
+                        fa = 0.75
                     else:
                         fa = 0.78 if it.category == "vital" else 0.96
                     if fa >= 0.999:
@@ -736,6 +805,19 @@ def score_single_card(
     severe_claimed_mismatch: list[str] = []
     own_structural_pos = 0
     unclaimed_structural_pos: list[str] = []
+    low_prob_spillover_structural_pos: list[str] = []
+    liver_abn_pos = False
+    pos_imaging_or_rapid_anchor = False
+    pos_objective_organ_anchor = False
+    pos_specific_focal_exam = False
+
+    card_declares_imaging_hallmark = any(
+        fid in vocab.items
+        and vocab.items[fid].category == "imaging"
+        and fid not in non_localizing_structural_items
+        and (fr.p_present or 0.0) >= 0.80
+        for fid, fr in card.focal_readouts.items()
+    )
 
     abn_count = sum(1 for blks in prepared.values() if any(b.is_markedly_abnormal for b in blks))
 
@@ -758,11 +840,14 @@ def score_single_card(
         is_item_claimed = (
             (item_id in active_bathtubs)
             or (item_id in active_sys_items)
+            or (item_id in iatrogenic_items)
             or (item_id in card.focal_readouts)
         )
         # 仅在与 unexplained_abn_penalty 完全一致的 per_item_unk_ll 对数尺度上累加真正异常/病理激活项的正向解释增益
         if is_item_claimed and (is_abn or gain_vs_h > 0.50) and bf_item > 0.20:
             explained_pos_gain += bf_item
+        if is_abn and it_meta.category == "lab_liver" and gain_vs_h > 0.45 and bf_item > 0.20:
+            liver_abn_pos = True
 
         if it_meta.kind == "binary" and any(float(np.max(b.y_trans)) > 0.5 for b in blocks):
             p0_struct = float(it_meta.healthy_prevalence or 0.01)
@@ -772,11 +857,46 @@ def score_single_card(
                 and is_item_claimed
                 and item_id not in non_localizing_structural_items
                 and p0_struct <= 0.03
-                and (fr_own is not None and (fr_own.p_present or 0.0) >= 0.25)
+                and (fr_own is not None and (fr_own.p_present or 0.0) >= 0.45)
             ):
                 own_structural_pos += 1
+                pos_objective_organ_anchor = True
+                if it_meta.category in ("imaging", "microbiology_rapid", "csf", "other_fluid"):
+                    pos_imaging_or_rapid_anchor = True
+            elif (
+                it_meta.category == "urinalysis"
+                and item_id not in non_localizing_structural_items
+                and fr_own is not None
+                and (fr_own.p_present or 0.0) >= 0.45
+            ):
+                pos_objective_organ_anchor = True
+            elif (
+                it_meta.category in ("physical", "physical_exam", "sign")
+                and p0_struct <= 0.005
+                and item_id not in non_localizing_structural_items
+                and fr_own is not None
+                and (fr_own.p_present or 0.0) >= 0.45
+            ):
+                pos_specific_focal_exam = True
             elif (not is_item_claimed) and _is_high_specificity_structural_binary(it_meta):
                 unclaimed_structural_pos.append(item_id)
+            elif (
+                fr_own is not None
+                and (fr_own.p_present or 0.0) < 0.20
+                and it_meta.category in STRUCTURAL_BINARY_CATS
+                and p0_struct <= 0.005
+                and item_id not in non_localizing_structural_items
+            ):
+                low_prob_spillover_structural_pos.append(item_id)
+        elif (
+            it_meta.kind == "continuous"
+            and is_abn
+            and it_meta.category in OBJECTIVE_ORGAN_ANCHOR_CATS
+            and item_id not in non_localizing_structural_items
+        ):
+            fr_own_c = card.focal_readouts.get(item_id)
+            if fr_own_c is not None and fr_own_c.fraction_affected >= 0.60 and gain_vs_h > 0.40 and bf_item > 0.20:
+                pos_objective_organ_anchor = True
 
         if is_abn and core_bf_item < -1.15:
             residuals.append(item_id)
@@ -786,8 +906,28 @@ def score_single_card(
             else:
                 unexplained_abn_penalty += 0.25 * min(abs(core_bf_item), 4.0)
 
+    if card.driver_mode == "exposure":
+        has_drug_ctx = bool(patient.exposures) or any(a.action_id == "stop_suspected_drug" for a in patient.actions)
+        has_focal_organ_anchor = has_drug_ctx and liver_abn_pos
+        has_parent_organ_anchor = has_focal_organ_anchor
+        if has_focal_organ_anchor:
+            own_structural_pos = max(own_structural_pos, 1)
+    elif card_declares_imaging_hallmark:
+        has_focal_organ_anchor = pos_imaging_or_rapid_anchor
+        has_parent_organ_anchor = pos_imaging_or_rapid_anchor or pos_objective_organ_anchor
+    else:
+        has_focal_organ_anchor = pos_objective_organ_anchor or pos_specific_focal_exam
+        has_parent_organ_anchor = has_focal_organ_anchor
+        if has_focal_organ_anchor:
+            own_structural_pos = max(own_structural_pos, 1)
+
+    if own_structural_pos == 0 and low_prob_spillover_structural_pos:
+        for sp_iid in low_prob_spillover_structural_pos:
+            if sp_iid not in unclaimed_structural_pos:
+                unclaimed_structural_pos.append(sp_iid)
+
     # 严格履行 AGENTS.md 报名表合同第 2 条与"只划掉不加冕"无锚定结构矛盾律：
-    # - 若本假说已有自身高特异器质性/病原学阳性锚定 (own_structural_pos >= 1)，单项额外未声称所见视为合并症/旁观反应（进 residual_items，绝不一票否决）；
+    # - 若本假说已有自身高特异器质性/病原学阳性锚定 (own_structural_pos >= 1)，1-2 项局部波及/合并症所见在强正向轨迹支撑下进 residual_items，绝不硬布尔一票否决；
     # - 若本假说自身毫无器质性/病原学阳性锚定 (own_structural_pos == 0，仅靠通用下游炎症/肝酶搭便车)，却遗留高特异器质性病灶阳性无法解释，则禁止假加冕。
     fail_reasons: list[str] = []
     min_flat_bf_needed = 2.0 if abn_count >= 2 else 0.8
@@ -795,11 +935,18 @@ def score_single_card(
         fail_reasons.append(f"weak_vs_unknown(logBF_flat={log_bf_flat:.2f}<{min_flat_bf_needed})")
     elif log_lik_open_world is not None and abn_count >= 2 and log_bf_open < -0.90:
         fail_reasons.append(f"worse_than_open_organ(logBF={log_bf_open:.2f}<-0.90)")
-    if len(severe_claimed_mismatch) >= 2 or (len(severe_claimed_mismatch) == 1 and explained_pos_gain < 10.0):
+    if len(severe_claimed_mismatch) > 0 and (10.0 * len(severe_claimed_mismatch)) > explained_pos_gain:
         fail_reasons.append(f"claimed_trajectory_mismatch({','.join(severe_claimed_mismatch[:3])})")
     if negated_hallmarks:
         fail_reasons.append(f"negated_hallmark({','.join(negated_hallmarks[:2])})")
-    if (unclaimed_structural_pos and own_structural_pos == 0) or len(unclaimed_structural_pos) >= 2:
+    if (
+        (unclaimed_structural_pos and own_structural_pos == 0)
+        or len(unclaimed_structural_pos) >= 3
+        or (
+            len(unclaimed_structural_pos) == 2
+            and (own_structural_pos < 2 or explained_pos_gain < 28.0 or log_bf_open < 8.0)
+        )
+    ):
         fail_reasons.append(f"unanchored_structural_finding({','.join(unclaimed_structural_pos[:2])})")
     if len(unclaimed_residuals) >= 2 and unexplained_abn_penalty >= 0.62 * max(explained_pos_gain, 1.2):
         fail_reasons.append(f"unexplained_abnormalities({','.join(unclaimed_residuals[:4])})")
@@ -824,6 +971,8 @@ def score_single_card(
         resolved_action_agents=resolved_action_agents,
         mol_p_eff_by_action=mol_p_eff_by_action,
         item_gain_vs_healthy=item_gain_vs_healthy,
+        has_focal_organ_anchor=has_focal_organ_anchor,
+        has_parent_organ_anchor=has_parent_organ_anchor,
     )
 
 
@@ -978,6 +1127,24 @@ def score_coinfection_pair(
             )
         )
 
+    now_h_ab = patient.current_time_h()
+    act_tuples_ab = tuple((a.action_id, a.t_h) for a in patient.actions if a.t_h <= now_h_ab + 1e-9)
+    act_fx_ab = compute_action_physiological_effects(act_tuples_ab, t_grid_h, dt_h)
+    has_ercp_ab = "ercp_papillary_pulse" in act_fx_ab
+    has_steroid_ab = "steroid_demargination_env" in act_fx_ab
+    iatrogenic_ab: set[str] = set()
+    if has_ercp_ab:
+        iatrogenic_ab.update(("serum_amylase", "serum_lipase"))
+    if has_steroid_ab:
+        iatrogenic_ab.update((
+            "white_blood_cell_count",
+            "neutrophil_fraction",
+            "absolute_neutrophil_count",
+            "lymphocyte_fraction",
+            "absolute_lymphocyte_count",
+        ))
+        apply_steroid_demargination_to_trajectories(trajs_ab, act_fx_ab)
+
     sys_ab = (
         compute_systemic_coupled_readouts(u_ab, dt_h=dt_h)
         if (set(prepared.keys()) & {"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"})
@@ -1017,6 +1184,14 @@ def score_coinfection_pair(
             dza = _focal_continuous_z_shift(card_a, fire_a, sub_a.severity, v_item, h_mid_z, dt_h)
             dzb = _focal_continuous_z_shift(card_b, fire_b, sub_b.severity, v_item, h_mid_z, dt_h)
             z_ab = (h_mid_z + dza[:, None, :] + dzb[None, :, :]).reshape(g_ab, t_len)
+            if item_id == "serum_amylase" and "serum_amylase_log_delta" in act_fx_ab:
+                z_ab = z_ab + act_fx_ab["serum_amylase_log_delta"][None, :]
+            elif item_id == "serum_lipase" and "serum_lipase_log_delta" in act_fx_ab:
+                z_ab = z_ab + act_fx_ab["serum_lipase_log_delta"][None, :]
+            elif item_id == "lymphocyte_fraction" and "lym_frac_delta" in act_fx_ab:
+                z_ab = np.clip(z_ab + act_fx_ab["lym_frac_delta"][None, :], 2.0, 95.0)
+            elif item_id == "absolute_lymphocyte_count" and "alc_delta" in act_fx_ab:
+                z_ab = np.clip(z_ab + act_fx_ab["alc_delta"][None, :], 0.12, 20.0)
             if v_item.log_scale:
                 trajs_ab[item_id] = np.maximum(np.exp(z_ab) - v_item.log_offset, 1e-6)
             else:
@@ -1042,6 +1217,7 @@ def score_coinfection_pair(
         is_claimed = (
             (item_id in active_bathtubs_ab)
             or (item_id in active_sys_ab)
+            or (item_id in iatrogenic_ab)
             or (fa_focal is not None)
             or (fb_focal is not None)
         )
@@ -1255,6 +1431,7 @@ def score_coinfection_pair(
         is_item_claimed = (
             (item_id in active_bathtubs_ab)
             or (item_id in active_sys_ab)
+            or (item_id in iatrogenic_ab)
             or (item_id in card_a.focal_readouts)
             or (item_id in card_b.focal_readouts)
         )
@@ -1269,9 +1446,17 @@ def score_coinfection_pair(
             and gain_vs_h > 0.40
             and bf_item > 0.20
         ):
-            if item_id in card_a.focal_readouts:
+            fa_anc = card_a.focal_readouts.get(item_id)
+            fb_anc = card_b.focal_readouts.get(item_id)
+            if fa_anc is not None and (
+                (fa_anc.kind == "binary" and (fa_anc.p_present or 0.0) >= 0.45)
+                or (fa_anc.kind != "binary" and fa_anc.fraction_affected >= 0.60)
+            ):
                 grounded_a = True
-            if item_id in card_b.focal_readouts:
+            if fb_anc is not None and (
+                (fb_anc.kind == "binary" and (fb_anc.p_present or 0.0) >= 0.45)
+                or (fb_anc.kind != "binary" and fb_anc.fraction_affected >= 0.60)
+            ):
                 grounded_b = True
         if it_meta.kind == "binary" and any(float(np.max(b.y_trans)) > 0.5 for b in blocks):
             p0_struct = float(it_meta.healthy_prevalence or 0.01)
@@ -1283,8 +1468,8 @@ def score_coinfection_pair(
                 and item_id not in non_localizing_structural_items
                 and p0_struct <= 0.03
                 and (
-                    (fa_o is not None and (fa_o.p_present or 0.0) >= 0.25)
-                    or (fb_o is not None and (fb_o.p_present or 0.0) >= 0.25)
+                    (fa_o is not None and (fa_o.p_present or 0.0) >= 0.45)
+                    or (fb_o is not None and (fb_o.p_present or 0.0) >= 0.45)
                 )
             ):
                 own_structural_pos += 1
@@ -1298,15 +1483,13 @@ def score_coinfection_pair(
             else:
                 unexplained_abn_penalty += 0.25 * min(abs(core_bf_item), 4.0)
 
+    grounded_a = grounded_a and fit_a.has_focal_organ_anchor
+    grounded_b = grounded_b and fit_b.has_focal_organ_anchor
     if card_a.driver_mode == "exposure":
-        grounded_a = grounded_a and liver_abn_pos
+        grounded_a = fit_a.has_focal_organ_anchor and liver_abn_pos
     if card_b.driver_mode == "exposure":
-        grounded_b = grounded_b and liver_abn_pos
-    pair_organ_grounded = (
-        (grounded_a or grounded_b)
-        if card_a.parent_group == card_b.parent_group
-        else (grounded_a and grounded_b)
-    )
+        grounded_b = fit_b.has_focal_organ_anchor and liver_abn_pos
+    pair_organ_grounded = grounded_a and grounded_b
 
     fail_reasons: list[str] = []
     min_flat_bf_needed = 2.0 if abn_count >= 2 else 0.8
@@ -1314,7 +1497,7 @@ def score_coinfection_pair(
         fail_reasons.append(f"weak_vs_unknown(logBF_flat={log_bf_flat:.2f}<{min_flat_bf_needed})")
     elif abn_count >= 2 and log_bf_open < -0.90:
         fail_reasons.append(f"worse_than_open_organ(logBF={log_bf_open:.2f}<-0.90)")
-    if len(severe_claimed_mismatch) >= 2 or (len(severe_claimed_mismatch) == 1 and explained_pos_gain < 10.0):
+    if len(severe_claimed_mismatch) > 0 and (10.0 * len(severe_claimed_mismatch)) > explained_pos_gain:
         fail_reasons.append(f"claimed_trajectory_mismatch({','.join(severe_claimed_mismatch[:3])})")
     if negated_hallmarks:
         fail_reasons.append(f"negated_hallmark({','.join(negated_hallmarks[:2])})")
@@ -1378,26 +1561,7 @@ def _select_candidate_coinfection_pairs(
     }
 
     def _has_objective_organ_anchor(d_id: str) -> bool:
-        c_obj = cards[d_id]
-        bf_d = fits[d_id].item_log_bf
-        gh_d = fits[d_id].item_gain_vs_healthy
-        if c_obj.driver_mode == "exposure":
-            if not has_active_exposure:
-                return False
-            return any(
-                (vocab is None or (k in vocab.items and vocab.items[k].category == "lab_liver"))
-                and gh_d.get(k, 0.0) > 0.45
-                and bf_d.get(k, 0.0) > 0.20
-                for k in abn_items
-            )
-        for k in abn_items:
-            if k not in c_obj.focal_readouts or k in non_localizing_structural_items:
-                continue
-            if vocab is not None and k in vocab.items and vocab.items[k].category not in OBJECTIVE_ORGAN_ANCHOR_CATS:
-                continue
-            if gh_d.get(k, 0.0) > 0.40 and bf_d.get(k, 0.0) > 0.20:
-                return True
-        return False
+        return fits[d_id].has_focal_organ_anchor
 
     organ_anchored: dict[str, bool] = {d: _has_objective_organ_anchor(d) for d in top_pool}
 
@@ -1409,18 +1573,25 @@ def _select_candidate_coinfection_pairs(
         gh_a = fits[da].item_gain_vs_healthy
         for db in sorted_pool[i + 1 :]:
             res_b = set(fits[db].residual_items)
+            # 双病叠加互补条件：至少一张卡必须覆盖对方遗留的残余异常所见（连续贝叶斯协同上界 base_best_marg + bayesian_synergy 已严格消除子集网格体积虚增）
             if not ((claimed_by_card[db] & res_a) or (claimed_by_card[da] & res_b)):
                 continue
-            # 帕累托非支配条件：两张卡必须在至少各一项真正偏离健康的异常所见上（gain_vs_healthy > 0.35）彼此具备互补优势，
-            # 杜绝把正常化验相对宽尾噪声的高密度误作第二病证据，或弱卡沿同一炎症轴共线搭便车
+            # 帕累托互补拯救条件：两张卡必须在至少各一项真正偏离健康的异常所见上（gain_vs_healthy > 0.35）拯救对方解释欠佳的短板
+            # （对方 bf < 0.35 或相对对方净优势 >= 1.25 nats），杜绝在已被单卡充分解释（bf >= 0.35）的共线炎症浴缸上微调搭便车
             bf_b = fits[db].item_log_bf
             gh_b = fits[db].item_gain_vs_healthy
             a_has_unique_edge = any(
-                gh_a.get(k, 0.0) > 0.35 and bf_a.get(k, 0.0) > 0.20 and (bf_a.get(k, 0.0) - bf_b.get(k, 0.0)) >= 0.45
+                gh_a.get(k, 0.0) > 0.35
+                and bf_a.get(k, 0.0) > 0.20
+                and (bf_a.get(k, 0.0) - bf_b.get(k, 0.0)) >= 0.45
+                and (bf_b.get(k, 0.0) < 0.35 or (bf_a.get(k, 0.0) - bf_b.get(k, 0.0)) >= 1.25)
                 for k in abn_items
             )
             b_has_unique_edge = any(
-                gh_b.get(k, 0.0) > 0.35 and bf_b.get(k, 0.0) > 0.20 and (bf_b.get(k, 0.0) - bf_a.get(k, 0.0)) >= 0.45
+                gh_b.get(k, 0.0) > 0.35
+                and bf_b.get(k, 0.0) > 0.20
+                and (bf_b.get(k, 0.0) - bf_a.get(k, 0.0)) >= 0.45
+                and (bf_a.get(k, 0.0) < 0.35 or (bf_b.get(k, 0.0) - bf_a.get(k, 0.0)) >= 1.25)
                 for k in abn_items
             )
             if not (a_has_unique_edge and b_has_unique_edge):
@@ -1482,7 +1653,7 @@ def _select_candidate_coinfection_pairs(
                     and net_focal_b > 0.40
                 )
             else:
-                if not (organ_anchored[da] or organ_anchored[db]):
+                if not (organ_anchored[da] and organ_anchored[db]):
                     continue
                 a_explains_unclaimed_of_b = any(
                     (k not in claimed_by_card[db]) and gh_a.get(k, 0.0) > 0.35 and bf_a.get(k, 0.0) > 0.25
@@ -1569,11 +1740,19 @@ def infer_posterior(
     else:
         log_lik_unknown = 0.0
 
-    # 识别跨 >= 2 个父器官家族共有的全身性血行/非定位结构项（如全身菌血症、グラム陰性桿菌菌血症），使其不充当单一特定脏器的局部解剖锚点
+    # 识别跨 >= 2 个父器官家族共有的全身性血行/非定位客观项（如全身菌血症、グラム陰性桿菌菌血症、暗色尿、発熱性蛋白尿等），使其不充当单一特定脏器的局部解剖锚点
     struct_item_parents: dict[str, set[str]] = {}
     for c_obj in cards.values():
         for fid, fr in c_obj.focal_readouts.items():
-            if fid in vocab.items and vocab.items[fid].category in STRUCTURAL_BINARY_CATS and (fr.p_present or 0.0) >= 0.15:
+            if fid not in vocab.items:
+                continue
+            fcat = vocab.items[fid].category
+            if fcat in OBJECTIVE_ORGAN_ANCHOR_CATS and (
+                (fr.kind == "binary" and (fr.p_present or 0.0) >= 0.15)
+                or (fr.kind != "binary" and fr.fraction_affected >= 0.25)
+            ):
+                struct_item_parents.setdefault(fid, set()).add(c_obj.parent_group)
+            elif fcat in ("physical", "physical_exam", "sign") and (fr.p_present or 0.0) >= 0.45:
                 struct_item_parents.setdefault(fid, set()).add(c_obj.parent_group)
     non_localizing_struct = frozenset(fid for fid, pgs in struct_item_parents.items() if len(pgs) >= 2)
 
@@ -1605,13 +1784,12 @@ def infer_posterior(
     log_in_deck_priors = np.log(raw_card_priors)
 
     def _structural_log_discount(reasons: tuple[str, ...], pos_gain: float, unexp_pen: float = 0.0) -> float:
-        """将假设自声明结构契约的违背（核心标志物否定 / 未解释异常超载 / 无锚定器质性矛盾 / 低解释度轨迹失配）按违背幅度耦合入归一化后验。"""
+        """将假设自声明结构契约的违背（核心标志物否定 / 未解释异常超载 / 无锚定器质性矛盾 / 低解释度轨迹失配）按有界幅度耦合入归一化后验（消除对连续异常的二次加倍惩罚）。"""
         disc = 0.0
         for r in reasons:
-            if r.startswith("unexplained_abnormalities"):
-                disc -= max(abs(LOG_STRUCTURAL_VIOLATION_DISCOUNT), 1.25 * unexp_pen)
-            elif (
-                r.startswith("negated_hallmark")
+            if (
+                r.startswith("unexplained_abnormalities")
+                or r.startswith("negated_hallmark")
                 or r.startswith("unanchored_structural_finding")
                 or r.startswith("unanchored_coinfection_no_focal_support")
             ):
@@ -1714,7 +1892,11 @@ def infer_posterior(
         pg = cards[d].parent_group
         p_d = unified_belief[d]
         parent_post[pg] += p_d
-        if fits[d].passes_fit and fits[d].log_bf_vs_unknown >= IDENTIFIED_MIN_OPEN_LOG_BF:
+        if (
+            fits[d].passes_fit
+            and fits[d].has_parent_organ_anchor
+            and fits[d].log_bf_vs_unknown >= IDENTIFIED_MIN_OPEN_LOG_BF
+        ):
             passing_parent_post[pg] += p_d
 
     for pid, pf in pair_fits.items():
@@ -1741,6 +1923,8 @@ def infer_posterior(
         pf_top = pair_fits[top_hypothesis]
         if (
             pf_top.passes_fit
+            and fits[pf_top.disease_a].has_focal_organ_anchor
+            and fits[pf_top.disease_b].has_focal_organ_anchor
             and pf_top.log_bf_vs_unknown >= IDENTIFIED_MIN_OPEN_LOG_BF
             and unified_belief[top_hypothesis] >= 0.80
             and p_unk_unified < 0.20
@@ -1761,6 +1945,7 @@ def infer_posterior(
     else:
         if (
             fits[top_did].passes_fit
+            and fits[top_did].has_focal_organ_anchor
             and fits[top_did].log_bf_vs_unknown >= IDENTIFIED_MIN_OPEN_LOG_BF
             and unified_belief[top_did] >= 0.85
             and top_single_open_prob >= 0.88

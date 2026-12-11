@@ -23,6 +23,8 @@ from vocab.vocab import Item, Vocab
 from .physiology import (
     BATHTUB_SPECS,
     CHANNELS,
+    apply_steroid_demargination_to_trajectories,
+    compute_action_physiological_effects,
     compute_hypoperfusion_shock,
     compute_organ_trajectories,
     compute_systemic_coupled_readouts,
@@ -304,6 +306,11 @@ def compute_open_world_organ_loglik(
             only_items=obs_bathtubs,
         )
 
+    now_h = patient.current_time_h()
+    act_tuples_open = tuple((a.action_id, a.t_h) for a in patient.actions if a.t_h <= now_h + 1e-9)
+    act_fx_open = compute_action_physiological_effects(act_tuples_open, t_grid_h, dt_h)
+    apply_steroid_demargination_to_trajectories(open_trajs, act_fx_open)
+
     il6_u = u_open[:, 0, :]
     ifna_u = u_open[:, 1, :]
     shock_u = compute_hypoperfusion_shock(u_open)  # (G_open, T)
@@ -342,10 +349,22 @@ def compute_open_world_organ_loglik(
         if item_id in BATHTUB_SPECS:
             traj_item = open_trajs[item_id]  # (G_open, T)
             c_mask = claimed_bathtub_masks.get(item_id, np.ones(g_open, dtype=bool))
+            if "steroid_demargination_env" in act_fx_open and item_id in (
+                "white_blood_cell_count",
+                "neutrophil_fraction",
+                "absolute_neutrophil_count",
+            ):
+                c_mask = np.ones(g_open, dtype=bool)
             fa_vec = np.asarray(
                 [channel_organ_fraction_affected(cd, item_id, is_vital=(it.category == "vital")) for cd in open_ch_dicts],
                 dtype=np.float64,
             )
+            if "steroid_demargination_env" in act_fx_open and item_id in (
+                "white_blood_cell_count",
+                "neutrophil_fraction",
+                "absolute_neutrophil_count",
+            ):
+                fa_vec = np.maximum(fa_vec, 0.80)
             log_fa = np.log(np.clip(fa_vec, 1e-6, 1.0 - 1e-6))
             log_1m_fa = np.log(np.clip(1.0 - fa_vec, 1e-6, 1.0 - 1e-6))
             h_mid_item = it.healthy_mid_log()
@@ -465,6 +484,25 @@ def compute_open_world_organ_loglik(
                 p_mix = (1.0 - eps_bin) * np.clip(pred_p, 0.005, 0.985) + eps_bin * q_unk
                 y_row = blk.y_trans[None, :]
                 total_ll_open += np.sum(np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
+            continue
+
+        if item_id in ("serum_amylase", "serum_lipase") and it.kind == "continuous" and "ercp_papillary_pulse" in act_fx_open:
+            d_key_e = "serum_amylase_log_delta" if item_id == "serum_amylase" else "serum_lipase_log_delta"
+            h_mid_e = it.healthy_mid_log()
+            z_e = h_mid_e + act_fx_open[d_key_e][None, :]  # (1, T)
+            fa_e = 0.55
+            for blk in blocks:
+                if blk.kind == "continuous":
+                    assert blk.cov_story_default is not None
+                    pos = np.clip((blk.t_h - t0_grid) / dt_h, 0.0, t_len - 1.000001)
+                    idx0 = np.floor(pos).astype(np.int64)
+                    frac = (pos - idx0)[None, :]
+                    mu_pred = np.repeat((1.0 - frac) * z_e[:, idx0] + frac * z_e[:, idx0 + 1], g_open, axis=0)
+                    ll_s, _ = _score_block_batch(blk.y_trans, mu_pred, blk.cov_story_default, h_mid=h_mid_e)
+                    ll_act = np.logaddexp(math.log(fa_e) + ll_s, math.log(1.0 - fa_e) + blk.log_p_healthy)
+                    total_ll_open += np.logaddexp(LOG_One_MINUS_EPS + ll_act, LOG_EPS_OUTLIER + blk.log_p_unknown)
+                else:
+                    total_ll_open += float(np.logaddexp(LOG_One_MINUS_EPS + blk.log_p_healthy, LOG_EPS_OUTLIER + blk.log_p_unknown))
             continue
 
         # 4. その他の局所非浴槽項目：確率保存を守る項目別疎異常混合 + 定量特殊体液/酵素パネル潜在評価

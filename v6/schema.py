@@ -419,11 +419,12 @@ class DiseaseCard:
         return frozenset(claimed)
 
     def active_systemic_coupled_items(self) -> frozenset[str]:
-        """返回由上游 6 通道直接物理激发的公共非浴缸耦合读数（`diastolic_blood_pressure`、`shock`、重度肝壊死 `gallbladder_wall_thickening`）。"""
+        """返回由上游 6 通道直接物理激发的公共非浴缸耦合读数（`diastolic_blood_pressure`、`shock`、重度肝壊死/重度肝内胆汁うっ滞 `gallbladder_wall_thickening`）。"""
         assert self.mechanism_box is not None
         ch = self.mechanism_box.max_channel_drives()
         il6 = ch.get("il6_push", 0.0)
         nec = ch.get("hepatocyte_necrosis", 0.0)
+        bil = ch.get("biliary_stasis", 0.0)
         alv = ch.get("alveolar_shunt", 0.0)
         shk = ch.get("direct_shock", 0.0) or (1.0 if il6 > 1.33 or alv > 1.53 or nec > 1.84 else 0.0)
         out: set[str] = set()
@@ -431,7 +432,7 @@ class DiseaseCard:
             out.add("diastolic_blood_pressure")
         if shk > 0.02:
             out.add("shock")
-        if nec > 0.85:
+        if nec > 0.85 or bil > 0.95:
             out.add("gallbladder_wall_thickening")
         return frozenset(out)
 
@@ -606,6 +607,19 @@ class V6Patient:
     now_h: float | None = None
     unmapped: tuple[tuple[str, Any, float], ...] = ()
 
+    def __post_init__(self) -> None:
+        if (
+            self.observations
+            and self.modifiers == HostModifiers()
+            and any(
+                o.item_id in (_ESRD_CONTEXT_TOKENS | _CKD_CONTEXT_TOKENS | _DECOMP_CIRRHOSIS_TOKENS | _CIRRHOSIS_CONTEXT_TOKENS)
+                and o.value is not None
+                and float(o.value) >= 0.5
+                for o in self.observations
+            )
+        ):
+            object.__setattr__(self, "modifiers", derive_host_modifiers_from_context(self.observations))
+
     def current_time_h(self) -> float:
         if self.now_h is not None:
             return self.now_h
@@ -634,6 +648,144 @@ class V6Patient:
             now_h=cutoff_h,
             unmapped=tuple(u for u in self.unmapped if u[2] <= cutoff_h + 1e-9),
         )
+
+
+_ESRD_CONTEXT_TOKENS: frozenset[str] = frozenset((
+    "hemodialysis_access_present",
+    "end_stage_renal_disease",
+    "esrd",
+    "maintenance_hemodialysis",
+    "chronic_hemodialysis",
+    "hemodialysis_dependent",
+))
+_CKD_CONTEXT_TOKENS: frozenset[str] = frozenset((
+    "chronic_kidney_disease",
+    "ckd",
+    "chronic_renal_failure",
+    "chronic_renal_insufficiency",
+))
+_DECOMP_CIRRHOSIS_TOKENS: frozenset[str] = frozenset((
+    "decompensated_cirrhosis",
+    "child_pugh_c_cirrhosis",
+))
+_CIRRHOSIS_CONTEXT_TOKENS: frozenset[str] = frozenset((
+    "cirrhosis",
+    "compensated_cirrhosis",
+    "liver_cirrhosis",
+    "chronic_liver_disease",
+    "hepatic_cirrhosis",
+))
+
+
+def derive_host_modifiers_from_context(
+    observations: tuple[V6Observation, ...],
+    vocab: Vocab | None = None,
+    unmapped_axes: tuple[str, ...] = (),
+    raw_modifiers: dict[str, Any] | None = None,
+    raw_case: dict[str, Any] | None = None,
+) -> HostModifiers:
+    """从病例基线宿主背景（`category == 'context'` 词表项、显式 `modifiers` 或基线慢性肾/肝病背景轴）因果投射 `HostModifiers`：
+    - 透析用バスキュラーアクセス / Hemodialysis access (`hemodialysis_access_present = 1`, 基线存在) -> `renal_capacity = 0.08` (维持血液透析慢性排泄底子)；
+    - 慢性腎臓病 / Chronic kidney disease (`chronic_kidney_disease`) -> `renal_capacity = 0.42`；
+    - 肝硬変 / Cirrhosis (`cirrhosis` / `decompensated_cirrhosis`) -> `liver_capacity = 2/3` 或 `1/3`。
+    """
+    liver_cap = 1.0
+    renal_cap = 1.0
+    toci_blk = 0.0
+    apyr_blk = 0.0
+
+    if isinstance(raw_modifiers, dict):
+        if "liver_capacity" in raw_modifiers and raw_modifiers["liver_capacity"] is not None:
+            liver_cap = min(liver_cap, float(raw_modifiers["liver_capacity"]))
+        if "renal_capacity" in raw_modifiers and raw_modifiers["renal_capacity"] is not None:
+            renal_cap = min(renal_cap, float(raw_modifiers["renal_capacity"]))
+        if "tocilizumab_block" in raw_modifiers and raw_modifiers["tocilizumab_block"] is not None:
+            toci_blk = max(toci_blk, float(raw_modifiers["tocilizumab_block"]))
+        if "antipyretic_block" in raw_modifiers and raw_modifiers["antipyretic_block"] is not None:
+            apyr_blk = max(apyr_blk, float(raw_modifiers["antipyretic_block"]))
+
+        liver_grade = str((raw_modifiers.get("liver") or {}).get("grade", "none")).lower() if isinstance(raw_modifiers.get("liver"), dict) else ""
+        liver_map = {
+            "cirrhosis_compensated": 2.0 / 3.0,
+            "compensated_cirrhosis": 2.0 / 3.0,
+            "cirrhosis": 2.0 / 3.0,
+            "cirrhosis_decompensated": 1.0 / 3.0,
+            "decompensated_cirrhosis": 1.0 / 3.0,
+            "acute_liver_failure": 0.0,
+        }
+        if liver_grade in liver_map:
+            liver_cap = min(liver_cap, liver_map[liver_grade])
+
+        renal_grade = str((raw_modifiers.get("renal") or {}).get("grade", "none")).lower() if isinstance(raw_modifiers.get("renal"), dict) else ""
+        renal_map = {
+            "ckd": 0.42,
+            "ckd_moderate": 0.48,
+            "ckd_severe": 0.25,
+            "esrd": 0.08,
+            "hemodialysis": 0.08,
+            "maintenance_hemodialysis": 0.08,
+        }
+        if renal_grade in renal_map:
+            renal_cap = min(renal_cap, renal_map[renal_grade])
+
+        if isinstance(raw_modifiers.get("tocilizumab"), dict) and raw_modifiers["tocilizumab"].get("on") is True:
+            toci_blk = 1.0
+
+    obs_ts = [o.t_h for o in observations]
+    baseline_cutoff_h = max(0.0, min(obs_ts)) + 1e-9 if obs_ts else 0.0
+    for o in observations:
+        if o.t_h > baseline_cutoff_h or o.value is None or float(o.value) < 0.5:
+            continue
+        if vocab is not None and o.item_id in vocab.items and vocab.items[o.item_id].category != "context":
+            continue
+        tok = o.item_id.strip().lower()
+        if tok in _ESRD_CONTEXT_TOKENS:
+            renal_cap = min(renal_cap, 0.08)
+        elif tok in _CKD_CONTEXT_TOKENS:
+            renal_cap = min(renal_cap, 0.42)
+        elif tok in _DECOMP_CIRRHOSIS_TOKENS:
+            liver_cap = min(liver_cap, 1.0 / 3.0)
+        elif tok in _CIRRHOSIS_CONTEXT_TOKENS:
+            liver_cap = min(liver_cap, 2.0 / 3.0)
+
+    positive_ctx_tokens: set[str] = set()
+    if isinstance(raw_case, dict):
+        for sec in ("context_observations", "observations", "presenting_symptoms", "additional_presentation_evidence"):
+            sec_list = raw_case.get(sec)
+            if not isinstance(sec_list, list):
+                continue
+            for entry in sec_list:
+                if not isinstance(entry, dict) or entry.get("use_in_ranking") is False:
+                    continue
+                d_val = float(entry.get("day", entry.get("time_day", 0.0)) or 0.0)
+                if d_val * 24.0 > baseline_cutoff_h:
+                    continue
+                ax = str(entry.get("axis_id") or entry.get("mapped_axis_id") or "").strip().lower()
+                val = entry.get("value")
+                is_pos = (val is True) or (isinstance(val, (int, float)) and float(val) >= 0.5) or (
+                    isinstance(val, str) and val.strip().lower() in ("present", "positive", "yes", "true")
+                )
+                if ax and is_pos:
+                    positive_ctx_tokens.add(ax)
+    elif unmapped_axes:
+        positive_ctx_tokens.update(str(a).strip().lower() for a in unmapped_axes)
+
+    for tok in positive_ctx_tokens:
+        if tok in _ESRD_CONTEXT_TOKENS:
+            renal_cap = min(renal_cap, 0.08)
+        elif tok in _CKD_CONTEXT_TOKENS:
+            renal_cap = min(renal_cap, 0.42)
+        elif tok in _DECOMP_CIRRHOSIS_TOKENS:
+            liver_cap = min(liver_cap, 1.0 / 3.0)
+        elif tok in _CIRRHOSIS_CONTEXT_TOKENS:
+            liver_cap = min(liver_cap, 2.0 / 3.0)
+
+    return HostModifiers(
+        liver_capacity=min(max(liver_cap, 0.0), 1.0),
+        renal_capacity=min(max(renal_cap, 0.05), 1.5),
+        tocilizumab_block=min(max(toci_blk, 0.0), 1.0),
+        antipyretic_block=min(max(apyr_blk, 0.0), 1.0),
+    )
 
 
 def load_patient_from_case_json(
@@ -748,11 +900,19 @@ def load_patient_from_case_json(
         if a.action_id in V6_ACTIONS
     )
     v6_unmapped = tuple((str(u), "", 0.0) for u in legacy.unmapped)
+    derived_mods = derive_host_modifiers_from_context(
+        tuple(v6_obs),
+        vocab=v,
+        unmapped_axes=tuple(str(u) for u in legacy.unmapped),
+        raw_modifiers=raw.get("modifiers") if isinstance(raw.get("modifiers"), dict) else None,
+        raw_case=raw,
+    )
     pat = V6Patient(
         case_id=legacy.case_id,
         observations=tuple(v6_obs),
         exposures=v6_exps,
         actions=v6_acts,
+        modifiers=derived_mods,
         now_h=float(legacy.now()) * 24.0,
         unmapped=v6_unmapped,
     )
