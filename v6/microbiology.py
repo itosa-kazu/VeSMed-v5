@@ -75,6 +75,24 @@ class AntimicrobialAgentSpec:
 
 
 ANTIMICROBIAL_AGENTS: dict[str, AntimicrobialAgentSpec] = {
+    "benzylpenicillin": AntimicrobialAgentSpec(
+        agent_id="benzylpenicillin",
+        name_ja="ベンジルペニシリン・アンピシリン（ペニシリン系：PCG/ABPC）",
+        name_en="Benzylpenicillin or ampicillin (narrow-spectrum penicillin, PCG/ABPC)",
+        short_code="PCG/ABPC",
+        parent_action_id="start_betalactam_antibiotics",
+        stewardship_harm=0.072,
+        spectrum={
+            "gpc_streptococci_mssa": 0.74,
+            "enterococcus_faecalis": 0.85,
+            "oral_biliary_anaerobes": 0.50,
+            "respiratory_gnr_haemophilus_moraxella": 0.22,
+            "enteric_gnr_susceptible": 0.08,
+            "enteric_gnr_esbl_ampc": 0.00,
+            "nonfermenter_pseudomonas": 0.00,
+            "atypical_intracellular": 0.00,
+        },
+    ),
     "cefazolin": AntimicrobialAgentSpec(
         agent_id="cefazolin",
         name_ja="セファゾリン（第1世代セフェム：CEZ）",
@@ -244,7 +262,14 @@ _AGENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ampicillin_sulbactam",
         re.compile(
-            r"\b(?:ampicillin[-/\s]+sulbactam|sulbactam[-/\s]+ampicillin|sbt/abpc|unasyn)\b",
+            r"\b(?:ampicillin[-/\s]+sulbactam|sulbactam[-/\s]+ampicillin|amoxicillin[-/\s]+clavulanate|sbt/abpc|unasyn)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "benzylpenicillin",
+        re.compile(
+            r"\b(?:benzylpenicillin|penicillin\s*g|penicillin(?![-/\s]*(?:ase|amine))|ampicillin(?![-/\s]*sulbactam)|amoxicillin(?![-/\s]*clavulanate)|pcg)\b",
             re.IGNORECASE,
         ),
     ),
@@ -339,6 +364,15 @@ def resolve_agents_from_action(action_id: str, source_text: str = "") -> tuple[s
     return tuple(aid for _, aid in hits)
 
 
+def routine_culturable_fraction(pathogen_dist: dict[str, float] | None) -> float:
+    """標準一般血液培養ボトル（好気・嫌気液体培地）で発育可能な細胞外・通性細菌群の事前質量合計を返す。
+    非定型細胞内病原体（`atypical_intracellular`: レジオネラ・マイコプラズマ等、BCYE等の特殊培地必須）およびウイルス（空辞書）は 0.0。
+    """
+    if not pathogen_dist:
+        return 0.0
+    return float(sum(max(float(v), 0.0) for g, v in pathogen_dist.items() if g != "atypical_intracellular"))
+
+
 def infer_pathogen_posterior(
     pathogen_prior: dict[str, float],
     observations: Sequence[Any],
@@ -359,7 +393,12 @@ def infer_pathogen_posterior(
     for obs in observations:
         iid = getattr(obs, "item_id", "")
         val = getattr(obs, "value", None)
-        if val is None or iid not in ("pneumococcal_rapid_antigen", "legionella_urinary_antigen", "gram_negative_bacteremia"):
+        if val is None or iid not in (
+            "pneumococcal_rapid_antigen",
+            "legionella_urinary_antigen",
+            "gram_negative_bacteremia",
+            "blood_culture_positivity",
+        ):
             continue
         pol = 1.0 if float(val) >= 0.5 else 0.0
         prev = assay_polarity.get(iid)
@@ -383,7 +422,12 @@ def infer_pathogen_posterior(
             for m in MICROBE_GROUP_IDS:
                 w[m] *= 0.14 if m == "atypical_intracellular" else 0.99
 
-    # 3. 血液培養グラム陰性菌 / Gram-negative bacteremia
+    # 3. 一般血液培養発育とグラム染色（非定型細胞内病原体は一般血液培養で発育不能；GNR陰性かつ血液培養陽性はグラム陽性球菌/嫌気性菌を強く支持）
+    if assay_polarity.get("blood_culture_positivity", 0.0) >= 0.5:
+        w["atypical_intracellular"] *= 0.005
+        if "gram_negative_bacteremia" in assay_polarity and assay_polarity["gram_negative_bacteremia"] < 0.5:
+            for gnr_g in ("enteric_gnr_susceptible", "enteric_gnr_esbl_ampc", "nonfermenter_pseudomonas", "respiratory_gnr_haemophilus_moraxella"):
+                w[gnr_g] *= 0.04
     if "gram_negative_bacteremia" in assay_polarity:
         if assay_polarity["gram_negative_bacteremia"] >= 0.5:
             gnr_lik = {
@@ -425,6 +469,8 @@ class ASTSusceptibilityProfile:
     esbl_ruled_out: bool = False
     confirmed_susceptible_agents: tuple[str, ...] = ()
     confirmed_resistant_agents: tuple[str, ...] = ()
+    isolated_group: str | None = None
+    has_pneumo_blood: bool = False
 
 
 _PAN_SUSC_DIRECT_RE = re.compile(
@@ -437,7 +483,8 @@ _ESBL_POS_RE = re.compile(
 )
 _AST_DRUG_ALIASES: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     # (regex_token, mapped ANTIMICROBIAL_AGENTS ids, implies_narrow_beta_lactam_pan_susc)
-    (r"ampicillin(?![-/\s]*sulbactam)|amoxicillin(?![-/\s]*clavulanate)|penicillin", ("cefazolin", "ampicillin_sulbactam"), True),
+    (r"benzylpenicillin|penicillin\s*g|penicillin(?![-/\s]*(?:ase|amine))", ("benzylpenicillin", "ampicillin_sulbactam"), True),
+    (r"ampicillin(?![-/\s]*sulbactam)|amoxicillin(?![-/\s]*clavulanate)", ("cefazolin", "ampicillin_sulbactam"), True),
     (r"cefazolin|cephazolin|cephalexin", ("cefazolin",), True),
     (r"ampicillin[-/\s]+sulbactam|unasyn|amoxicillin[-/\s]+clavulanate", ("ampicillin_sulbactam",), False),
     (r"cefmetazole", ("cefmetazole",), False),

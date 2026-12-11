@@ -62,9 +62,9 @@ def channel_organ_fraction_affected(
     elif item_id in ("serum_alkaline_phosphatase", "serum_gamma_glutamyl_transferase"):
         d_rel = max(bil, 0.55 * nec)
     elif item_id in ("serum_bilirubin_total", "serum_bilirubin_direct"):
-        d_rel = max(bil, 0.70 * nec, 0.35 * shk)
+        d_rel = max(bil, 0.70 * nec)
     elif item_id == "prothrombin_time_inr":
-        d_rel = max(nec, 0.80 * shk)
+        d_rel = max(nec, 0.75 * bil, 0.80 * shk)
     elif item_id in ("oxygen_saturation", "arterial_pao2", "pao2_fio2_ratio"):
         d_rel = alv
     elif item_id == "respiratory_rate":
@@ -385,13 +385,20 @@ class DiseaseCard:
                 "serum_alt",
                 "serum_ast",
                 "serum_ldh",
-                "serum_alkaline_phosphatase",
-                "serum_gamma_glutamyl_transferase",
-                "serum_bilirubin_total",
-                "serum_bilirubin_direct",
-                "prothrombin_time_inr",
                 "serum_ferritin",
             ))
+        if bil > 0.15 or nec > 0.85:
+            claimed.update((
+                "serum_alkaline_phosphatase",
+                "serum_gamma_glutamyl_transferase",
+            ))
+        if bil > 0.35 or nec > 0.85:
+            claimed.update((
+                "serum_bilirubin_total",
+                "serum_bilirubin_direct",
+            ))
+        if nec > 0.35 or bil > 0.50:
+            claimed.add("prothrombin_time_inr")
         if alv > 0.02:
             claimed.update((
                 "oxygen_saturation",
@@ -400,7 +407,7 @@ class DiseaseCard:
                 "respiratory_rate",
                 "serum_ldh",
             ))
-        if shk > 0.02:
+        if shk > 0.15:
             claimed.update((
                 "heart_rate",
                 "systolic_blood_pressure",
@@ -410,11 +417,7 @@ class DiseaseCard:
                 "blood_urea_nitrogen",
                 "platelet_count",
                 "prothrombin_time_inr",
-                "serum_alt",
-                "serum_ast",
                 "serum_ldh",
-                "serum_bilirubin_total",
-                "serum_bilirubin_direct",
             ))
         return frozenset(claimed)
 

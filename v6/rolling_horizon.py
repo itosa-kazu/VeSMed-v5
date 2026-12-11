@@ -382,6 +382,10 @@ _GNR_BACT_CUE_RE = re.compile(
     r"\b(?:escherichia\s+coli|e\.\s*coli|klebsiella|proteus|enterobacter|salmonella|gram-negative)\b",
     re.IGNORECASE,
 )
+_PNEUMO_BLOOD_CUE_RE = re.compile(
+    r"\b(?:streptococcus\s+pneumoniae|s\.\s*pneumoniae|strep\s+pneumoniae|pneumococc)\b",
+    re.IGNORECASE,
+)
 
 
 def extract_culture_ast_details(case_path: str | Path) -> tuple[float | None, ASTSusceptibilityProfile, bool]:
@@ -403,6 +407,8 @@ def extract_culture_ast_details(case_path: str | Path) -> tuple[float | None, AS
     any_pan = False
     any_esbl_out = False
     has_gnr_blood = False
+    has_pneumo_blood = False
+    isolated_grp: str | None = None
     for it in items:
         what = str(it.get("what", "")).lower()
         if "culture" not in what or not any(sp in what for sp in ("blood", "urine", "bile")):
@@ -415,6 +421,10 @@ def extract_culture_ast_details(case_path: str | Path) -> tuple[float | None, AS
         d = float(it.get("day", snapshot_day) if it.get("day") is not None else snapshot_day)
         mat_h = max(d * 24.0, 0.0) + TAU_CULTURE_H
         prof = parse_ast_susceptibility_profile(blob)
+        if "blood" in what and _PNEUMO_BLOOD_CUE_RE.search(blob):
+            has_pneumo_blood = True
+            isolated_grp = "gpc_streptococci_mssa"
+            earliest_matured_h = mat_h if earliest_matured_h is None else min(earliest_matured_h, mat_h)
         if prof.has_ast and prof.esbl_ruled_out:
             any_pan = any_pan or prof.pan_susceptible
             any_esbl_out = True
@@ -434,6 +444,8 @@ def extract_culture_ast_details(case_path: str | Path) -> tuple[float | None, AS
         esbl_ruled_out=any_esbl_out,
         confirmed_susceptible_agents=clean_susc,
         confirmed_resistant_agents=tuple(merged_res),
+        isolated_group=isolated_grp,
+        has_pneumo_blood=has_pneumo_blood,
     )
     return earliest_matured_h, final_prof, has_gnr_blood
 
@@ -562,6 +574,32 @@ def run_rolling_horizon_case(
                 )
             )
 
+        # 若一般血液培養が +36h (TAU_CULTURE_H) の成熟時間を経過し肺炎球菌 (S. pneumoniae) が同定確定済みの場合は成熟後に限り菌種同定を反映（36h以前は厳密ゼロ漏洩）
+        if (
+            include_tx
+            and ast_prof.has_pneumo_blood
+            and pan_susc_matured_h is not None
+            and cut_h >= pan_susc_matured_h - 1e-9
+        ):
+            if not any(o.item_id == "blood_culture_positivity" and (o.value or 0.0) >= 0.5 for o in cur_obs):
+                cur_obs.append(
+                    V6Observation(
+                        item_id="blood_culture_positivity",
+                        t_h=pan_susc_matured_h,
+                        value=1.0,
+                        source_text="[MATURED +36h BLOOD CULTURE GROWTH]",
+                    )
+                )
+            if not any(o.item_id == "pneumococcal_rapid_antigen" and (o.value or 0.0) >= 0.5 for o in cur_obs):
+                cur_obs.append(
+                    V6Observation(
+                        item_id="pneumococcal_rapid_antigen",
+                        t_h=pan_susc_matured_h,
+                        value=1.0,
+                        source_text="[MATURED +36h BLOOD CULTURE S. PNEUMONIAE ID]",
+                    )
+                )
+
         if include_tx:
             cur_acts = tuple(a for a in full_pat.actions if a.t_h <= cut_h + 1e-9)
             cur_exps = tuple(
@@ -653,6 +691,7 @@ def run_rolling_horizon_case(
                 pat_deesc,
                 post,
                 pan_susceptible_isolated=ast_prof.pan_susceptible,
+                isolated_group=ast_prof.isolated_group,
                 ast_profile=ast_prof,
             )
             if deesc_eval is not None:

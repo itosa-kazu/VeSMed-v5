@@ -190,6 +190,16 @@ def build_open_world_basis(
         _add_state({0: 1.25, 2: 0.04}, env_inhosp, 0.28)
         _add_state({0: 1.45, 5: 0.65}, env_inhosp, 0.24)
 
+    # 3. 3チャネル以上の全身性多臓器不全・播種性感染症基底（低事前重み：重症レプトスピラ症 Weil病・リケッチア症・重症マラリア・血球貪食症候群・多臓器敗血症など、
+    #    名簿内2疾患ペア {A+B} が3軸以上を張る際の人工的な次元独占を解消し、単一臓器疾患には < 0.03 nats の影響にとどめる）
+    _add_state({0: 1.25, 3: 1.25, 4: 1.05}, env_sustained, 0.11)
+    _add_state({0: 1.25, 3: 1.25, 4: 1.05}, env_resolving, 0.09)
+    _add_state({0: 1.20, 2: 0.95, 4: 1.00}, env_sustained, 0.10)
+    _add_state({0: 1.45, 4: 1.15, 5: 0.75}, env_sustained, 0.10)
+    _add_state({0: 1.45, 4: 1.15, 5: 0.75}, env_acute, 0.09)
+    _add_state({0: 1.45, 2: 0.65, 3: 1.35, 4: 1.20, 5: 0.80}, env_sustained, 0.08)
+    _add_state({0: 1.45, 2: 0.65, 3: 1.35, 4: 1.20, 5: 0.80}, env_resolving, 0.07)
+
     u_open = np.stack(states, axis=0)  # (G_open, 6, T)
     w_open = np.asarray(weights, dtype=np.float64)
     w_open /= np.sum(w_open)
@@ -211,9 +221,12 @@ def _open_state_claimed_masks(u_open: np.ndarray) -> dict[str, np.ndarray]:
     shk = np.maximum(ch_max[:, 5], np.where((il6 > 1.0) | (alv > 1.2), 1.0, 0.0))
 
     m_cyt = (il6 > 0.02) | (ifna > 0.02)
-    m_hep = (nec > 0.02) | (bil > 0.02)
+    m_transam = (nec > 0.02) | (bil > 0.02)
+    m_chol_enz = (bil > 0.15) | (nec > 0.85)
+    m_bili = (bil > 0.35) | (nec > 0.85)
+    m_hep_inr = (nec > 0.35) | (bil > 0.50)
     m_alv = alv > 0.02
-    m_shk = shk > 0.02
+    m_shk = shk > 0.15
 
     masks: dict[str, np.ndarray] = {}
     for iid in (
@@ -233,14 +246,20 @@ def _open_state_claimed_masks(u_open: np.ndarray) -> dict[str, np.ndarray]:
         "serum_alt",
         "serum_ast",
         "serum_ldh",
-        "serum_alkaline_phosphatase",
-        "serum_gamma_glutamyl_transferase",
-        "serum_bilirubin_total",
-        "serum_bilirubin_direct",
-        "prothrombin_time_inr",
         "serum_ferritin",
     ):
-        masks[iid] = masks[iid] | m_hep if iid in masks else m_hep.copy()
+        masks[iid] = masks[iid] | m_transam if iid in masks else m_transam.copy()
+    for iid in (
+        "serum_alkaline_phosphatase",
+        "serum_gamma_glutamyl_transferase",
+    ):
+        masks[iid] = masks[iid] | m_chol_enz if iid in masks else m_chol_enz.copy()
+    for iid in (
+        "serum_bilirubin_total",
+        "serum_bilirubin_direct",
+    ):
+        masks[iid] = masks[iid] | m_bili if iid in masks else m_bili.copy()
+    masks["prothrombin_time_inr"] = m_hep_inr.copy()
     for iid in (
         "oxygen_saturation",
         "arterial_pao2",
@@ -258,11 +277,7 @@ def _open_state_claimed_masks(u_open: np.ndarray) -> dict[str, np.ndarray]:
         "blood_urea_nitrogen",
         "platelet_count",
         "prothrombin_time_inr",
-        "serum_alt",
-        "serum_ast",
         "serum_ldh",
-        "serum_bilirubin_total",
-        "serum_bilirubin_direct",
     ):
         masks[iid] = masks[iid] | m_shk if iid in masks else m_shk.copy()
     return masks
@@ -483,7 +498,8 @@ def compute_open_world_organ_loglik(
                 pred_p = (1.0 - frac) * p_traj_shk[:, idx0] + frac * p_traj_shk[:, idx0 + 1]
                 p_mix = (1.0 - eps_bin) * np.clip(pred_p, 0.005, 0.985) + eps_bin * q_unk
                 y_row = blk.y_trans[None, :]
-                total_ll_open += np.sum(np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
+                w_row = (blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans))[None, :]
+                total_ll_open += np.sum(w_row * np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
             continue
 
         if item_id in ("serum_amylase", "serum_lipase") and it.kind == "continuous" and "ercp_papillary_pulse" in act_fx_open:
@@ -512,6 +528,7 @@ def compute_open_world_organ_loglik(
                 p0, q_unk, eps_bin = _binary_noise_params(it)
                 p_s = min(max(p0_raw, 0.005), 0.985)
 
+                w_vec = blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans)
                 if item_id == "gallbladder_wall_thickening" and sys_open is not None:
                     p_react = sys_open["gallbladder_wall_thickening_reactive"]
                     pos = np.clip((blk.t_h - t0_grid) / dt_h, 0.0, t_len - 1.000001)
@@ -522,10 +539,12 @@ def compute_open_world_organ_loglik(
                     p_comb = 1.0 - (1.0 - p_open_base) * (1.0 - pr_at_t)
                     pm_vec = np.clip(p_comb, 0.012, 0.96)
                     y_row = blk.y_trans[None, :]
-                    total_ll_open += np.sum(np.where(y_row > 0.5, np.log(pm_vec), np.log(1.0 - pm_vec)), axis=-1)
+                    total_ll_open += np.sum(w_vec[None, :] * np.where(y_row > 0.5, np.log(pm_vec), np.log(1.0 - pm_vec)), axis=-1)
                 else:
-                    if (it.category in OPEN_STRUCTURAL_BIN_CATS and p0_raw <= 0.02) or (
-                        it.category in ("physical", "physical_exam", "sign") and p0_raw <= 0.005
+                    if (
+                        (it.category in OPEN_STRUCTURAL_BIN_CATS and p0_raw <= 0.02)
+                        or (it.category in ("physical", "physical_exam", "sign") and p0_raw <= 0.005)
+                        or (it.category == "symptom" and p0_raw <= 0.0025)
                     ):
                         p_open = min(max(p0_raw * 8.0, 0.055), 0.16)
                     elif it.category in ("physical", "physical_exam", "sign") and p0 >= 0.01:
@@ -533,7 +552,7 @@ def compute_open_world_organ_loglik(
                     else:
                         p_open = (1.0 - 0.075) * p_s + 0.075 * q_unk
                     total_ll_open += float(
-                        np.sum(np.where(blk.y_trans > 0.5, math.log(p_open), math.log(1.0 - p_open)))
+                        np.sum(w_vec * np.where(blk.y_trans > 0.5, math.log(p_open), math.log(1.0 - p_open)))
                     )
             else:
                 if it.category in OPEN_FOCAL_PANEL_CONT_CATS:

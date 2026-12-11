@@ -345,8 +345,46 @@ def _procedure_anatomical_availability(
     if is_urgent_rescue and (has_organ_focal_evidence or biliary_shock_localized):
         return 0.88
     if has_organ_focal_evidence:
-        return 0.16
+        return 0.08
     return 0.04
+
+
+def _corticosteroid_etiologic_availability(
+    card: DiseaseCard,
+    patient: V6Patient,
+    target_map: dict[str, frozenset[str]],
+) -> float:
+    """全身ステロイド投与 (`start_corticosteroids`) の病因根拠・画像精査結合係数 η_cs ∈ [0, 1]：
+    - 一次治療アクションである高奏効機械的減圧（`is_invasive`, `p_effective >= 0.80`）や `stop_suspected_drug` が存在するカードにおいて、
+      `start_corticosteroids` が少数派の二次的・救済的病因（`p_effective < 0.45`、例：閉塞性黄疸中の稀な自己免疫性胆管炎や難治性DILI）である場合：
+      * 対応する解剖学的画像ターゲットが未検査の間（結石・憩室等の機械的閉塞が未除外の段階）では盲目的ステロイド投与を避け η_cs = 0.15 とする；
+      * `stop_suspected_drug` が一次治療のカードで被疑薬がまだ中止されていない段階では η_cs = 0.25 とし、中止後の遷延例では η_cs = 1.0 を保つ。
+    - 一次炎症・ウイルス病態（`p_effective >= 0.50`）では η_cs = 1.0 を保つ。
+    """
+    cs_eff = card.action_effects.get("start_corticosteroids")
+    if cs_eff is None:
+        return 0.0
+    if cs_eff.p_effective >= 0.50:
+        return 1.0
+    now_h = patient.current_time_h()
+    done_aids = {a.action_id for a in patient.actions if a.t_h <= now_h + 1e-9}
+    for other_aid, other_eff in card.action_effects.items():
+        if other_aid == "start_corticosteroids":
+            continue
+        if other_eff.p_effective >= 0.80 and other_eff.residual_drive <= 0.15:
+            if other_aid in V6_ACTIONS and V6_ACTIONS[other_aid].is_invasive:
+                t_imgs = target_map.get(other_aid, frozenset())
+                if t_imgs and not any(
+                    o.t_h <= now_h + 1e-9 and o.item_id in t_imgs and o.value is not None
+                    for o in patient.observations
+                ):
+                    return 0.15
+                if other_aid not in done_aids:
+                    return 0.35
+            elif other_aid == "stop_suspected_drug" and "stop_suspected_drug" not in done_aids:
+                if any(e.stop_h is None or e.stop_h > now_h for e in patient.exposures):
+                    return 0.25
+    return 1.0
 
 
 def _build_candidate_strategies(
@@ -1142,6 +1180,8 @@ def evaluate_antimicrobial_regimens_poker(
                         if ev.action_id == act_id:
                             ags = ags + resolve_agents_from_action(ev.action_id, ev.source_text)
                 for ag in ags:
+                    if ag in ast_susc_set:
+                        continue
                     ag_mult[ag] = min(ag_mult.get(ag, 1.0), float(p_eff_post))
         failed_agent_mult_by_d[did] = ag_mult
 
@@ -1600,6 +1640,8 @@ def evaluate_actions_poker(
 
         def _eff_p_for_action(aid: str, confirmed_anat: bool = False) -> float:
             p_raw = card.action_effects[aid].p_effective
+            if aid == "start_corticosteroids" and not confirmed_anat:
+                return p_raw * _corticosteroid_etiologic_availability(card, patient, proc_target_map)
             if confirmed_anat or aid not in V6_ACTIONS or not V6_ACTIONS[aid].is_invasive:
                 return p_raw
             eta = _procedure_anatomical_availability(
@@ -1703,7 +1745,26 @@ def evaluate_actions_poker(
 
         min_abx_controlled_loss_by_d[d_idx] = best_abx_phys
 
-    harm_vec = np.asarray([s.harm_cost for s in strategies], dtype=np.float64)
+    # 未カバー細菌感染に対する全身ステロイド単独免疫抑制リスク（有効抗菌薬未投与のまま細菌感染確率が残存している場合の敗血症増悪ハザード）
+    uncov_bact_mass = 0.0
+    for i, d in enumerate(active_dids):
+        if bool(getattr(cards[d], "pathogen_distribution", None)):
+            f_d = posterior.fits[d]
+            cov_already = any(
+                act.action_id in SYSTEMIC_ANTIMICROBIAL_ACTIONS
+                and float(f_d.action_efficacy_post.get(act.action_id, 0.80)) >= 0.40
+                for act in patient.actions
+            )
+            if not cov_already:
+                uncov_bact_mass += float(belief_w[i])
+
+    harm_vec = np.asarray(
+        [
+            s.harm_cost + (0.35 * uncov_bact_mass if ("start_corticosteroids" in s.action_ids and uncov_bact_mass > 0.15) else 0.0)
+            for s in strategies
+        ],
+        dtype=np.float64,
+    )
     # 单病×单策略的完整损失矩阵（含动作自身创伤代价），供 EVOI 一步矩阵乘复用！
     card_loss_matrix = burden_mat + REDLINE_PENALTY_WEIGHT * redline_mat + harm_vec[None, :]  # (D, S)
     card_loss_confirmed = burden_confirmed_mat + REDLINE_PENALTY_WEIGHT * redline_confirmed_mat + harm_vec[None, :]

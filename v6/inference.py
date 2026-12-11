@@ -37,6 +37,7 @@ from .microbiology import (
     compute_regimen_coverage,
     infer_pathogen_posterior,
     resolve_agents_from_action,
+    routine_culturable_fraction,
 )
 from .open_world import compute_open_world_organ_loglik
 from .physiology import (
@@ -91,6 +92,8 @@ def _is_high_specificity_structural_binary(it_meta: Item) -> bool:
     if it_meta.category in STRUCTURAL_BINARY_CATS and p0_raw <= 0.02:
         return True
     if it_meta.category in ("physical", "physical_exam", "sign") and p0_raw <= 0.005:
+        return True
+    if it_meta.category == "symptom" and p0_raw <= 0.0025:
         return True
     return False
 
@@ -238,6 +241,7 @@ class PreparedItemEvidence:
     log_p_healthy: float = 0.0
     log_p_unknown: float = 0.0
     is_markedly_abnormal: bool = False
+    obs_weights: np.ndarray | None = None
 
 
 def prepare_patient_evidence(patient: V6Patient, vocab: Vocab) -> dict[str, list[PreparedItemEvidence]]:
@@ -402,15 +406,21 @@ def prepare_patient_evidence(patient: V6Patient, vocab: Vocab) -> dict[str, list
             )
         )
 
-    # 3. 二值体征 / 症状 / 影像块
+    # 3. 二值体征 / 症状 / 影像块（含同一病灶跨日持续存在的指数马尔可夫创新权重 w_k = 1 - exp(-Δt_k / τ_persist)，极性翻转时 w_k = 1.0）
     for item_id, day_map in bin_pts.items():
         it = vocab.items[item_id]
         sorted_days = sorted(day_map.keys())
         t_arr = np.asarray([d * 24.0 for d in sorted_days], dtype=np.float64)
         y_arr = np.asarray([day_map[d] for d in sorted_days], dtype=np.float64)
+        tau_persist_h = 240.0 if it.category in STRUCTURAL_BINARY_CATS else 96.0
+        w_arr = np.ones(len(t_arr), dtype=np.float64)
+        for k_idx in range(1, len(t_arr)):
+            if (y_arr[k_idx] > 0.5) and (y_arr[k_idx - 1] > 0.5):
+                dt_k = max(float(t_arr[k_idx] - t_arr[k_idx - 1]), 0.0)
+                w_arr[k_idx] = max(0.05, 1.0 - math.exp(-dt_k / tau_persist_h))
         p0, q_unk, _ = _binary_noise_params(it)
-        lp_h = float(np.sum(np.where(y_arr > 0.5, math.log(p0), math.log(1.0 - p0))))
-        lp_u = float(np.sum(np.where(y_arr > 0.5, math.log(q_unk), math.log(1.0 - q_unk))))
+        lp_h = float(np.sum(w_arr * np.where(y_arr > 0.5, math.log(p0), math.log(1.0 - p0))))
+        lp_u = float(np.sum(w_arr * np.where(y_arr > 0.5, math.log(q_unk), math.log(1.0 - q_unk))))
         is_abn = False if it.category == "context" else bool(np.any(y_arr > 0.5) and p0 <= 0.05)
         prepared.setdefault(item_id, []).append(
             PreparedItemEvidence(
@@ -421,6 +431,7 @@ def prepare_patient_evidence(patient: V6Patient, vocab: Vocab) -> dict[str, list
                 log_p_healthy=lp_h,
                 log_p_unknown=lp_u,
                 is_markedly_abnormal=is_abn,
+                obs_weights=w_arr,
             )
         )
 
@@ -517,8 +528,9 @@ def score_single_card(
 
     mol_p_eff_by_action: dict[str, float] = {}
     if pathogen_dist and grid.relevant_actions:
+        obs_pathogen_post = infer_pathogen_posterior(pathogen_dist, patient.observations)
         best_broad_cov = max(
-            (compute_regimen_coverage(pathogen_dist, (aid,)) for aid in ANTIMICROBIAL_AGENTS),
+            (compute_regimen_coverage(obs_pathogen_post, (aid,)) for aid in ANTIMICROBIAL_AGENTS),
             default=0.85,
         )
         w_adj = grid.prior_weights.copy()
@@ -536,7 +548,7 @@ def score_single_card(
                 ref_eff.p_effective if ref_eff.residual_drive < 0.999 else eff.p_effective,
             )
             anatomical_factor = min(1.0, ref_p / max(best_broad_cov, 0.85))
-            p_mol = min(max(anatomical_factor * compute_regimen_coverage(pathogen_dist, act_agents), 0.02), 0.99)
+            p_mol = min(max(anatomical_factor * compute_regimen_coverage(obs_pathogen_post, act_agents), 0.02), 0.99)
             mol_p_eff_by_action[rel_act.action_id] = p_mol
             mask_col = grid.action_mask[:, a_idx]
             w_adj[mask_col] *= p_mol / max(eff.p_effective, 1e-9)
@@ -612,6 +624,8 @@ def score_single_card(
     per_item_z2_grid: dict[str, np.ndarray] = {}
     negated_hallmarks: list[str] = []
 
+    card_culturable_frac = routine_culturable_fraction(pathogen_dist)
+    fastidious_blood_cx_contradiction = False
     t0_grid = float(t_grid_h[0])
 
     for item_id, blocks in prepared.items():
@@ -620,8 +634,14 @@ def score_single_card(
         is_claimed_sys = item_id in active_sys_items
         is_claimed_iatro = item_id in iatrogenic_items
         focal = card.focal_readouts.get(item_id)
+        if item_id == "blood_culture_positivity" and card_culturable_frac < 0.05 and any(
+            float(np.max(b.y_trans)) > 0.5 for b in blocks
+        ):
+            # 標準一般血液培養ボトル発育則：非定型細胞内病原体（レジオネラ等）やウイルス・非感染性疾患は一般血液培養ボトルで発育不能
+            focal = None
+            fastidious_blood_cx_contradiction = True
         is_claimed = is_claimed_bathtub or is_claimed_sys or is_claimed_iatro or (focal is not None)
-        traj_item = trajs.get(item_id)
+        traj_item = trajs.get(item_id) if is_claimed else None
         h_mid_item = it.healthy_mid_log() if it.kind == "continuous" else None
 
         item_core_acc = np.zeros(g_len, dtype=np.float64)
@@ -711,6 +731,8 @@ def score_single_card(
                 ll_bounded = np.logaddexp(LOG_One_MINUS_EPS + ll_core, LOG_EPS_OUTLIER + blk.log_p_unknown)
 
             else:  # binary
+                w_vec = blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans)
+                w_row = w_vec[None, :]
                 if it.category == "context":
                     # 宿主背景与暴露风险因子 (C -> D) 非疾病生成的下游病理所见：
                     # 若在 unaffected 中完全中立（0 惩罚）；若在 focal_readouts 中声明了流行病学富集，仅在阳性时给正向富集且阴性不倒扣
@@ -722,24 +744,24 @@ def score_single_card(
                         p_mat = np.maximum(np.clip(pred_raw, 0.005, 0.985), q_unk)
                         p_mix = np.maximum((1.0 - eps_bin) * p_mat + eps_bin * q_unk, q_unk)
                         y_row = blk.y_trans[None, :]
-                        ll_core = np.sum(np.where(y_row > 0.5, np.log(p_mat), math.log(1.0 - q_unk)), axis=-1)
-                        ll_bounded = np.sum(np.where(y_row > 0.5, np.log(p_mix), math.log(1.0 - q_unk)), axis=-1)
+                        ll_core = np.sum(w_row * np.where(y_row > 0.5, np.log(p_mat), math.log(1.0 - q_unk)), axis=-1)
+                        ll_bounded = np.sum(w_row * np.where(y_row > 0.5, np.log(p_mix), math.log(1.0 - q_unk)), axis=-1)
                 else:
                     p0_raw = float(it.healthy_prevalence or 0.01)
                     _, q_unk, eps_bin = _binary_noise_params(it)
                     if pred_raw is None:
                         p_s = min(max(p0_raw, 0.005), 0.985)
                         p_m = (1.0 - eps_bin) * p_s + eps_bin * q_unk
-                        val_core = float(np.sum(np.where(blk.y_trans > 0.5, math.log(p_s), math.log(1.0 - p_s))))
-                        val_bnd = float(np.sum(np.where(blk.y_trans > 0.5, math.log(p_m), math.log(1.0 - p_m))))
+                        val_core = float(np.sum(w_vec * np.where(blk.y_trans > 0.5, math.log(p_s), math.log(1.0 - p_s))))
+                        val_bnd = float(np.sum(w_vec * np.where(blk.y_trans > 0.5, math.log(p_m), math.log(1.0 - p_m))))
                         ll_core = np.full(g_len, val_core, dtype=np.float64)
                         ll_bounded = np.full(g_len, val_bnd, dtype=np.float64)
                     else:
                         p_mat = np.clip(pred_raw, 0.005, 0.985)  # (G, M)
                         y_row = blk.y_trans[None, :]
-                        ll_core = np.sum(np.where(y_row > 0.5, np.log(p_mat), np.log(1.0 - p_mat)), axis=-1)
+                        ll_core = np.sum(w_row * np.where(y_row > 0.5, np.log(p_mat), np.log(1.0 - p_mat)), axis=-1)
                         p_mix = (1.0 - eps_bin) * p_mat + eps_bin * q_unk
-                        ll_bounded = np.sum(np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
+                        ll_bounded = np.sum(w_row * np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
 
                     hallmark_thr = 0.80 if it.category == "microbiology_rapid" else 0.85
                     if (
@@ -801,6 +823,7 @@ def score_single_card(
     residuals: list[str] = []
     unclaimed_residuals: list[str] = []
     explained_pos_gain = 0.0
+    bounded_pos_gain = 0.0
     unexplained_abn_penalty = 0.0
     severe_claimed_mismatch: list[str] = []
     own_structural_pos = 0
@@ -837,21 +860,23 @@ def score_single_card(
                 severe_claimed_mismatch.append(item_id)
 
         is_abn = any(b.is_markedly_abnormal for b in blocks)
+        eff_focal_own = None if (item_id == "blood_culture_positivity" and card_culturable_frac < 0.05) else card.focal_readouts.get(item_id)
         is_item_claimed = (
             (item_id in active_bathtubs)
             or (item_id in active_sys_items)
             or (item_id in iatrogenic_items)
-            or (item_id in card.focal_readouts)
+            or (eff_focal_own is not None)
         )
         # 仅在与 unexplained_abn_penalty 完全一致的 per_item_unk_ll 对数尺度上累加真正异常/病理激活项的正向解释增益
         if is_item_claimed and (is_abn or gain_vs_h > 0.50) and bf_item > 0.20:
             explained_pos_gain += bf_item
+            bounded_pos_gain += min(bf_item, 6.0)
         if is_abn and it_meta.category == "lab_liver" and gain_vs_h > 0.45 and bf_item > 0.20:
             liver_abn_pos = True
 
         if it_meta.kind == "binary" and any(float(np.max(b.y_trans)) > 0.5 for b in blocks):
             p0_struct = float(it_meta.healthy_prevalence or 0.01)
-            fr_own = card.focal_readouts.get(item_id)
+            fr_own = eff_focal_own
             if (
                 it_meta.category in STRUCTURAL_BINARY_CATS
                 and is_item_claimed
@@ -939,6 +964,8 @@ def score_single_card(
         fail_reasons.append(f"claimed_trajectory_mismatch({','.join(severe_claimed_mismatch[:3])})")
     if negated_hallmarks:
         fail_reasons.append(f"negated_hallmark({','.join(negated_hallmarks[:2])})")
+    if fastidious_blood_cx_contradiction:
+        fail_reasons.append("fastidious_blood_culture_contradiction(blood_culture_positivity)")
     if (
         (unclaimed_structural_pos and own_structural_pos == 0)
         or len(unclaimed_structural_pos) >= 3
@@ -1052,6 +1079,8 @@ def _focal_unclipped_binary_resp(
     item_id: str,
     p0: float,
     dt_h: float,
+    is_imaging: bool = False,
+    has_invasive_drain: bool = False,
 ) -> np.ndarray:
     """计算单卡在给定 fire(M, T) 上对局灶二值项的未截断激发概率轨迹（unaffected 时恒等于 p0，保证 Noisy-OR 精确恒等性）。"""
     m_len, t_len = fire.shape
@@ -1059,6 +1088,12 @@ def _focal_unclipped_binary_resp(
     if fr is None or fr.p_present is None:
         return np.full((m_len, t_len), p0, dtype=np.float64)
     f_resp = exact_bathtub_integrate(fire, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(m_len))
+    if is_imaging and not has_invasive_drain:
+        decay_slow = 0.5 ** (dt_h / 192.0)
+        f_env = f_resp.copy()
+        for t_i in range(1, t_len):
+            f_env[:, t_i] = np.maximum(f_env[:, t_i], decay_slow * f_env[:, t_i - 1])
+        f_resp = f_env
     if fr.lag_h > 0:
         steps = int(round(fr.lag_h / dt_h))
         if 0 < steps < t_len:
@@ -1156,6 +1191,21 @@ def score_coinfection_pair(
     ch_b = card_b.mechanism_box.max_channel_drives()
     ch_ab_max = {c: ch_a.get(c, 0.0) + ch_b.get(c, 0.0) for c in set(ch_a) | set(ch_b)}
 
+    pair_has_inv_drain = any(
+        a.t_h <= now_h_ab + 1e-9
+        and a.action_id in (
+            "ercp_biliary_drainage",
+            "cholecystectomy_or_gallbladder_drainage",
+            "urinary_obstruction_relief",
+            "source_control_drainage",
+        )
+        for a in patient.actions
+    )
+    pair_culturable_frac = max(
+        routine_culturable_fraction(getattr(card_a, "pathogen_distribution", None)),
+        routine_culturable_fraction(getattr(card_b, "pathogen_distribution", None)),
+    )
+    pair_fastidious_blood_cx = False
     for item_id in prepared:
         if item_id in BATHTUB_SPECS:
             continue
@@ -1172,8 +1222,19 @@ def score_coinfection_pair(
         v_item = vocab.items[item_id]
         if v_item.kind == "binary":
             p0 = float(v_item.healthy_prevalence or 0.01)
-            pa = _focal_unclipped_binary_resp(card_a, fire_a, item_id, p0, dt_h)  # (Ma, T)
-            pb = _focal_unclipped_binary_resp(card_b, fire_b, item_id, p0, dt_h)  # (Mb, T)
+            if item_id == "blood_culture_positivity" and pair_culturable_frac < 0.05 and any(
+                float(np.max(b.y_trans)) > 0.5 for b in prepared[item_id]
+            ):
+                pair_fastidious_blood_cx = True
+                trajs_ab[item_id] = np.full((g_ab, t_len), min(max(p0, 0.005), 0.985), dtype=np.float64)
+                continue
+            is_img_item = v_item.category == "imaging"
+            pa = _focal_unclipped_binary_resp(
+                card_a, fire_a, item_id, p0, dt_h, is_imaging=is_img_item, has_invasive_drain=pair_has_inv_drain
+            )  # (Ma, T)
+            pb = _focal_unclipped_binary_resp(
+                card_b, fire_b, item_id, p0, dt_h, is_imaging=is_img_item, has_invasive_drain=pair_has_inv_drain
+            )  # (Mb, T)
             denom = max(1.0 - p0, 0.5)
             p_comb = (1.0 - ((1.0 - pa[:, None, :]) * (1.0 - pb[None, :, :]) / denom)).reshape(g_ab, t_len)
             if item_id == "gallbladder_wall_thickening" and sys_ab is not None:
@@ -1295,6 +1356,8 @@ def score_coinfection_pair(
                 ll_bounded = np.logaddexp(LOG_One_MINUS_EPS + ll_core, LOG_EPS_OUTLIER + blk.log_p_unknown)
 
             else:
+                w_vec_ab = blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans)
+                w_row_ab = w_vec_ab[None, :]
                 if it.category == "context":
                     if fa_focal is None and fb_focal is None:
                         ll_core = np.full(g_ab, blk.log_p_unknown, dtype=np.float64)
@@ -1304,15 +1367,15 @@ def score_coinfection_pair(
                         p_mat = np.maximum(np.clip(pred_raw, 0.005, 0.985), q_unk)
                         p_mix = np.maximum((1.0 - eps_bin) * p_mat + eps_bin * q_unk, q_unk)
                         y_row = blk.y_trans[None, :]
-                        ll_core = np.sum(np.where(y_row > 0.5, np.log(p_mat), math.log(1.0 - q_unk)), axis=-1)
-                        ll_bounded = np.sum(np.where(y_row > 0.5, np.log(p_mix), math.log(1.0 - q_unk)), axis=-1)
+                        ll_core = np.sum(w_row_ab * np.where(y_row > 0.5, np.log(p_mat), math.log(1.0 - q_unk)), axis=-1)
+                        ll_bounded = np.sum(w_row_ab * np.where(y_row > 0.5, np.log(p_mix), math.log(1.0 - q_unk)), axis=-1)
                 else:
                     _, q_unk, eps_bin = _binary_noise_params(it)
                     p_mat = np.clip(pred_raw, 0.005, 0.985)
                     y_row = blk.y_trans[None, :]
-                    ll_core = np.sum(np.where(y_row > 0.5, np.log(p_mat), np.log(1.0 - p_mat)), axis=-1)
+                    ll_core = np.sum(w_row_ab * np.where(y_row > 0.5, np.log(p_mat), np.log(1.0 - p_mat)), axis=-1)
                     p_mix = (1.0 - eps_bin) * p_mat + eps_bin * q_unk
-                    ll_bounded = np.sum(np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
+                    ll_bounded = np.sum(w_row_ab * np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
 
                     hallmark_thr = 0.80 if it.category == "microbiology_rapid" else 0.85
                     max_p_pres = max(
@@ -1408,6 +1471,7 @@ def score_coinfection_pair(
     residuals: list[str] = []
     unclaimed_residuals: list[str] = []
     explained_pos_gain = 0.0
+    bounded_pos_gain = 0.0
     unexplained_abn_penalty = 0.0
     severe_claimed_mismatch: list[str] = []
     own_structural_pos = 0
@@ -1428,7 +1492,8 @@ def score_coinfection_pair(
             if core_bf_item < -2.2 and z2_val > z2_thr:
                 severe_claimed_mismatch.append(item_id)
         is_abn = any(b.is_markedly_abnormal for b in blocks)
-        is_item_claimed = (
+        is_blood_cx_unclaim = item_id == "blood_culture_positivity" and pair_culturable_frac < 0.05
+        is_item_claimed = (not is_blood_cx_unclaim) and (
             (item_id in active_bathtubs_ab)
             or (item_id in active_sys_ab)
             or (item_id in iatrogenic_ab)
@@ -1437,6 +1502,7 @@ def score_coinfection_pair(
         )
         if is_item_claimed and (is_abn or gain_vs_h > 0.50) and bf_item > 0.20:
             explained_pos_gain += bf_item
+            bounded_pos_gain += min(bf_item, 6.0)
         if is_abn and it_meta.category == "lab_liver" and gain_vs_h > 0.45 and bf_item > 0.20:
             liver_abn_pos = True
         if (
@@ -1501,11 +1567,13 @@ def score_coinfection_pair(
         fail_reasons.append(f"claimed_trajectory_mismatch({','.join(severe_claimed_mismatch[:3])})")
     if negated_hallmarks:
         fail_reasons.append(f"negated_hallmark({','.join(negated_hallmarks[:2])})")
+    if pair_fastidious_blood_cx:
+        fail_reasons.append("fastidious_blood_culture_contradiction(blood_culture_positivity)")
     if not pair_organ_grounded:
         fail_reasons.append("unanchored_coinfection_no_focal_support")
     if (unclaimed_structural_pos and own_structural_pos == 0) or len(unclaimed_structural_pos) >= 2:
         fail_reasons.append(f"unanchored_structural_finding({','.join(unclaimed_structural_pos[:2])})")
-    if len(unclaimed_residuals) >= 2 and unexplained_abn_penalty >= 0.62 * max(explained_pos_gain, 1.2):
+    if len(unclaimed_residuals) >= 2 and unexplained_abn_penalty >= 0.62 * max(bounded_pos_gain, 1.2):
         fail_reasons.append(f"unexplained_abnormalities({','.join(unclaimed_residuals[:4])})")
 
     return CoinfectionPairFit(
@@ -1655,6 +1723,25 @@ def _select_candidate_coinfection_pairs(
             else:
                 if not (organ_anchored[da] and organ_anchored[db]):
                     continue
+                # 同一父臓器内の2亜型重複感染は、共通炎症浴槽の減衰差だけでなく各亜型が非浴槽局所所見（迅速抗原・培養・特徴画像・局所症状）で相手の未説明短板を救済する場合のみ識別可能
+                a_focal_edge = any(
+                    (k not in BATHTUB_SPECS)
+                    and gh_a.get(k, 0.0) > 0.35
+                    and bf_a.get(k, 0.0) > 0.20
+                    and (bf_a.get(k, 0.0) - bf_b.get(k, 0.0)) >= 0.45
+                    and (bf_b.get(k, 0.0) < 0.35 or (bf_a.get(k, 0.0) - bf_b.get(k, 0.0)) >= 1.25)
+                    for k in abn_items
+                )
+                b_focal_edge = any(
+                    (k not in BATHTUB_SPECS)
+                    and gh_b.get(k, 0.0) > 0.35
+                    and bf_b.get(k, 0.0) > 0.20
+                    and (bf_b.get(k, 0.0) - bf_a.get(k, 0.0)) >= 0.45
+                    and (bf_a.get(k, 0.0) < 0.35 or (bf_b.get(k, 0.0) - bf_a.get(k, 0.0)) >= 1.25)
+                    for k in abn_items
+                )
+                if not (a_focal_edge and b_focal_edge):
+                    continue
                 a_explains_unclaimed_of_b = any(
                     (k not in claimed_by_card[db]) and gh_a.get(k, 0.0) > 0.35 and bf_a.get(k, 0.0) > 0.25
                     for k in abn_items
@@ -1792,6 +1879,7 @@ def infer_posterior(
                 or r.startswith("negated_hallmark")
                 or r.startswith("unanchored_structural_finding")
                 or r.startswith("unanchored_coinfection_no_focal_support")
+                or r.startswith("fastidious_blood_culture_contradiction")
             ):
                 disc += LOG_STRUCTURAL_VIOLATION_DISCOUNT
             elif r.startswith("claimed_trajectory_mismatch") and pos_gain < 15.0:

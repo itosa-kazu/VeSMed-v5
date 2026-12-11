@@ -255,6 +255,31 @@ def compute_upstream_fire_batch(
 
     # 施加病例已发生的相关治疗（按 grid.action_mask 区分迅速起效 vs 耐药/停药后迁延迟发恢复分支）
     # 同一抗菌薬薬理コンパートメント内の複数アクションは最小残存駆動 min(residual_drive) を取り、非物理的な二重乗算（抗菌薬単独で機械的ドレナージを偽装する現象）を防ぐ
+    # 閉鎖腔貯留液（胸水・傍肺炎性膿胸 / 腎周囲膿瘍 / 腹腔内膿瘍）の薬物動態遅延：
+    # ドレナージ未施行の閉鎖腔貯留が存在する場合、感受性抗菌薬（eff_col=True）が血中・実質を殺菌した後も、
+    # フィブリン隔壁内の無菌性/残存炎症によりドレナージ施行まで ~10日時定数で緩徐に減衰する残存フロアを生じる
+    now_h_fire = patient.current_time_h()
+    closed_coll_times = [
+        o.t_h
+        for o in patient.observations
+        if o.t_h <= now_h_fire + 1e-9
+        and o.item_id in ("pleural_effusion", "perinephric_collection", "intra_abdominal_abscess_collection")
+        and (o.value or 0.0) >= 0.5
+    ]
+    drain_times = [
+        a.t_h
+        for a in tuple(patient.actions) + tuple(extra_actions)
+        if a.t_h <= now_h_fire + 1e-9 or a in extra_actions
+        if a.action_id in (
+            "source_control_drainage",
+            "ercp_biliary_drainage",
+            "cholecystectomy_or_gallbladder_drainage",
+            "urinary_obstruction_relief",
+        )
+    ]
+    has_undrained_closed_space = bool(closed_coll_times) and bool(getattr(card, "pathogen_distribution", None))
+    t_first_drain = min(drain_times) if drain_times else 1e12
+
     carry_exp = max(card.carryover_h.mid(), 48.0) if card.driver_mode == "exposure" else 0.0
     abx_mult = np.ones_like(raw)
     for idx, act in enumerate(grid.relevant_actions):
@@ -268,7 +293,16 @@ def compute_upstream_fire_batch(
             raw_slow = np.where(t_row >= t_slow, raw * max(eff.residual_drive, 0.08), raw)
             raw = np.where(eff_col, raw_fast, raw_slow)
         elif act.action_id in _ANTIMICROBIAL_ACTION_IDS:
-            mult = np.where(eff_col, eff.residual_drive, 1.0)
+            if has_undrained_closed_space and eff.residual_drive <= 0.15:
+                dt_since_abx = np.maximum(t_row - (act.t_h + eff.lag_h), 0.0)
+                eff_res_t = np.where(
+                    t_row < t_first_drain,
+                    np.maximum(eff.residual_drive, 0.50 * np.exp(-dt_since_abx / 168.0)),
+                    eff.residual_drive,
+                )
+                mult = np.where(eff_col, eff_res_t, 1.0)
+            else:
+                mult = np.where(eff_col, eff.residual_drive, 1.0)
             after = t_row >= (act.t_h + eff.lag_h)
             abx_mult = np.where(after, np.minimum(abx_mult, mult), abx_mult)
         else:
@@ -424,6 +458,18 @@ def simulate_card_batch(
 
     t_onset_col = _effective_onset_h_col(card, patient, grid)  # (G, 1)
     t_row = t_h[None, :]  # (1, T)
+    inv_drain_times = [
+        a.t_h
+        for a in patient.actions
+        if a.t_h <= now_h + 1e-9
+        and a.action_id in (
+            "ercp_biliary_drainage",
+            "cholecystectomy_or_gallbladder_drainage",
+            "urinary_obstruction_relief",
+            "source_control_drainage",
+        )
+    ]
+    t_inv_drain = min(inv_drain_times) if inv_drain_times else None
     for item_id in wanted:
         if item_id in BATHTUB_SPECS:
             continue
@@ -443,6 +489,13 @@ def simulate_card_batch(
                 p_base = np.full((g_len, t_len), p0, dtype=np.float64)
             else:
                 f_resp = exact_bathtub_integrate(fire, dt_h=dt_h, half_life_h=max(fr.half_life_h, 4.0), c0=np.zeros(g_len))
+                if v_item.category == "imaging" and t_inv_drain is None:
+                    # 解剖学的画像浸潤影・胸水（肺コンソリデーション・浸潤影・胸水等）は急性滲出形成（~24h）が速く、細菌殺菌後のマクロファージ吸収に ~8日 (192h) を要する非対称包絡に従う
+                    decay_slow = 0.5 ** (dt_h / 192.0)
+                    f_env = f_resp.copy()
+                    for t_i in range(1, t_len):
+                        f_env[:, t_i] = np.maximum(f_env[:, t_i], decay_slow * f_env[:, t_i - 1])
+                    f_resp = f_env
                 if fr.lag_h > 0:
                     steps = int(round(fr.lag_h / dt_h))
                     if 0 < steps < t_len:
