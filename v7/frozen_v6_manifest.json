@@ -1,0 +1,193 @@
+{
+  "schema_version": "1.0",
+  "frozen_at_utc": "2026-12-12T15:06:46Z",
+  "baseline_name": "v6_frozen_pre_v7_step1",
+  "git_head_commit": "6e438a779e8f939254ac672761828fa6277f4770",
+  "git_head_short": "6e438a7",
+  "v6_readme_reference_commit": "093deb9",
+  "v6_files_changed_between_ref_and_head": [
+    "v6/README.md"
+  ],
+  "v6_code_cards_weights_unchanged_since_ref": true,
+  "summary_digests": {
+    "v6_core_code_cards_weights_sha256": "fa34e41abf868f4511578d0ae08471ee5d8a8ec6994296a015e93e3adb6384cd",
+    "v6_code_sha256": "dceb4f5575bbbed63e6554b5bb038d90a59a0af1ab7ad642d562a3df4d195046",
+    "v6_cards_sha256": "9db2c80b3067e47428bdbfbcc54a8ed80e5d24ceee0f68ef8b48ec41ec0b8760",
+    "v6_weights_sha256": "9d2049338e8f07a52438527466d58445325d0a77d3b8ef31bdcd0b572615c2cf",
+    "vocab_and_adapter_sha256": "24cc91dc49a708b397c2f71cca0a60e3ee904ad41c4158a97bbed38c48d8bd03",
+    "full_manifest_bundle_sha256": "3e5d2a1c060142e1a9397f047f2655e31d5ec956c796cd60665dae157a1bfbfb"
+  },
+  "counts": {
+    "total_files": 35,
+    "v6_code_files": 18,
+    "v6_card_files": 10,
+    "v6_weight_and_assay_files": 2,
+    "vocab_and_adapter_files": 4
+  },
+  "carried_defects": [
+    {
+      "id": "V6-DEFECT-1",
+      "title": "Continuous focal readouts ignore lag_h (dead field on 100/110 card entries)",
+      "locations": [
+        "v6/fast_kernel.py:640-643",
+        "v6/inference.py:1205-1208"
+      ],
+      "contrast_working_binary_locations": [
+        "v6/fast_kernel.py:604-607",
+        "v6/inference.py:1185-1188"
+      ],
+      "example": "v6/cards/legionella_pneumonia.json:389-398 (serum_sodium lag_h=12.0 unused)",
+      "policy": "Frozen intentionally as-is in Step 1 baseline; to be fixed as a separate audited commit at the start of Step 2."
+    },
+    {
+      "id": "V6-DEFECT-2",
+      "title": "Non-log-scale continuous focal readouts are not clipped to physiological bounds",
+      "locations": [
+        "v6/fast_kernel.py:654-655"
+      ],
+      "policy": "Frozen intentionally as-is in Step 1 baseline; to be fixed as a separate audited commit at the start of Step 2."
+    }
+  ],
+  "files": {
+    "engine/adapter.py": {
+      "sha256": "ded4cd7186fcf77dddb6b02b20a92a10578681af714743264e25d54acda327fb",
+      "bytes": 11166
+    },
+    "engine/schema.py": {
+      "sha256": "6fb9161ef43ec4475a381ffa668a711c35386d1eed979cf89e4d6adbad72d476",
+      "bytes": 15636
+    },
+    "v6/README.md": {
+      "sha256": "e284cb1d351cd43b13c19d3882d093a8a77d01edec28b4348b58303c1fa1e8ef",
+      "bytes": 8060
+    },
+    "v6/__init__.py": {
+      "sha256": "a42b4bc2d918120c82ff62df5c6fdf8ee96f61e9987ad8cc001e9d2ddfea4e67",
+      "bytes": 186
+    },
+    "v6/boxes.py": {
+      "sha256": "1c53c93a87e3dc98291723f377d1a7d18900073d30fe2cf34d9f5dca97c19ce1",
+      "bytes": 21857
+    },
+    "v6/cards/acute_cholangitis.json": {
+      "sha256": "b3db67718c8bdc535dc0a8d5e68dff849e310f9f4f71d298fcf2665037cb56d9",
+      "bytes": 20410
+    },
+    "v6/cards/acute_cholecystitis.json": {
+      "sha256": "446224e32901dd7bf7bc602f500286d550043fc40434efc2ee24026cc67c4468",
+      "bytes": 20015
+    },
+    "v6/cards/acute_pyelonephritis.json": {
+      "sha256": "311588b1a3132447efb403f2d2a8f06887724a4184348cf0eaad86cc347da782",
+      "bytes": 20783
+    },
+    "v6/cards/bacterial_pneumonia.json": {
+      "sha256": "e244ba305f457edcb656109f88d76bbea3d544a299a18a4585953f68c35f41da",
+      "bytes": 21972
+    },
+    "v6/cards/biliary_obstruction.json": {
+      "sha256": "5642a014e8caf20f77522d6af2d8c3dfd96bd41e87ddf1b519f6f4bb0f1d55a4",
+      "bytes": 18595
+    },
+    "v6/cards/dili_cholestatic.json": {
+      "sha256": "15447683370f175dfc35e02a0ea304946c5be9871a1e173d20b7083cb99a1d87",
+      "bytes": 19499
+    },
+    "v6/cards/dili_hepatocellular.json": {
+      "sha256": "da23055c973ba31b7fe6d2da9d5bde9f4a82a16d27eddbbce996e853bb140673",
+      "bytes": 22404
+    },
+    "v6/cards/legionella_pneumonia.json": {
+      "sha256": "67a87ae2746b14c77fe12f7d236f3aeb19166d258b9d89b44a9dd0b53e33973e",
+      "bytes": 21958
+    },
+    "v6/cards/obstructive_pyelonephritis.json": {
+      "sha256": "810f9aafe2b14d23c59e0acff3334bbb1ee7b2d8738678c7bb85401f09193d8d",
+      "bytes": 21642
+    },
+    "v6/cards/viral_pneumonia.json": {
+      "sha256": "9a8a74c6b4d866d18f6626fa156432b5fcaf8997cce04b2e895bda7cbc0eb47e",
+      "bytes": 20805
+    },
+    "v6/evaluate_rolling.py": {
+      "sha256": "84c5739d000a07ca304adc15121abab22a76293035e3910a1c6672e6b41df944",
+      "bytes": 16963
+    },
+    "v6/evaluate_slice.py": {
+      "sha256": "3cdd4988b2e7fb29b501b08315f4ef8a341dd7f7daf30ea1e387d6129d5ece1a",
+      "bytes": 27403
+    },
+    "v6/fast_kernel.py": {
+      "sha256": "1a8c788cf8e43e827af6b181212c0f86a08142a3134ec705b864bef0901578b6",
+      "bytes": 32609
+    },
+    "v6/inference.py": {
+      "sha256": "3adaed0235dc5d582e4ce8dbb23093683678b8ad39dec14bf86480b9da67257c",
+      "bytes": 113825
+    },
+    "v6/make_card_prompt.py": {
+      "sha256": "1399241513e911d4081d269479af3686c9dbd7dfbd2844095c2d6b3689d3541b",
+      "bytes": 17923
+    },
+    "v6/microbiology.py": {
+      "sha256": "65096d7485d9b92f36eb0f6bb5ac4b52630ddf83334ee24373f5e1be93fac8dd",
+      "bytes": 27409
+    },
+    "v6/open_world.py": {
+      "sha256": "5aa707c3dfd29107b60baa6c6276e75690ee570a66d845a554fd0679aeaeeecd",
+      "bytes": 39476
+    },
+    "v6/orderable_assays.json": {
+      "sha256": "7751c020230bf29d5d796aedf71a658b6213291e2e6a06989e227bdbe2f9302e",
+      "bytes": 3117
+    },
+    "v6/physiology.py": {
+      "sha256": "b655adfdbca69eacebeb5e67fea96ddab843f18e434882b226c153fcc7186d95",
+      "bytes": 49825
+    },
+    "v6/poker_decision.py": {
+      "sha256": "2533d7c56a989724f68b24b22894f41d3f83124a4afcd3a16240f3ce6b9e3fe2",
+      "bytes": 180875
+    },
+    "v6/rolling_horizon.py": {
+      "sha256": "570588cec1f62903429346296c41310f02ffa0e0264df1a22a1ff73610677979",
+      "bytes": 73463
+    },
+    "v6/run_case.py": {
+      "sha256": "43054f517bd257a50f31f6f90d2b9fb3a013d521ce9cbda1818a2f975982ace8",
+      "bytes": 4488
+    },
+    "v6/rust_core/Cargo.toml": {
+      "sha256": "42c5bc2c2a0ed378ca415a61824b372c3b395debff4da08a9768c36230ce6b42",
+      "bytes": 352
+    },
+    "v6/rust_core/pyproject.toml": {
+      "sha256": "88e7c760906e1a9027c6d8f63f8ee067139b797fb9261087a76b7c2514eee636",
+      "bytes": 265
+    },
+    "v6/rust_core/src/lib.rs": {
+      "sha256": "0c253c6c90f50106ae27ee0c1057eb8accfa0b6ec5eb4e3e1877d6863ae993e1",
+      "bytes": 7015
+    },
+    "v6/schema.py": {
+      "sha256": "8d7bbb1dba286019017ceed88e03a258ce084b5d3854f8dee6fbd5e7cfb7de5d",
+      "bytes": 52171
+    },
+    "v6/selfcheck.py": {
+      "sha256": "534732d5fff169480016836840ff081f01ff4a1b41c649639518d1db3884b39d",
+      "bytes": 5693
+    },
+    "v6/weights/organ_faucets.json": {
+      "sha256": "b4ce1b46c46c373275498a259cb4af6d40b790758c08abaa07abe20d273c5451",
+      "bytes": 74285
+    },
+    "vocab/core_vocab.json": {
+      "sha256": "82f65d5bdaf7e6ed6c9136d8facd1d3844d6e2dbec959c4ec8ffef8755163640",
+      "bytes": 142605
+    },
+    "vocab/vocab.py": {
+      "sha256": "232700e576673e4284c0ddbf129d2253adc2658eaf55feeb835e630df26eb5df",
+      "bytes": 12886
+    }
+  }
+}
