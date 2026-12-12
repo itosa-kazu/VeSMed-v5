@@ -53,6 +53,11 @@ def build_prompt(disease_id: str, name_en: str, name_ja: str, parent_group: str)
         f"  - {mid}: {MICROBE_GROUP_LABELS[mid][0]} / {MICROBE_GROUP_LABELS[mid][1]}"
         for mid in MICROBE_GROUP_IDS
     ]
+    context_lines = [
+        f"  - {k} (prev={it.healthy_prevalence}): {it.name_ja} / {it.name_en}"
+        for k, it in vocab.items.items()
+        if it.category == "context"
+    ]
 
     return f"""# VeSMed V6 Weight-Space Neural Disease Box Distillation (Blind — Disease Name Only)
 
@@ -137,6 +142,9 @@ Unlike rigid 1D curves, your hidden neurons (`W1, b1`, `W2, b2`) can express ric
     "<action_id>": {{"residual_drive": 0.0, "p_effective": 0.90, "lag_h": 4.0}}
   }},
   "pathogen_distribution": {{}},
+  "context_priors": {{
+    "<context_item_id>": 1.00
+  }},
   "focal_readouts": {{
     "<binary_item_id>": {{"kind": "binary", "p_present": 0.75, "lag_h": 0.0}},
     "<cont_item_id>": {{"kind": "continuous_up", "peak_range": [low, high], "fraction_affected": 0.4, "half_life_h": 24.0, "lag_h": 0.0}}
@@ -157,6 +165,10 @@ Locked organ bathtub items (27 items — NEVER put these in `focal_readouts`):
 ## Closed 8-Group Textbook Microbial Distribution (`pathogen_distribution`)
 Use `{{"<group_id>": prob, ...}}` summing to `1.0` for bacterial infections, or `{{}}` for non-bacterial diseases (never name drugs or preferences):
 {chr(10).join(microbe_lines)}
+
+## Closed 14-Item Upstream Context Priors (`context_priors`)
+Provide all {len(context_lines)} closed `context` items in `"context_priors"` with upstream Relative Susceptibility / Prior Odds Multipliers `RR` in `[0.20, 10.0]` (`1.00` = neutral baseline; `> 1.00` = textbook causal/epidemiological predisposition). Keep all `context` items in `"unaffected"` as well so the downstream readout registration contract remains 100% intact:
+{chr(10).join(context_lines)}
 
 ## Full-Vocabulary Registration Contract (250 Non-Bathtub Items)
 Every item below MUST appear in EITHER `focal_readouts` OR `unaffected`.
@@ -276,9 +288,15 @@ def main(argv: list[str] | None = None) -> int:
                 paths.append(Path(pat))
         if not paths:
             parser.error(f"No card files matched {raw_targets!r}")
+        expected_context_ids = {k for k, it in vocab.items.items() if it.category == "context"}
         for cpath in paths:
             card = load_disease_card(cpath, vocab)
             assert card.mechanism_box is not None
+            missing_ctx = sorted(expected_context_ids - set(card.context_priors.keys()))
+            if missing_ctx:
+                raise ValueError(
+                    f"{card.disease_id} ({cpath}): context_priors missing {len(missing_ctx)}/14 context items: {missing_ctx}"
+                )
             print(
                 json.dumps(
                     {
@@ -291,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
                         "active_channels_max": {k: round(v, 3) for k, v in card.mechanism_box.max_channel_drives().items()},
                         "active_bathtubs": len(card.active_bathtub_items()),
                         "pathogen_distribution": card.pathogen_distribution,
+                        "context_priors": len(card.context_priors),
                         "focal_readouts": len(card.focal_readouts),
                         "unaffected": len(card.unaffected),
                     },

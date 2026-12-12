@@ -14,8 +14,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -136,6 +138,100 @@ def age_resting_renal_capacity(age_years: float | None) -> float:
         return 1.0
     frac = min(max((age - 55.0) / 35.0, 0.0), 1.0714)
     return float(min(max(1.0 - 0.14 * frac, 0.85), 1.0))
+
+
+def compute_symptom_sensorium_reliability(
+    age_years: float | None = None,
+    gcs: float | None = None,
+    altered_mental_status: float = 0.0,
+) -> float:
+    """C^1 滑らかな人間意識・知覚観測フィルタ（Human Sensorium Observation Filter）r_sens ∈ [0.30, 1.0]：
+    - 高齢者内臓痛・自覚症状訴え鈍麻（Visceral pain & symptom reporting blunting in elderly）：
+      `age_years <= 65` で `r_age = 1.0`、65歳超で C^1 連続単調減衰（80歳 `0.82`、85歳 `0.76`、95歳以上下限 `0.70`）；
+    - 意識障害（グラスゴー・コーマ・スケール / Glasgow Coma Scale `glasgow_coma_scale`、意識障害・錯乱 / Altered mental status `altered_mental_status`）：
+      `gcs >= 15` かつ `altered_mental_status < 0.5` で `r_cogn = 1.0`；`gcs < 15` で C^1 平滑化 `clip((gcs - 7.5) / 7.5, 0.32, 1.0)`；
+      `altered_mental_status >= 0.5` で `r_cogn = min(r_cogn, 0.62)`。
+    """
+    r_age = 1.0
+    if age_years is not None:
+        age = float(age_years)
+        if math.isfinite(age) and age > 65.0:
+            if age >= 95.0:
+                r_age = 0.70
+            else:
+                u = (age - 65.0) / 30.0
+                u2 = u * u
+                om = 1.0 - u
+                g = u2 * (4.6 - 5.2 * u + 1.6 * u2 - 2.4 * (om * om) * (u - 0.5))
+                r_age = 1.0 - 0.30 * g
+
+    r_cogn = 1.0
+    if gcs is not None:
+        g_val = float(gcs)
+        if math.isfinite(g_val) and g_val < 15.0:
+            if g_val <= 9.9:
+                r_cogn = 0.32
+            else:
+                # C^1 Hermite smooth clamp of (gcs - 7.5) / 7.5 onto [0.32, 1.0] over (9.9, 15.0)
+                ug = (g_val - 9.9) / 5.1
+                r_cogn = 0.32 + 0.68 * (ug * ug * (3.0 - 2.0 * ug))
+    ams_val = float(altered_mental_status) if altered_mental_status is not None else 0.0
+    if math.isfinite(ams_val) and ams_val >= 0.5:
+        r_cogn = min(r_cogn, 0.62)
+
+    return float(max(0.30, min(1.0, r_age * r_cogn)))
+
+
+def patient_sensorium_reliability(
+    observations: Sequence[Any],
+    age_years: float | None = None,
+    now_h: float | None = None,
+) -> float:
+    """時刻 `now_h` までの最新 `glasgow_coma_scale`（グラスゴー・コーマ・スケール / Glasgow Coma Scale）と
+    `altered_mental_status`（意識障害・錯乱 / Altered mental status）および `age_years` から `r_sens` ∈ [0.30, 1.0] を算出する。
+    """
+    obs_seq = getattr(observations, "observations", observations)
+    eff_age = age_years if age_years is not None else getattr(observations, "age_years", None)
+    eff_now = now_h if now_h is not None else getattr(observations, "now_h", None)
+
+    latest_gcs_t: float | None = None
+    latest_gcs: float | None = None
+    latest_ams_t: float | None = None
+    latest_ams: float = 0.0
+
+    for obs in obs_seq:
+        t_obs = float(getattr(obs, "t_h", 0.0))
+        if eff_now is not None and t_obs > float(eff_now) + 1e-9:
+            continue
+        iid = getattr(obs, "item_id", "")
+        if iid not in ("glasgow_coma_scale", "altered_mental_status"):
+            continue
+        val = getattr(obs, "value", None)
+        if val is None:
+            c_thr = getattr(obs, "censor_threshold", None)
+            if c_thr is not None:
+                val = float(c_thr)
+        if val is None:
+            continue
+        fval = float(val)
+        if not math.isfinite(fval):
+            continue
+        if iid == "glasgow_coma_scale":
+            if latest_gcs_t is None or t_obs >= latest_gcs_t - 1e-9:
+                latest_gcs_t = t_obs
+                latest_gcs = fval
+        elif iid == "altered_mental_status":
+            if latest_ams_t is None or t_obs > latest_ams_t + 1e-9:
+                latest_ams_t = t_obs
+                latest_ams = 1.0 if fval >= 0.5 else 0.0
+            elif abs(t_obs - latest_ams_t) <= 1e-9:
+                latest_ams = max(latest_ams, 1.0 if fval >= 0.5 else 0.0)
+
+    return compute_symptom_sensorium_reliability(
+        age_years=eff_age,
+        gcs=latest_gcs,
+        altered_mental_status=latest_ams,
+    )
 
 
 @dataclass(frozen=True)

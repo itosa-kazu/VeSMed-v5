@@ -56,6 +56,41 @@ class LatentGridSpec:
     prior_weights: np.ndarray      # (G,) 归一化先验概率（含 p_effective 与 severity 温和先验）
 
 
+def _reported_onset_non_exposure_weight(st_cand_h: float, reported_onset_h: float) -> float:
+    """患者申告の発症時刻 `reported_onset_h`（発症時期の問診 / Reported symptom onset）に対する非曝露型疾患のソフト想起＋不顕性前駆期カーネル重み：
+    亜急性胆道・肝疾患などでは病理学的発症 `st` が自覚症状出現 `reported_onset_h` より `0..72h` 先行し得ることを許容し、
+    `0.22 + 0.78 * exp(-0.5 * (delta_log / 0.85)^2)` で滑らかに重み付けする。
+    """
+    t_ref = max(0.0, reported_onset_h + 6.0)
+    dur_rep = max(t_ref - reported_onset_h, 6.0)
+    dur_cand = max(t_ref - st_cand_h, 4.0)
+    covert_prodrome_h = min(72.0, max(24.0, 0.75 * dur_rep))
+    if st_cand_h > reported_onset_h:
+        delta_log = math.log((dur_rep + 12.0) / (dur_cand + 12.0))
+    elif st_cand_h < (reported_onset_h - covert_prodrome_h):
+        delta_log = math.log((dur_cand + 12.0) / (dur_rep + covert_prodrome_h + 12.0))
+    else:
+        delta_log = 0.0
+    return float(0.22 + 0.78 * math.exp(-0.5 * ((delta_log / 0.85) ** 2)))
+
+
+def _reported_onset_exposure_weight(st_cand_h: float, reported_onset_h: float) -> float:
+    """薬剤曝露型疾患（薬物性肝障害 / Drug-induced liver injury 等）における推定発症時刻 `st_cand = exp.start_h + lag_h` と
+    自覚症状発症 `reported_onset_h` のソフト整合重み（自覚黄疸出現前の無症候性生化学的先行 `st_cand <= reported_onset_h + 24h` を許容）：
+    `0.25 + 0.75 * exp(-0.5 * (delta_log / 0.85)^2)`。
+    """
+    t_ref = max(0.0, reported_onset_h + 6.0)
+    dur_rep = max(t_ref - reported_onset_h, 6.0)
+    dur_cand = max(t_ref - st_cand_h, 4.0)
+    if st_cand_h > (reported_onset_h + 24.0):
+        delta_log = math.log(1.0 + (st_cand_h - (reported_onset_h + 24.0)) / 36.0)
+    elif st_cand_h < (reported_onset_h - 120.0):
+        delta_log = math.log((dur_cand + 24.0) / (dur_rep + 120.0 + 24.0))
+    else:
+        delta_log = 0.0
+    return float(0.25 + 0.75 * math.exp(-0.5 * ((delta_log / 0.85) ** 2)))
+
+
 def build_latent_grid(
     card: DiseaseCard,
     patient: V6Patient,
@@ -65,6 +100,8 @@ def build_latent_grid(
 ) -> LatentGridSpec:
     """构造向量化隐状态网格，自动把病例里发生过的关键治疗展开为【生效 vs 未生效(耐药/引流不通)】分支。"""
     now_h = patient.current_time_h()
+    ro_h_raw = getattr(patient, "reported_onset_h", None)
+    ro_h: float | None = float(ro_h_raw) if (ro_h_raw is not None and math.isfinite(float(ro_h_raw))) else None
     onset_weights: tuple[float, ...]
     if card.driver_mode == "exposure":
         # 暴露型（如 DILI）潜伏期自适应病人实际给药跨度，防短期给药病例 6/7 格点采样在停药数周后空转，同时完整覆盖跨月长疗程
@@ -83,26 +120,55 @@ def build_latent_grid(
             hi = min(hi_card, max(max_span * 0.98, lo * 2.5))
         else:
             hi = hi_card
-        onsets = tuple(math.exp(math.log(lo) + (math.log(hi) - math.log(lo)) * i / 6) for i in range(7))
-        onset_weights = tuple(1.0 for _ in onsets)
+        lag_list = [math.exp(math.log(lo) + (math.log(hi) - math.log(lo)) * i / 6) for i in range(7)]
+        if ro_h is not None:
+            ref_exp_start = min(exp.start_h for exp in patient.exposures) if patient.exposures else None
+            lag_anchor = (ro_h - ref_exp_start) if ref_exp_start is not None else abs(ro_h)
+            if lo <= lag_anchor <= hi and all(abs(math.log(max(lag_anchor, 1.0)) - math.log(max(p, 1.0))) >= 0.18 for p in lag_list):
+                lag_list.append(float(lag_anchor))
+                lag_list.sort()
+            onsets = tuple(lag_list)
+            onset_weights = tuple(
+                _reported_onset_exposure_weight(
+                    (ref_exp_start + lg) if ref_exp_start is not None else (-abs(lg)),
+                    ro_h,
+                )
+                for lg in onsets
+            )
+        else:
+            onsets = tuple(lag_list)
+            onset_weights = tuple(1.0 for _ in onsets)
     elif n_onset < 4:
         onsets = card.onset_window_h.grid(n_onset, log=False)
-        onset_weights = tuple(1.0 for _ in onsets)
+        if ro_h is not None:
+            onset_weights = tuple(_reported_onset_non_exposure_weight(o_v, ro_h) for o_v in onsets)
+        else:
+            onset_weights = tuple(1.0 for _ in onsets)
     else:
         # 时间平移对称起病网格（Time-Translation-Invariant Onset Grid）：
         # t=0h（来院时刻）只是人为计时原点；除院前起病格点外，当 now_h > 4h 时自动纳入来院前后与院内急性点火格点，
         # 使初诊尚处无热前驱期、入院后数小时至数日内爆发败血症/危重恶化的病程同样能被毫秒级（< 500ms）精确捕捉。
-        if now_h <= 4.0:
-            pre_pts = list(card.onset_window_h.grid(4, log=False))
-            onsets = tuple(pre_pts)
-            onset_weights = tuple(1.0 for _ in pre_pts)
-        else:
-            pre_pts = list(card.onset_window_h.grid(4, log=False))
-            o_list: list[float] = list(pre_pts)
-            w_list: list[float] = [1.0 for _ in pre_pts]
+        pre_pts = list(card.onset_window_h.grid(4, log=False))
+        o_list: list[float] = list(pre_pts)
+        w_list: list[float] = [1.0 for _ in pre_pts]
+
+        has_anchor_pt = False
+        if ro_h is not None:
+            win_lo = min(card.onset_window_h.low * 1.5, -720.0)
+            win_hi = min(now_h - 1.0, 0.0)
+            plausible_card_lo = min(card.onset_window_h.low * 1.65, card.onset_window_h.low - 48.0)
+            if ro_h >= max(win_lo, plausible_card_lo) and ro_h <= max(win_hi, 4.0):
+                anchor_st = min(max(ro_h, max(win_lo, plausible_card_lo)), win_hi)
+                if all(abs(anchor_st - prev_o) >= 3.0 for prev_o in o_list):
+                    o_list.append(float(anchor_st))
+                    w_list.append(1.0)
+                    has_anchor_pt = True
+
+        if now_h > 4.0:
+            max_pts = 8 if has_anchor_pt else 7
 
             def _try_add_onset(cand_h: float, w_cand: float, min_gap_h: float = 2.0) -> None:
-                if len(o_list) >= 7:
+                if len(o_list) >= max_pts:
                     return
                 if all(abs(cand_h - prev_o) >= min_gap_h for prev_o in o_list):
                     o_list.append(cand_h)
@@ -117,9 +183,16 @@ def build_latent_grid(
             for c_h in cand_ignitions:
                 _try_add_onset(c_h, 0.12)
 
+        if ro_h is not None:
+            w_list = [bw * _reported_onset_non_exposure_weight(ov, ro_h) for ov, bw in zip(o_list, w_list)]
+
+        if len(o_list) > 4 or has_anchor_pt:
             paired = sorted(zip(o_list, w_list), key=lambda t: t[0])
             onsets = tuple(p[0] for p in paired)
             onset_weights = tuple(p[1] for p in paired)
+        else:
+            onsets = tuple(o_list)
+            onset_weights = tuple(w_list)
 
     if card.driver_mode == "self_limited" and card.plateau_h is not None:
         third_axis = card.plateau_h.grid(n_decay, log=True)

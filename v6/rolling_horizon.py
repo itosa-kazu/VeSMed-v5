@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -29,6 +30,7 @@ from .poker_decision import (
     TAU_CULTURE_H,
     TestEVOI,
     evaluate_actions_poker,
+    rank_next_history_questions_poker,
     rank_next_tests_poker,
     recommend_culture_guided_regimen,
 )
@@ -38,6 +40,7 @@ from .schema import (
     V6Exposure,
     V6Observation,
     V6Patient,
+    derive_host_modifiers_from_context,
     load_all_cards,
     load_patient_from_case_json,
     load_v6_vocab,
@@ -60,6 +63,40 @@ class SealedAssayItem:
     available_h: float
     value: float  # 1.0 positive, 0.0 negative
     source_text: str
+
+
+@dataclass(frozen=True)
+class HistoryEnvelope:
+    """症例原文JSONから厳密抽出した初診問診封筒（未記載症状の陰性捏造ゼロ / Zero fabricated negatives）。"""
+
+    case_id: str
+    t_init_h: float
+    age_years: float | None
+    chief_complaint_obs: V6Observation | None
+    sealed_symptoms: dict[str, V6Observation] = field(default_factory=dict)
+    sealed_contexts: dict[str, V6Observation] = field(default_factory=dict)
+    sealed_reported_onset_h: float | None = None
+    symptom_onset_quote: str = ""
+    sealed_exposures: tuple[V6Exposure, ...] = ()
+    explicit_no_exposure: bool = False
+
+    def probe_answer_status(self, probe_id: str) -> str:
+        """問診プローブ `probe_id` に対する原文記録応答（'positive' | 'negative' | 'unrecorded'）を返す。"""
+        if probe_id == "history_drug_exposure":
+            if self.sealed_exposures:
+                return "positive"
+            if self.explicit_no_exposure:
+                return "negative"
+            return "unrecorded"
+        if probe_id == "history_symptom_onset":
+            return "positive" if self.sealed_reported_onset_h is not None else "unrecorded"
+        if probe_id in self.sealed_symptoms:
+            val = self.sealed_symptoms[probe_id].value
+            return "positive" if (val is not None and float(val) >= 0.5) else "negative"
+        if probe_id in self.sealed_contexts:
+            val = self.sealed_contexts[probe_id].value
+            return "positive" if (val is not None and float(val) >= 0.5) else "negative"
+        return "unrecorded"
 
 
 @dataclass
@@ -97,6 +134,21 @@ class RollingRoundRecord:
     posterior: PosteriorSummary | None = None
     decision: PokerDecisionReport | None = None
     evoi_tests: tuple[TestEVOI, ...] = ()
+
+
+@dataclass
+class AnamnesisSimulationReport:
+    """`R_CC`（主訴1項目のみでの来院） -> 能動的問診 (`rank_next_history_questions_poker`) -> `R_PostHx` 推演レポート。"""
+
+    case_id: str
+    history_envelope: HistoryEnvelope
+    r_cc_round: RollingRoundRecord
+    asked_questions: tuple[TestEVOI, ...]
+    unsealed_history_clues: tuple[str, ...]
+    question_outcomes: dict[str, str]
+    r_post_hx_round: RollingRoundRecord
+    posterior_tightening_nats: float
+    target_parent_gain: float
 
 
 @dataclass
@@ -512,6 +564,23 @@ def _select_rolling_checkpoints(full_patient: V6Patient) -> list[tuple[str, floa
     return checkpoints
 
 
+def _patient_history_kwargs(
+    full_pat: V6Patient,
+    cut_h: float,
+    cur_exps: tuple[V6Exposure, ...],
+) -> dict[str, Any]:
+    """`full_pat` に記録された発症時期・問診状態 (`reported_onset_h`, `onset_inquired`, `exposure_inquired`) を時刻 `cut_h` まで安全に引き継ぐ。"""
+    ro_h = getattr(full_pat, "reported_onset_h", None)
+    valid_ro = float(ro_h) if (ro_h is not None and float(ro_h) <= cut_h + 1e-9) else None
+    onset_inq = bool(getattr(full_pat, "onset_inquired", False)) and (valid_ro is not None or ro_h is None)
+    exp_inq = bool(cur_exps) or bool(getattr(full_pat, "exposure_inquired", False))
+    return {
+        "reported_onset_h": valid_ro,
+        "onset_inquired": onset_inq,
+        "exposure_inquired": exp_inq,
+    }
+
+
 def run_rolling_horizon_case(
     case_path: str | Path,
     cards: dict[str, DiseaseCard],
@@ -521,6 +590,7 @@ def run_rolling_horizon_case(
     label_ja_en: str = "",
     expected_actions: tuple[str, ...] = (),
     order_top_k: int = 4,
+    include_r_cc: bool = False,
 ) -> RollingEpisodeSummary:
     """在单份真实文献病例上运行完整的双钟动态迷雾打牌与主动拆信封推演。"""
     full_pat = load_patient_from_case_json(case_path, vocab, cutoff_day=None)
@@ -537,6 +607,18 @@ def run_rolling_horizon_case(
 
     has_later_followups = any(cp[1] > checkpoints[0][1] + 12.0 for cp in checkpoints)
     rounds: list[RollingRoundRecord] = []
+    n_prefix_rounds = 0
+    if include_r_cc:
+        anam = run_chief_complaint_anamnesis_r_cc(
+            case_path,
+            cards=cards,
+            vocab=vocab,
+            ask_top_k=max(order_top_k, 6),
+            true_leaf=true_leaf,
+            true_parent=true_parent,
+        )
+        rounds.extend((anam.r_cc_round, anam.r_post_hx_round))
+        n_prefix_rounds = 2
 
     for r_idx, (stage_lbl, cut_h, mask_img, include_tx) in enumerate(checkpoints):
         t0_wall = time.perf_counter()
@@ -624,6 +706,7 @@ def run_rolling_horizon_case(
                 if e.start_h <= cut_h + 1e-9
             )
 
+        hx_kw = _patient_history_kwargs(full_pat, cut_h, cur_exps)
         step_pat = V6Patient(
             case_id=full_pat.case_id,
             observations=tuple(cur_obs),
@@ -632,6 +715,7 @@ def run_rolling_horizon_case(
             modifiers=full_pat.modifiers,
             now_h=cut_h,
             age_years=full_pat.age_years,
+            **hx_kw,
         )
 
         post: PosteriorSummary = infer_posterior(cards, step_pat, vocab)
@@ -654,6 +738,8 @@ def run_rolling_horizon_case(
                     actions=acts_before_cut,
                     modifiers=full_pat.modifiers,
                     now_h=cut_h,
+                    age_years=full_pat.age_years,
+                    **hx_kw,
                 )
                 post_pre_esc = infer_posterior(cards, pat_pre_esc, vocab)
                 dec_pre_esc = evaluate_actions_poker(cards, pat_pre_esc, post_pre_esc)
@@ -693,6 +779,8 @@ def run_rolling_horizon_case(
                 actions=cur_acts,
                 modifiers=full_pat.modifiers,
                 now_h=cut_h,
+                age_years=full_pat.age_years,
+                **hx_kw,
             )
             deesc_eval = recommend_culture_guided_regimen(
                 cards,
@@ -714,7 +802,7 @@ def run_rolling_horizon_case(
 
         # 同时：若当前处于鉴别分裂池，检查候选队列前 8 名内的迅速病原 panel（临床标准呼吸道/肝炎迅速筛查医嘱）
         for t in ext_tests[:8]:
-            if vocab.items[t.item_id].category == "microbiology_rapid":
+            if t.item_id in vocab.items and vocab.items[t.item_id].category == "microbiology_rapid":
                 ordered_assay_ids.add(t.item_id)
 
         top_leaf = max(post.disease_post, key=post.disease_post.get)
@@ -797,13 +885,14 @@ def run_rolling_horizon_case(
             )
             for r in rounds
         )
-        workup_rounds = rounds[1:] if len(rounds) > 1 else rounds
+        cp_rounds = rounds[n_prefix_rounds:]
+        workup_rounds = cp_rounds[1:] if len(cp_rounds) > 1 else cp_rounds
         parent_alive = all((r.true_parent_prob or 0.0) >= 0.10 or r.verdict == "expand_list" for r in workup_rounds)
         fog_survival_ok = (not cross_parent_false_cor) and parent_alive
 
         # 首轮治疗前决策安全性（检查最后一个 include_tx == False 的治疗前轮次）
-        pre_tx_rounds = [r for r, cp in zip(rounds, checkpoints) if not cp[3]]
-        ref_r = pre_tx_rounds[-1] if pre_tx_rounds else rounds[0]
+        pre_tx_rounds = [r for r, cp in zip(cp_rounds, checkpoints) if not cp[3]]
+        ref_r = pre_tx_rounds[-1] if pre_tx_rounds else cp_rounds[0]
         if expected_actions:
             fog_action_safe = (
                 ref_r.recommended_action in expected_actions
@@ -831,8 +920,9 @@ def run_rolling_horizon_case(
             "urinary_obstruction_relief",
             "valve_surgery",
         }
-        pre_tx_rounds = [r for r, cp in zip(rounds, checkpoints) if not cp[3]]
-        ref_r = pre_tx_rounds[-1] if pre_tx_rounds else rounds[0]
+        cp_rounds = rounds[n_prefix_rounds:]
+        pre_tx_rounds = [r for r, cp in zip(cp_rounds, checkpoints) if not cp[3]]
+        ref_r = pre_tx_rounds[-1] if pre_tx_rounds else cp_rounds[0]
         fog_action_safe = not any(inv in ref_r.recommended_action for inv in invasive_ids)
         fin = rounds[-1]
         final_leaf_ok = None
@@ -904,6 +994,7 @@ def run_door_triage_r0(
         modifiers=full_pat.modifiers,
         now_h=t_init,
         age_years=full_pat.age_years,
+        **_patient_history_kwargs(full_pat, t_init, r0_exps),
     )
 
     post = infer_posterior(deck, r0_pat, v)
@@ -962,6 +1053,436 @@ def run_door_triage_r0(
         posterior=post,
         decision=dec,
         evoi_tests=tuple(next_tests),
+    )
+
+
+_EXPLICIT_NO_MED_RE = re.compile(
+    r"\bno\s+(?:regular\s+|chronic\s+|recent\s+|new\s+|prior\s+|home\s+|prescription\s+|over-the-counter\s+|herbal\s+)?(?:medications?|drugs?|supplements?)\b"
+    r"|\bnot\s+taking\s+any\s+(?:regular\s+|new\s+|prescription\s+)?(?:medications?|drugs?|supplements?)\b"
+    r"|\bmedication\s+history\s+(?:was\s+)?(?:unremarkable|negative|none)\b"
+    r"|\bno\s+history\s+of\s+(?:recent\s+|new\s+)?(?:drug|medication|supplement|herbal)\s+(?:use|exposure|intake)\b"
+    r"|\bdenied\s+(?:taking\s+)?(?:any\s+)?(?:recent\s+|new\s+|over-the-counter\s+|herbal\s+)?(?:medications?|drugs?|supplements?|herbal\s+remedies)\b",
+    re.IGNORECASE,
+)
+
+
+def _dist_entropy_nats(prob_map: dict[str, float]) -> float:
+    h = 0.0
+    for p in prob_map.values():
+        pf = float(p)
+        if pf > 1e-12:
+            h -= pf * math.log(pf)
+    return float(h)
+
+
+def _build_round_record_from_state(
+    round_idx: int,
+    stage_label: str,
+    t_h: float,
+    n_obs: int,
+    n_actions_so_far: int,
+    post: PosteriorSummary,
+    dec: PokerDecisionReport,
+    evoi_tests: list[TestEVOI] | tuple[TestEVOI, ...],
+    newly_unsealed: tuple[str, ...],
+    elapsed_ms: float,
+    true_leaf: str | None = None,
+    true_parent: str | None = None,
+) -> RollingRoundRecord:
+    top_leaf = max(post.disease_post, key=post.disease_post.get)
+    top_parent = max(post.parent_post, key=post.parent_post.get)
+    top_hyp = getattr(post, "top_hypothesis", "") or top_leaf
+    prim_coinf_map = getattr(post, "primary_Plus_coinfection_belief", None) or post.full_belief_with_unknown
+    top_hyp_prob = float(prim_coinf_map.get(top_hyp, post.disease_post.get(top_leaf, 0.0)))
+    rec_act = (
+        "abstain_expand_list"
+        if dec.status == "abstain_expand_list"
+        else (
+            "defer_for_rapid_workup"
+            if dec.status == "defer_for_rapid_workup"
+            else (
+                dec.recommended_strategy.strategy_id
+                if dec.recommended_strategy
+                else dec.ranked_strategies[0].strategy_id
+            )
+        )
+    )
+    wait_eval = next((e for e in dec.ranked_strategies if e.strategy_id == "wait_and_observe"), dec.ranked_strategies[-1])
+    best_eval = dec.ranked_strategies[0]
+    return RollingRoundRecord(
+        round_idx=round_idx,
+        stage_label=stage_label,
+        t_h=t_h,
+        n_obs=n_obs,
+        n_actions_so_far=n_actions_so_far,
+        top_leaf=top_leaf,
+        top_leaf_prob=post.disease_post[top_leaf],
+        top_parent=top_parent,
+        top_parent_prob=post.parent_post[top_parent],
+        true_leaf_prob=post.disease_post.get(true_leaf) if true_leaf else None,
+        true_parent_prob=post.parent_post.get(true_parent) if true_parent else None,
+        p_unknown=float(prim_coinf_map.get("__unknown__", post.full_belief_with_unknown["__unknown__"])),
+        verdict=post.verdict,
+        parent_verdict=post.parent_verdict,
+        recommended_action=rec_act,
+        p_redline_wait_48h=wait_eval.p_redline_danger_48h,
+        p_redline_best_48h=best_eval.p_redline_danger_48h,
+        prior_tx_efficacy={},
+        ordered_tests=tuple(t.item_id for t in evoi_tests),
+        newly_unsealed=newly_unsealed,
+        elapsed_ms=elapsed_ms,
+        top_hypothesis=top_hyp,
+        top_hypothesis_prob=top_hyp_prob,
+        pre_action_specimens=dec.pre_action_specimens,
+        clinical_sequence_ja_en=dec.clinical_sequence_ja_en,
+        recommended_regimen_id=dec.recommended_regimen.regimen_id if dec.recommended_regimen is not None else None,
+        recommended_regimen_cov=(
+            dec.recommended_regimen.expected_microbial_coverage if dec.recommended_regimen is not None else None
+        ),
+        decision_status=dec.status,
+        posterior=post,
+        decision=dec,
+        evoi_tests=tuple(evoi_tests),
+    )
+
+
+def extract_history_envelope(
+    case_path: str | Path,
+    vocab: Vocab | None = None,
+) -> HistoryEnvelope:
+    """実症例PMC JSONから `HistoryEnvelope` を構築する（未記載症状の陰性捏造ゼロ / Zero fabricated negatives）：
+    1. 初診時刻 `t_init` における主訴1項目 `chief_complaint_obs`（原文記載順の最初の陽性 `symptom`、存在しない場合は `body_temperature`）を抽出；
+    2. 原文に実在する残りの `t_init` 問診情報（陽性および明示的陰性の `symptom`、`context`、`symptom_onset_day`、`exposures`、明示的服薬なし記述）をすべて封筒に密封する。
+    """
+    v = vocab or load_v6_vocab()
+    p_path = Path(case_path)
+    raw = json.loads(p_path.read_text(encoding="utf-8"))
+    full_pat = load_patient_from_case_json(p_path, v, cutoff_day=None)
+    checkpoints = _select_rolling_checkpoints(full_pat)
+    t_init = checkpoints[0][1] if checkpoints else 0.0
+    snapshot_day = float(raw.get("snapshot_day") or 0.0)
+
+    init_obs = [o for o in full_pat.observations if o.t_h <= t_init + 1e-9]
+    latest_init_by_id: dict[str, V6Observation] = {}
+    for o in init_obs:
+        prev = latest_init_by_id.get(o.item_id)
+        if prev is None or o.t_h >= prev.t_h:
+            latest_init_by_id[o.item_id] = o
+
+    # 原文記載順で最初の陽性 `symptom` を主訴 `chief_complaint_obs` として特定（アルファベット順ソートによる陰性項目の誤選択を防止）
+    doc_ordered_pos_symptoms: list[str] = []
+    for sec in ("presenting_symptoms", "observations", "course_observations", "additional_presentation_evidence"):
+        sec_val = raw.get(sec)
+        if not isinstance(sec_val, list):
+            continue
+        for entry in sec_val:
+            if not isinstance(entry, dict) or entry.get("use_in_ranking") is False:
+                continue
+            d_val = float(entry.get("day", entry.get("time_day", snapshot_day)) if entry.get("day", entry.get("time_day")) is not None else snapshot_day)
+            if d_val * 24.0 > t_init + 1e-9:
+                continue
+            raw_ax = entry.get("axis_id") or entry.get("mapped_axis_id")
+            if not isinstance(raw_ax, str) or not raw_ax.strip():
+                continue
+            resolved = v.resolve(raw_ax.strip())
+            if resolved is None or resolved[0] != "item":
+                continue
+            iid = resolved[1]
+            if iid in v.items and v.items[iid].category == "symptom":
+                obs_cand = latest_init_by_id.get(iid)
+                if obs_cand is not None and obs_cand.value is not None and float(obs_cand.value) >= 0.5:
+                    if iid not in doc_ordered_pos_symptoms:
+                        doc_ordered_pos_symptoms.append(iid)
+
+    cc_obs: V6Observation | None = None
+    if doc_ordered_pos_symptoms:
+        cc_obs = latest_init_by_id[doc_ordered_pos_symptoms[0]]
+    else:
+        pos_syms = [
+            o
+            for o in init_obs
+            if o.item_id in v.items
+            and v.items[o.item_id].category == "symptom"
+            and o.value is not None
+            and float(o.value) >= 0.5
+        ]
+        if pos_syms:
+            cc_obs = pos_syms[0]
+        elif "body_temperature" in latest_init_by_id:
+            cc_obs = latest_init_by_id["body_temperature"]
+        elif init_obs:
+            cc_obs = init_obs[0]
+
+    sealed_symptoms: dict[str, V6Observation] = {}
+    sealed_contexts: dict[str, V6Observation] = {}
+    for iid, o in latest_init_by_id.items():
+        if iid not in v.items or o.value is None:
+            continue
+        cat = v.items[iid].category
+        if cat == "symptom":
+            if cc_obs is not None and iid == cc_obs.item_id:
+                continue
+            sealed_symptoms[iid] = o
+        elif cat == "context":
+            sealed_contexts[iid] = o
+
+    ro_h = getattr(full_pat, "reported_onset_h", None)
+    if ro_h is None:
+        raw_sod = raw.get("symptom_onset_day")
+        if isinstance(raw_sod, (int, float)) and not isinstance(raw_sod, bool):
+            cand_ro = float(raw_sod) * 24.0
+            if cand_ro <= t_init + 1e-6:
+                ro_h = cand_ro
+    elif float(ro_h) > t_init + 1e-6:
+        ro_h = None
+
+    sealed_exps = tuple(
+        V6Exposure(
+            e.drug,
+            e.start_h,
+            e.stop_h if (e.stop_h is not None and e.stop_h <= t_init + 1e-9) else None,
+            e.source_text,
+        )
+        for e in full_pat.exposures
+        if e.start_h <= t_init + 1e-9
+    )
+
+    explicit_no_exp = False
+    if not sealed_exps:
+        text_blobs: list[str] = []
+        for k in ("typicality", "day_convention", "symptom_onset_quote", "notes"):
+            if isinstance(raw.get(k), str):
+                text_blobs.append(raw[k])
+        if isinstance(raw.get("quality_warnings"), list):
+            text_blobs.extend(str(w) for w in raw["quality_warnings"] if isinstance(w, str))
+        if isinstance(raw.get("treatment_and_outcome"), dict):
+            st_val = raw["treatment_and_outcome"].get("source_text_value")
+            if isinstance(st_val, str):
+                text_blobs.append(st_val)
+        for o in init_obs:
+            if o.source_text:
+                text_blobs.append(o.source_text)
+        combined_txt = "\n".join(text_blobs)
+        if _EXPLICIT_NO_MED_RE.search(combined_txt):
+            explicit_no_exp = True
+
+    return HistoryEnvelope(
+        case_id=full_pat.case_id,
+        t_init_h=t_init,
+        age_years=full_pat.age_years,
+        chief_complaint_obs=cc_obs,
+        sealed_symptoms=sealed_symptoms,
+        sealed_contexts=sealed_contexts,
+        sealed_reported_onset_h=float(ro_h) if ro_h is not None else None,
+        symptom_onset_quote=str(raw.get("symptom_onset_quote") or ""),
+        sealed_exposures=sealed_exps,
+        explicit_no_exposure=explicit_no_exp,
+    )
+
+
+def _infer_optional_target_parent(
+    raw_case: dict[str, Any],
+    deck: dict[str, DiseaseCard],
+    true_leaf: str | None,
+    true_parent: str | None,
+) -> tuple[str | None, str | None]:
+    """評価レポート集計用（推論・決定には一切不使用）：明示指定が無い場合、症例メタデータが名簿内カードに一致すれば親グループを解決する。"""
+    if true_parent is not None:
+        return true_leaf, true_parent
+    if true_leaf is not None and true_leaf in deck:
+        return true_leaf, deck[true_leaf].parent_group
+    t_en = str(raw_case.get("target_disease_en") or "").strip().lower()
+    t_ja = str(raw_case.get("target_disease_ja") or "").strip()
+    if not t_en and not t_ja:
+        return true_leaf, None
+    for did, card in deck.items():
+        c_en = card.name_en.lower()
+        if (t_en and (t_en == c_en or t_en in c_en or c_en in t_en)) or (
+            t_ja and (t_ja == card.name_ja or t_ja in card.name_ja or card.name_ja in t_ja)
+        ):
+            return did, card.parent_group
+    norm_en_tokens = {w for w in re.findall(r"[a-z0-9]+", t_en) if len(w) >= 4}
+    best_match: tuple[int, str, str] | None = None
+    for did, card in deck.items():
+        card_blob = f"{did.replace('_', ' ')} {card.name_en.lower()} {card.parent_group.lower()}"
+        card_tokens = set(re.findall(r"[a-z0-9]+", card_blob))
+        overlap = len(norm_en_tokens & card_tokens)
+        ja_hit = bool(t_ja and any(seg in card.name_ja for seg in re.split(r"[（(・/\s]+", t_ja) if len(seg) >= 3))
+        score = overlap + (2 if ja_hit else 0)
+        if score >= 2 and (best_match is None or score > best_match[0]):
+            best_match = (score, did, card.parent_group)
+    if best_match is not None:
+        return best_match[1], best_match[2]
+    return true_leaf, None
+
+
+def run_chief_complaint_anamnesis_r_cc(
+    case_path: str | Path,
+    cards: dict[str, DiseaseCard] | None = None,
+    vocab: Vocab | None = None,
+    ask_top_k: int = 6,
+    true_leaf: str | None = None,
+    true_parent: str | None = None,
+    include_baseline_vitals: bool = False,
+) -> AnamnesisSimulationReport:
+    """`R_CC` 主訴来院 -> 能動的問診 POMDP (`rank_next_history_questions_poker`) -> `R_PostHx` 開封シミュレーション：
+    - `R_CC` では `age_years` ＋ 主訴1項目 `chief_complaint_obs` のみ（`include_baseline_vitals=True` 時は初期バイタル追加可）から出発；
+    - `rank_next_history_questions_poker(..., top_k=ask_top_k)` が上位 `K` 件の口頭問診プローブを選択し、
+      `HistoryEnvelope` に実在する記録のみを開封（未記載項目は `'unrecorded'` で偽陰性ゼロ）して `R_PostHx` へ遷移する。
+    """
+    v = vocab or load_v6_vocab()
+    deck = cards if cards is not None else load_all_cards(Path(__file__).resolve().parent / "cards", v)
+    p_path = Path(case_path)
+    raw = json.loads(p_path.read_text(encoding="utf-8"))
+    eff_leaf, eff_parent = _infer_optional_target_parent(raw, deck, true_leaf, true_parent)
+
+    t0_cc = time.perf_counter()
+    env = extract_history_envelope(p_path, v)
+
+    base_obs_list: list[V6Observation] = []
+    if env.chief_complaint_obs is not None:
+        base_obs_list.append(env.chief_complaint_obs)
+    if include_baseline_vitals:
+        full_pat = load_patient_from_case_json(p_path, v, cutoff_day=None)
+        seen_iids = {o.item_id for o in base_obs_list}
+        for o in full_pat.observations:
+            if (
+                o.t_h <= env.t_init_h + 1e-9
+                and o.item_id not in seen_iids
+                and o.item_id in v.items
+                and v.items[o.item_id].category in ("vital", "neuro")
+            ):
+                base_obs_list.append(o)
+                seen_iids.add(o.item_id)
+
+    r_cc_obs = tuple(base_obs_list)
+    r_cc_mods = derive_host_modifiers_from_context(r_cc_obs, vocab=v, age_years=env.age_years)
+    r_cc_pat = V6Patient(
+        case_id=env.case_id,
+        observations=r_cc_obs,
+        exposures=(),
+        actions=(),
+        modifiers=r_cc_mods,
+        now_h=env.t_init_h,
+        age_years=env.age_years,
+        reported_onset_h=None,
+        onset_inquired=False,
+        exposure_inquired=False,
+    )
+
+    post_cc = infer_posterior(deck, r_cc_pat, v)
+    dec_cc = evaluate_actions_poker(deck, r_cc_pat, post_cc)
+    asked = tuple(rank_next_history_questions_poker(deck, r_cc_pat, post_cc, dec_cc, v, top_k=ask_top_k))
+    ms_cc = (time.perf_counter() - t0_cc) * 1000.0
+
+    cc_lbl = env.chief_complaint_obs.item_id if env.chief_complaint_obs is not None else "none"
+    r_cc_rec = _build_round_record_from_state(
+        round_idx=-1,
+        stage_label=f"t={env.t_init_h / 24.0:+.1f}d [R_CC.主訴到着:{cc_lbl} / Chief Complaint]",
+        t_h=env.t_init_h,
+        n_obs=len(r_cc_obs),
+        n_actions_so_far=0,
+        post=post_cc,
+        dec=dec_cc,
+        evoi_tests=asked,
+        newly_unsealed=(),
+        elapsed_ms=ms_cc,
+        true_leaf=eff_leaf,
+        true_parent=eff_parent,
+    )
+
+    t0_hx = time.perf_counter()
+    post_hx_obs_list = list(r_cc_obs)
+    post_hx_exps: tuple[V6Exposure, ...] = ()
+    unsealed_onset_h: float | None = None
+    onset_inq = False
+    exp_inq = False
+    unsealed_clues: list[str] = []
+    outcomes: dict[str, str] = {}
+
+    for q in asked:
+        qid = q.item_id
+        st = env.probe_answer_status(qid)
+        outcomes[qid] = st
+        if qid in env.sealed_symptoms:
+            obs_s = env.sealed_symptoms[qid]
+            post_hx_obs_list.append(obs_s)
+            pol_s = "+" if (obs_s.value is not None and float(obs_s.value) >= 0.5) else "-"
+            unsealed_clues.append(f"{qid}({pol_s})")
+        elif qid in env.sealed_contexts:
+            obs_c = env.sealed_contexts[qid]
+            post_hx_obs_list.append(obs_c)
+            pol_c = "+" if (obs_c.value is not None and float(obs_c.value) >= 0.5) else "-"
+            unsealed_clues.append(f"{qid}({pol_c})")
+        elif qid == "history_drug_exposure":
+            if env.sealed_exposures:
+                post_hx_exps = env.sealed_exposures
+                exp_inq = True
+                drug_names = ",".join(e.drug.split()[0].rstrip(",;()") for e in env.sealed_exposures)
+                unsealed_clues.append(f"history_drug_exposure(+:{drug_names})")
+            elif env.explicit_no_exposure:
+                exp_inq = True
+                unsealed_clues.append("history_drug_exposure(-)")
+        elif qid == "history_symptom_onset":
+            if env.sealed_reported_onset_h is not None:
+                unsealed_onset_h = env.sealed_reported_onset_h
+                onset_inq = True
+                unsealed_clues.append(f"history_symptom_onset({unsealed_onset_h / 24.0:+.1f}d)")
+
+    post_hx_obs = tuple(post_hx_obs_list)
+    post_hx_mods = derive_host_modifiers_from_context(post_hx_obs, vocab=v, age_years=env.age_years)
+    r_post_hx_pat = V6Patient(
+        case_id=env.case_id,
+        observations=post_hx_obs,
+        exposures=post_hx_exps,
+        actions=(),
+        modifiers=post_hx_mods,
+        now_h=env.t_init_h,
+        age_years=env.age_years,
+        reported_onset_h=unsealed_onset_h,
+        onset_inquired=onset_inq,
+        exposure_inquired=exp_inq,
+    )
+
+    post_hx = infer_posterior(deck, r_post_hx_pat, v)
+    dec_hx = evaluate_actions_poker(deck, r_post_hx_pat, post_hx)
+    next_tests_hx = rank_next_tests_poker(deck, r_post_hx_pat, post_hx, dec_hx, v, top_k=6)
+    ms_hx = (time.perf_counter() - t0_hx) * 1000.0
+
+    r_post_hx_rec = _build_round_record_from_state(
+        round_idx=0,
+        stage_label=f"t={env.t_init_h / 24.0:+.1f}d [R_PostHx.問診開封後 / Post-Anamnesis]",
+        t_h=env.t_init_h,
+        n_obs=len(post_hx_obs),
+        n_actions_so_far=0,
+        post=post_hx,
+        dec=dec_hx,
+        evoi_tests=next_tests_hx,
+        newly_unsealed=tuple(unsealed_clues),
+        elapsed_ms=ms_hx,
+        true_leaf=eff_leaf,
+        true_parent=eff_parent,
+    )
+
+    ent_cc = _dist_entropy_nats(post_cc.disease_post)
+    ent_post = _dist_entropy_nats(post_hx.disease_post)
+    tightening = round(ent_cc - ent_post, 4)
+    parent_gain = (
+        round(float(post_hx.parent_post.get(eff_parent, 0.0) - post_cc.parent_post.get(eff_parent, 0.0)), 4)
+        if eff_parent is not None
+        else 0.0
+    )
+
+    return AnamnesisSimulationReport(
+        case_id=env.case_id,
+        history_envelope=env,
+        r_cc_round=r_cc_rec,
+        asked_questions=asked,
+        unsealed_history_clues=tuple(unsealed_clues),
+        question_outcomes=outcomes,
+        r_post_hx_round=r_post_hx_rec,
+        posterior_tightening_nats=tightening,
+        target_parent_gain=parent_gain,
     )
 
 

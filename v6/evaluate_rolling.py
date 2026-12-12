@@ -16,6 +16,7 @@ from .physiology import get_organ_faucet_bank
 from .rolling_horizon import (
     RollingEpisodeSummary,
     print_episode_play_by_play,
+    run_chief_complaint_anamnesis_r_cc,
     run_rolling_horizon_case,
 )
 from .schema import load_all_cards, load_patient_from_case_json, load_v6_vocab
@@ -242,6 +243,40 @@ def main(argv: list[str] | None = None) -> int:
             f"top1={fin.top_leaf:19s}({fin.top_leaf_prob:5.1%}) | verdict={fin.verdict:11s} | no_false_cor={'OK' if ep.final_zero_false_coronation else 'FAIL'}"
         )
     print(f"Virgin Sequential Cohort 4 Summary: Zero Leaf False Coronation = {v4_no_false}/{v4_n}")
+
+    # 5. Phase-9 能動的問診 POMDP 集計（R_CC 主訴到着 -> 2段階精査ルーティング EVOI 問診開封 -> R_PostHx）
+    print("\n## [5] Phase-9 Active History-Taking POMDP (R_CC Chief Complaint -> EVOI Anamnesis Unsealing -> R_PostHx)")
+    hx_unsealed_cases = 0
+    hx_zero_false_cor = 0
+    hx_tightening_sum = 0.0
+    hx_parent_gain_sum = 0.0
+    for p, t_leaf, t_par, lbl, _ in valid_in:
+        rep = run_chief_complaint_anamnesis_r_cc(
+            p, cards=cards, vocab=vocab, ask_top_k=6, true_leaf=t_leaf, true_parent=t_par
+        )
+        if rep.unsealed_history_clues:
+            hx_unsealed_cases += 1
+        hx_tightening_sum += rep.posterior_tightening_nats
+        hx_parent_gain_sum += rep.target_parent_gain
+        no_fc = all(
+            not (r.verdict == "identified" and r.top_leaf != t_leaf)
+            for r in (rep.r_cc_round, rep.r_post_hx_round)
+        )
+        if no_fc:
+            hx_zero_false_cor += 1
+        cc_id = rep.history_envelope.chief_complaint_obs.item_id if rep.history_envelope.chief_complaint_obs else "none"
+        print(
+            f"  - {rep.case_id:48s} | CC={cc_id:22s} | unsealed_hx={str(list(rep.unsealed_history_clues)):42s} | "
+            f"ΔH={rep.posterior_tightening_nats:+.3f} nats | ΔP(parent)={rep.target_parent_gain:+.1%}"
+        )
+    if n_in > 0:
+        print(
+            f"Active Anamnesis Summary ({n_in} in-deck cases): "
+            f"Cases Unsealing Recorded History Clues = {hx_unsealed_cases}/{n_in}, "
+            f"Mean Entropy Tightening = {hx_tightening_sum / n_in:+.3f} nats, "
+            f"Mean Target-Parent Gain = {hx_parent_gain_sum / n_in:+.1%}, "
+            f"Zero Premature Coronation = {hx_zero_false_cor}/{n_in}"
+        )
     return 0
 
 

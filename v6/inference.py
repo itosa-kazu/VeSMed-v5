@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -49,6 +50,7 @@ from .physiology import (
     compute_organ_trajectories,
     compute_systemic_coupled_readouts,
     exact_bathtub_integrate,
+    patient_sensorium_reliability,
 )
 from .schema import DiseaseCard, FocalReadout, V6Patient, channel_organ_fraction_affected
 
@@ -504,6 +506,59 @@ class PosteriorSummary:
         return self.primary_Plus_coinfection_belief
 
 
+def extract_patient_context_flags(
+    patient: V6Patient,
+    vocab: Vocab | None = None,
+) -> dict[str, float]:
+    """現在時刻 `now_h` までに観測された上流 `category == 'context'` 項目（陽性 1.0 / 明示陰性 0.0）を重複排除して抽出する。"""
+    now_h = patient.current_time_h()
+    flags: dict[str, float] = {}
+    for o in patient.observations:
+        if o.t_h > now_h + 1e-9 or o.value is None:
+            continue
+        if vocab is not None:
+            if o.item_id not in vocab.items or vocab.items[o.item_id].category != "context":
+                continue
+        val = 1.0 if float(o.value) >= 0.5 else 0.0
+        prev = flags.get(o.item_id)
+        flags[o.item_id] = max(prev, val) if prev is not None else val
+    return flags
+
+
+def compute_context_prior_log_shifts(
+    cards: Mapping[str, DiseaseCard],
+    patient: V6Patient,
+    vocab: Vocab,
+) -> dict[str, float]:
+    """観測済み上流宿主背景・デバイス・曝露コンテキスト項目 (C -> D) から各疾患カードの対数事前オッズシフト `delta_ctx[d] ∈ [-0.80, 1.50]` を算出する。"""
+    ctx_obs = extract_patient_context_flags(patient, vocab)
+    if not ctx_obs:
+        return {d: 0.0 for d in cards}
+
+    shifts: dict[str, float] = {}
+    for did, card in cards.items():
+        acc = 0.0
+        for cid, y_c in ctx_obs.items():
+            it = vocab.items.get(cid)
+            if it is None or it.category != "context":
+                continue
+            p_acute = min(max(3.0 * float(it.healthy_prevalence or 0.01), 0.02), 0.25)
+            rr = min(max(float(card.context_prior_multiplier(cid)), 0.20), 10.0)
+            if abs(rr - 1.0) <= 1e-12:
+                continue
+            p_c_given_d = (p_acute * rr) / (1.0 - p_acute + p_acute * rr)
+            if y_c >= 0.5:
+                delta = min(max(math.log(max(p_c_given_d, 1e-12) / p_acute), -0.55), 1.25)
+            else:
+                delta = min(
+                    max(math.log(max(1.0 - p_c_given_d, 1e-12) / max(1.0 - p_acute, 1e-12)), -0.45),
+                    0.25,
+                )
+            acc += delta
+        shifts[did] = float(min(max(acc, -0.80), 1.50))
+    return shifts
+
+
 def score_single_card(
     card: DiseaseCard,
     patient: V6Patient,
@@ -518,6 +573,8 @@ def score_single_card(
     grid = build_latent_grid(card, patient)
     pathogen_dist: dict[str, float] = dict(getattr(card, "pathogen_distribution", {}) or {})
     now_h = patient.current_time_h()
+    ctx_flags = extract_patient_context_flags(patient, vocab)
+    r_sens = patient_sensorium_reliability(patient.observations, age_years=patient.age_years, now_h=now_h)
     resolved_action_agents: dict[str, tuple[str, ...]] = {}
     for act in sorted(patient.actions, key=lambda a: a.t_h):
         if act.t_h > now_h + 1e-9:
@@ -529,7 +586,7 @@ def score_single_card(
 
     mol_p_eff_by_action: dict[str, float] = {}
     if pathogen_dist and grid.relevant_actions:
-        obs_pathogen_post = infer_pathogen_posterior(pathogen_dist, patient.observations)
+        obs_pathogen_post = infer_pathogen_posterior(pathogen_dist, patient.observations, context_flags=ctx_flags)
         best_broad_cov = max(
             (compute_regimen_coverage(obs_pathogen_post, (aid,)) for aid in ANTIMICROBIAL_AGENTS),
             default=0.85,
@@ -570,7 +627,11 @@ def score_single_card(
 
     if not prepared:
         log_prior = np.log(np.maximum(grid.prior_weights, 1e-15))
-        init_pathogen_post = infer_pathogen_posterior(pathogen_dist, patient.observations) if pathogen_dist else {}
+        init_pathogen_post = (
+            infer_pathogen_posterior(pathogen_dist, patient.observations, context_flags=ctx_flags)
+            if pathogen_dist
+            else {}
+        )
         return CardFitDetail(
             disease_id=card.disease_id,
             log_marginal_lik=0.0,
@@ -607,7 +668,8 @@ def score_single_card(
     claimed_obs_items = tuple(
         k
         for k in prepared
-        if (k in active_bathtubs) or (k in active_sys_items) or (k in card.focal_readouts) or (k in iatrogenic_items)
+        if vocab.items[k].category != "context"
+        and ((k in active_bathtubs) or (k in active_sys_items) or (k in card.focal_readouts) or (k in iatrogenic_items))
     )
     trajs, _ = (
         simulate_card_batch(card, patient, grid, t_grid_h, vocab, only_items=claimed_obs_items)
@@ -735,30 +797,25 @@ def score_single_card(
                 w_vec = blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans)
                 w_row = w_vec[None, :]
                 if it.category == "context":
-                    # 宿主背景与暴露风险因子 (C -> D) 非疾病生成的下游病理所见：
-                    # 若在 unaffected 中完全中立（0 惩罚）；若在 focal_readouts 中声明了流行病学富集，仅在阳性时给正向富集且阴性不倒扣
-                    if focal is None or pred_raw is None:
-                        ll_core = np.full(g_len, blk.log_p_unknown, dtype=np.float64)
-                        ll_bounded = np.full(g_len, blk.log_p_unknown, dtype=np.float64)
-                    else:
-                        _, q_unk, eps_bin = _binary_noise_params(it)
-                        p_mat = np.maximum(np.clip(pred_raw, 0.005, 0.985), q_unk)
-                        p_mix = np.maximum((1.0 - eps_bin) * p_mat + eps_bin * q_unk, q_unk)
-                        y_row = blk.y_trans[None, :]
-                        ll_core = np.sum(w_row * np.where(y_row > 0.5, np.log(p_mat), math.log(1.0 - q_unk)), axis=-1)
-                        ll_bounded = np.sum(w_row * np.where(y_row > 0.5, np.log(p_mix), math.log(1.0 - q_unk)), axis=-1)
+                    # 上流宿主背景・デバイス・曝露リスク因子 (C -> D) は下流所見尤度から厳密に因果分離（100% 中立：log_bf_open を一切膨張させない）
+                    ll_core = np.full(g_len, blk.log_p_unknown, dtype=np.float64)
+                    ll_bounded = np.full(g_len, blk.log_p_unknown, dtype=np.float64)
                 else:
                     p0_raw = float(it.healthy_prevalence or 0.01)
                     _, q_unk, eps_bin = _binary_noise_params(it)
+                    p_s = min(max(p0_raw, 0.005), 0.985)
                     if pred_raw is None:
-                        p_s = min(max(p0_raw, 0.005), 0.985)
                         p_m = (1.0 - eps_bin) * p_s + eps_bin * q_unk
                         val_core = float(np.sum(w_vec * np.where(blk.y_trans > 0.5, math.log(p_s), math.log(1.0 - p_s))))
                         val_bnd = float(np.sum(w_vec * np.where(blk.y_trans > 0.5, math.log(p_m), math.log(1.0 - p_m))))
                         ll_core = np.full(g_len, val_core, dtype=np.float64)
                         ll_bounded = np.full(g_len, val_bnd, dtype=np.float64)
                     else:
-                        p_mat = np.clip(pred_raw, 0.005, 0.985)  # (G, M)
+                        p_true = np.clip(pred_raw, 0.005, 0.985)  # (G, M)
+                        if it.category == "symptom" and r_sens < 1.0 - 1e-12:
+                            p_mat = np.clip(r_sens * p_true + (1.0 - r_sens) * p_s, 0.005, 0.985)
+                        else:
+                            p_mat = p_true
                         y_row = blk.y_trans[None, :]
                         ll_core = np.sum(w_row * np.where(y_row > 0.5, np.log(p_mat), np.log(1.0 - p_mat)), axis=-1)
                         p_mix = (1.0 - eps_bin) * p_mat + eps_bin * q_unk
@@ -786,8 +843,12 @@ def score_single_card(
 
     log_prior = np.log(np.maximum(grid.prior_weights, 1e-15))
     exposure_prior_penalty = 0.0
-    if card.driver_mode == "exposure" and not patient.exposures and not any(a.action_id == "stop_suspected_drug" for a in patient.actions):
-        exposure_prior_penalty = math.log(0.35)
+    if (
+        card.driver_mode == "exposure"
+        and not patient.exposures
+        and not any(a.action_id == "stop_suspected_drug" for a in patient.actions)
+    ):
+        exposure_prior_penalty = math.log(0.10) if getattr(patient, "exposure_inquired", False) else math.log(0.35)
 
     log_joint = log_prior + total_log_lik_grid
     log_marginal = float(_logsumexp(log_joint, axis=0)) + exposure_prior_penalty
@@ -813,6 +874,7 @@ def score_single_card(
             pathogen_dist,
             patient.observations,
             failed_agent_ids=tuple(failed_agents),
+            context_flags=ctx_flags,
         )
         if pathogen_dist
         else {}
@@ -861,8 +923,12 @@ def score_single_card(
                 severe_claimed_mismatch.append(item_id)
 
         is_abn = any(b.is_markedly_abnormal for b in blocks)
-        eff_focal_own = None if (item_id == "blood_culture_positivity" and card_culturable_frac < 0.05) else card.focal_readouts.get(item_id)
-        is_item_claimed = (
+        eff_focal_own = (
+            None
+            if (it_meta.category == "context" or (item_id == "blood_culture_positivity" and card_culturable_frac < 0.05))
+            else card.focal_readouts.get(item_id)
+        )
+        is_item_claimed = it_meta.category != "context" and (
             (item_id in active_bathtubs)
             or (item_id in active_sys_items)
             or (item_id in iatrogenic_items)
@@ -1185,6 +1251,7 @@ def score_coinfection_pair(
         )
 
     now_h_ab = patient.current_time_h()
+    r_sens_ab = patient_sensorium_reliability(patient.observations, age_years=patient.age_years, now_h=now_h_ab)
     act_tuples_ab = tuple((a.action_id, a.t_h) for a in patient.actions if a.t_h <= now_h_ab + 1e-9)
     act_fx_ab = compute_action_physiological_effects(act_tuples_ab, t_grid_h, dt_h)
     has_ercp_ab = "ercp_papillary_pulse" in act_fx_ab
@@ -1394,19 +1461,17 @@ def score_coinfection_pair(
                 w_vec_ab = blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans)
                 w_row_ab = w_vec_ab[None, :]
                 if it.category == "context":
-                    if fa_focal is None and fb_focal is None:
-                        ll_core = np.full(g_ab, blk.log_p_unknown, dtype=np.float64)
-                        ll_bounded = np.full(g_ab, blk.log_p_unknown, dtype=np.float64)
-                    else:
-                        _, q_unk, eps_bin = _binary_noise_params(it)
-                        p_mat = np.maximum(np.clip(pred_raw, 0.005, 0.985), q_unk)
-                        p_mix = np.maximum((1.0 - eps_bin) * p_mat + eps_bin * q_unk, q_unk)
-                        y_row = blk.y_trans[None, :]
-                        ll_core = np.sum(w_row_ab * np.where(y_row > 0.5, np.log(p_mat), math.log(1.0 - q_unk)), axis=-1)
-                        ll_bounded = np.sum(w_row_ab * np.where(y_row > 0.5, np.log(p_mix), math.log(1.0 - q_unk)), axis=-1)
+                    ll_core = np.full(g_ab, blk.log_p_unknown, dtype=np.float64)
+                    ll_bounded = np.full(g_ab, blk.log_p_unknown, dtype=np.float64)
                 else:
+                    p0_raw_ab = float(it.healthy_prevalence or 0.01)
+                    p0_s_ab = min(max(p0_raw_ab, 0.005), 0.985)
                     _, q_unk, eps_bin = _binary_noise_params(it)
-                    p_mat = np.clip(pred_raw, 0.005, 0.985)
+                    p_true_ab = np.clip(pred_raw, 0.005, 0.985)
+                    if it.category == "symptom" and r_sens_ab < 1.0 - 1e-12:
+                        p_mat = np.clip(r_sens_ab * p_true_ab + (1.0 - r_sens_ab) * p0_s_ab, 0.005, 0.985)
+                    else:
+                        p_mat = p_true_ab
                     y_row = blk.y_trans[None, :]
                     ll_core = np.sum(w_row_ab * np.where(y_row > 0.5, np.log(p_mat), np.log(1.0 - p_mat)), axis=-1)
                     p_mix = (1.0 - eps_bin) * p_mat + eps_bin * q_unk
@@ -1437,10 +1502,11 @@ def score_coinfection_pair(
     exp_pen = 0.0
     no_drug_ctx = not patient.exposures and not any(a.action_id == "stop_suspected_drug" for a in patient.actions)
     if no_drug_ctx:
+        single_exp_pen = math.log(0.10) if getattr(patient, "exposure_inquired", False) else math.log(0.35)
         if card_a.driver_mode == "exposure":
-            exp_pen += math.log(0.35)
+            exp_pen += single_exp_pen
         if card_b.driver_mode == "exposure":
-            exp_pen += math.log(0.35)
+            exp_pen += single_exp_pen
 
     log_prior = np.log(np.maximum(w_ab, 1e-15))
     log_joint = log_prior + total_ll_grid
@@ -1827,7 +1893,9 @@ def build_adaptive_time_grid(
     )
     obs_times = [o.t_h for o in patient.observations if o.t_h >= -3600.0]
     exp_starts = [e.start_h for e in patient.exposures if e.start_h >= -3600.0]
-    min_clin = min(obs_times + exp_starts) if (obs_times or exp_starts) else -240.0
+    ro_val = getattr(patient, "reported_onset_h", None)
+    ro_times = [float(ro_val)] if (ro_val is not None and math.isfinite(float(ro_val)) and float(ro_val) >= -3600.0) else []
+    min_clin = min(obs_times + exp_starts + ro_times) if (obs_times or exp_starts or ro_times) else -240.0
     t_begin = max(min(min_onset, min_clin, -168.0) - 24.0, -3600.0)
     t_end = max(patient.current_time_h(), max((o.t_h for o in patient.observations), default=0.0)) + horizon_extra_h + base_dt_h
     span_h = max(t_end - t_begin, 24.0)
@@ -1905,9 +1973,16 @@ def infer_posterior(
     for d in dids:
         pg = cards[d].parent_group
         pg_counts[pg] = pg_counts.get(pg, 0) + 1
-    raw_card_priors = np.asarray([1.0 / float(pg_counts[cards[d].parent_group]) for d in dids], dtype=np.float64)
+    raw_tree_priors = np.asarray([1.0 / float(pg_counts[cards[d].parent_group]) for d in dids], dtype=np.float64)
+    raw_tree_priors /= np.sum(raw_tree_priors)
+    log_tree_priors = np.log(raw_tree_priors)
+
+    # 上流宿主・デバイス・曝露コンテキスト (C -> D) 事前配分（名簿内事前質量 1.0 - PRIOR_UNKNOWN_MASS = 0.80 を厳密保存し、名簿外 __unknown__ を一切浸食しない）
+    ctx_log_shifts = compute_context_prior_log_shifts(cards, patient, vocab)
+    ctx_shift_vec = np.asarray([ctx_log_shifts.get(d, 0.0) for d in dids], dtype=np.float64)
+    raw_card_priors = raw_tree_priors * np.exp(ctx_shift_vec)
     raw_card_priors /= np.sum(raw_card_priors)
-    log_in_deck_priors = np.log(raw_card_priors)
+    log_in_deck_priors = np.log(np.maximum(raw_card_priors, 1e-15))
 
     def _structural_log_discount(reasons: tuple[str, ...], pos_gain: float, unexp_pen: float = 0.0) -> float:
         """将假设自声明结构契约的违背（核心标志物否定 / 未解释异常超载 / 无锚定器质性矛盾 / 低解释度轨迹失配）按有界幅度耦合入归一化后验（消除对连续异常的二次加倍惩罚）。"""
@@ -1939,13 +2014,20 @@ def infer_posterior(
     in_deck_probs = np.exp(in_deck_log_joints - log_norm_in_deck)
     disease_post = {d: float(p) for d, p in zip(dids, in_deck_probs)}
 
-    # 2. 单病 + "__unknown__"（器官耦合开放世界鬼牌）信念分布
+    # 2. 单病 + "__unknown__"（器官耦合开放世界鬼牌）信念分布（下流所見 Y に対するオープンワールド確率保存を守りつつ名簿内に C -> D 事前配分を適用）
+    log_prior_cards_tree = math.log(1.0 - PRIOR_UNKNOWN_MASS) + log_tree_priors
     log_prior_cards_vec = math.log(1.0 - PRIOR_UNKNOWN_MASS) + log_in_deck_priors
     log_prior_unk = math.log(PRIOR_UNKNOWN_MASS)
-    single_and_unk_joints = np.append(log_margs + single_struct_disc + log_prior_cards_vec, log_lik_unknown + log_prior_unk)
-    single_and_unk_probs = np.exp(single_and_unk_joints - float(_logsumexp(single_and_unk_joints, axis=0)))
-    full_belief = {d: float(p) for d, p in zip(dids, single_and_unk_probs[:-1])}
-    full_belief["__unknown__"] = float(single_and_unk_probs[-1])
+    neutral_single_and_unk_joints = np.append(
+        log_margs + single_struct_disc + log_prior_cards_tree,
+        log_lik_unknown + log_prior_unk,
+    )
+    p_unk_single = float(
+        np.exp((log_lik_unknown + log_prior_unk) - float(_logsumexp(neutral_single_and_unk_joints, axis=0)))
+    )
+    in_deck_single_mass = max(0.0, 1.0 - p_unk_single)
+    full_belief = {d: float(in_deck_single_mass * p) for d, p in zip(dids, in_deck_probs)}
+    full_belief["__unknown__"] = p_unk_single
 
     # 3. 评估互补双病叠加假说 `{d_a + d_b}`（零硬编码配对 + 局灶解剖/病原学可辨识性 + 奥卡姆先验惩罚）
     pair_fits: dict[str, CoinfectionPairFit] = {}
@@ -1975,24 +2057,37 @@ def infer_posterior(
             )
             pair_fits[pf.pair_id] = pf
 
+    card_tree_prior_map = {d: float(lp) for d, lp in zip(dids, log_prior_cards_tree)}
     card_log_prior_map = {d: float(lp) for d, lp in zip(dids, log_prior_cards_vec)}
     card_disc_map = {d: float(sd) for d, sd in zip(dids, single_struct_disc)}
-    hyp_keys: list[str] = list(dids)
-    hyp_log_joints: list[float] = [
+    indeck_hyp_keys: list[str] = list(dids)
+    indeck_ctx_joints: list[float] = [
         float(fits[d].log_marginal_lik + card_disc_map[d] + card_log_prior_map[d]) for d in dids
     ]
+    neutral_hyp_joints: list[float] = [
+        float(fits[d].log_marginal_lik + card_disc_map[d] + card_tree_prior_map[d]) for d in dids
+    ]
     for pid, pf in pair_fits.items():
-        hyp_keys.append(pid)
-        pair_base_lp = 0.5 * (card_log_prior_map[pf.disease_a] + card_log_prior_map[pf.disease_b])
+        indeck_hyp_keys.append(pid)
+        pair_ctx_lp = 0.5 * (card_log_prior_map[pf.disease_a] + card_log_prior_map[pf.disease_b])
+        pair_tree_lp = 0.5 * (card_tree_prior_map[pf.disease_a] + card_tree_prior_map[pf.disease_b])
         pair_pos_gain = fits[pf.disease_a].explained_pos_gain + fits[pf.disease_b].explained_pos_gain
         pair_disc = _structural_log_discount(pf.fit_fail_reasons, pair_pos_gain, pf.unexplained_abn_penalty)
-        hyp_log_joints.append(float(pf.log_marginal_lik + pair_disc + pair_base_lp + LOG_COINFECTION_PRIOR_PENALTY))
-    hyp_keys.append("__unknown__")
-    hyp_log_joints.append(float(log_lik_unknown + log_prior_unk))
+        indeck_ctx_joints.append(float(pf.log_marginal_lik + pair_disc + pair_ctx_lp + LOG_COINFECTION_PRIOR_PENALTY))
+        neutral_hyp_joints.append(float(pf.log_marginal_lik + pair_disc + pair_tree_lp + LOG_COINFECTION_PRIOR_PENALTY))
+    neutral_hyp_joints.append(float(log_lik_unknown + log_prior_unk))
 
-    hyp_arr = np.asarray(hyp_log_joints, dtype=np.float64)
-    hyp_probs = np.exp(hyp_arr - float(_logsumexp(hyp_arr, axis=0)))
-    unified_belief: dict[str, float] = {k: float(p) for k, p in zip(hyp_keys, hyp_probs)}
+    neutral_hyp_arr = np.asarray(neutral_hyp_joints, dtype=np.float64)
+    p_unk_unified_conserved = float(
+        np.exp(neutral_hyp_arr[-1] - float(_logsumexp(neutral_hyp_arr, axis=0)))
+    )
+    indeck_ctx_arr = np.asarray(indeck_ctx_joints, dtype=np.float64)
+    indeck_ctx_probs = np.exp(indeck_ctx_arr - float(_logsumexp(indeck_ctx_arr, axis=0)))
+    indeck_unified_mass = max(0.0, 1.0 - p_unk_unified_conserved)
+    unified_belief: dict[str, float] = {
+        k: float(indeck_unified_mass * p) for k, p in zip(indeck_hyp_keys, indeck_ctx_probs)
+    }
+    unified_belief["__unknown__"] = p_unk_unified_conserved
 
     coinfection_post = {
         pid: unified_belief[pid]

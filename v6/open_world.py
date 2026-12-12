@@ -30,6 +30,7 @@ from .physiology import (
     compute_organ_trajectories,
     compute_systemic_coupled_readouts,
     exact_bathtub_integrate,
+    patient_sensorium_reliability,
 )
 from .schema import V6Patient, channel_organ_fraction_affected
 
@@ -65,6 +66,60 @@ _CYTOKINE_CONSTITUTIONAL_WEIGHTS: dict[str, tuple[float, float, float]] = {
     "headache": (0.42, 0.45, 0.60),
     "myalgia": (0.44, 0.40, 0.68),
 }
+
+# 上流 6 臓器チャネル (`il6_push`, `ifna_brake`, `hepatocyte_necrosis`, `biliary_stasis`, `alveolar_shunt`, `direct_shock`) に
+# 対称結合する臓器系統症状（駆動チャネル == 0.0 で厳密に excess == 0.0、単調増加・有界飽和）
+OPEN_ORGAN_CHANNEL_SYMPTOM_IDS: frozenset[str] = frozenset((
+    "dyspnea",
+    "cough",
+    "purulent_sputum",
+    "sputum_production",
+    "chest_pain",
+    "pleuritic_chest_pain",
+    "arthralgia",
+    "sore_throat",
+    "nausea",
+    "vomiting",
+    "diaphoresis",
+    "jaundice",
+    "pruritus",
+))
+
+
+def compute_open_channel_symptom_excess(u_open: np.ndarray) -> dict[str, np.ndarray]:
+    """`U_open` `(..., 6, T)` の上流 6 チャネルから臓器系統症状の超過発生確率 `p_excess ∈ [0, 1)` を算出する：
+    - `alv_u` (+ minor `ifna_u` / `shk_u` / `il6_u`): `dyspnea`（呼吸困難 / Dyspnea）、`cough`（咳嗽 / Cough）、`purulent_sputum` / `sputum_production`（膿性痰・喀痰 / Sputum production）、`chest_pain`（胸痛 / Chest pain）、`pleuritic_chest_pain`（胸膜性胸痛 / Pleuritic chest pain）
+    - `ifna_u` / `il6_u` (+ 肝胆道内臓刺激): `arthralgia`（関節痛 / Arthralgia）、`sore_throat`（咽頭痛 / Sore throat）、`nausea`（悪心 / Nausea）、`vomiting`（嘔吐 / Vomiting）、`diaphoresis`（発汗 / Diaphoresis）
+    - `bil_u` (+ 高値 `nec_u`): `jaundice`（黄疸 / Jaundice）、`pruritus`（掻痒感 / Pruritus）
+    対応する駆動チャネルが `0.0` のとき `p_excess == 0.0` が恒等的に成り立つ。
+    """
+    u = np.maximum(np.asarray(u_open, dtype=np.float64), 0.0)
+    il6_u = u[..., 0, :]
+    ifna_u = u[..., 1, :]
+    nec_u = u[..., 2, :]
+    bil_u = u[..., 3, :]
+    alv_u = u[..., 4, :]
+    shk_u = u[..., 5, :]
+
+    nec_icteric = np.maximum(nec_u - 0.45, 0.0)
+    nec_pruritic = np.maximum(nec_u - 0.55, 0.0)
+    sputum_ex = 0.55 * (1.0 - np.exp(-(alv_u * (0.95 + 0.65 * il6_u + 0.20 * ifna_u))))
+
+    return {
+        "dyspnea": 0.78 * (1.0 - np.exp(-(1.85 * alv_u + 0.25 * ifna_u + 0.30 * shk_u))),
+        "cough": 0.82 * (1.0 - np.exp(-(2.05 * alv_u + 0.55 * ifna_u))),
+        "purulent_sputum": sputum_ex,
+        "sputum_production": sputum_ex,
+        "chest_pain": 0.32 * (1.0 - np.exp(-(0.85 * alv_u + 0.65 * shk_u))),
+        "pleuritic_chest_pain": 0.26 * (1.0 - np.exp(-(alv_u * (0.65 + 0.55 * il6_u + 0.35 * shk_u)))),
+        "arthralgia": 0.38 * (1.0 - np.exp(-(0.95 * ifna_u + 0.35 * il6_u))),
+        "sore_throat": 0.42 * (1.0 - np.exp(-(1.15 * ifna_u + 0.25 * il6_u))),
+        "nausea": 0.54 * (1.0 - np.exp(-(0.80 * il6_u + 0.45 * ifna_u + 0.60 * bil_u + 0.40 * nec_u))),
+        "vomiting": 0.38 * (1.0 - np.exp(-(0.60 * il6_u + 0.35 * ifna_u + 0.50 * bil_u + 0.35 * nec_u))),
+        "diaphoresis": 0.38 * (1.0 - np.exp(-(0.80 * il6_u + 0.55 * ifna_u))),
+        "jaundice": 0.78 * (1.0 - np.exp(-(1.85 * bil_u + 1.15 * nec_icteric))),
+        "pruritus": 0.50 * (1.0 - np.exp(-(1.05 * bil_u + 0.45 * nec_pruritic))),
+    }
 
 
 def _logsumexp_1d(arr: np.ndarray) -> float:
@@ -188,6 +243,8 @@ def build_open_world_basis(
     # il6_push + alveolar_shunt（未収載の発熱性呼吸器疾患：ニューモシスチス肺炎・好酸球性肺炎・誤嚥性肺臓炎など）
     _add_state({0: 0.85, 4: 0.65}, env_sustained, 0.30)
     _add_state({0: 1.35, 4: 1.05}, env_sustained, 0.25)
+    # il6_push + ifna_brake + alveolar_shunt（未収載のI型IFN優位呼吸器症候群・過敏性肺臓炎・気管支細気管支炎など）
+    _add_state({0: 0.50, 1: 0.90, 4: 0.80}, env_sustained, 0.25)
     # alveolar_shunt + direct_shock（広範型肺血栓塞栓症 Massive PE・急性心筋梗塞心原性ショックなど）
     _add_state({4: 0.75, 5: 0.70}, env_acute, 0.35)
     # il6_push + direct_shock（未収載の劇症敗血症性ショック：壊死性筋膜炎・髄膜炎菌血症など）
@@ -328,6 +385,7 @@ def compute_open_world_organ_loglik(
         )
 
     now_h = patient.current_time_h()
+    r_sens = patient_sensorium_reliability(patient.observations, age_years=patient.age_years, now_h=now_h)
     act_tuples_open = tuple((a.action_id, a.t_h) for a in patient.actions if a.t_h <= now_h + 1e-9)
     act_fx_open = compute_action_physiological_effects(act_tuples_open, t_grid_h, dt_h)
     apply_steroid_demargination_to_trajectories(open_trajs, act_fx_open)
@@ -341,6 +399,11 @@ def compute_open_world_organ_loglik(
             set(prepared.keys())
             & ({"diastolic_blood_pressure", "shock", "gallbladder_wall_thickening"} | set(CONSTITUTIONAL_INFLAMMATORY_ITEMS))
         )
+        else None
+    )
+    organ_sym_open = (
+        compute_open_channel_symptom_excess(u_open)
+        if (set(prepared.keys()) & OPEN_ORGAN_CHANNEL_SYMPTOM_IDS)
         else None
     )
     claimed_bathtub_masks = _open_state_claimed_masks(u_open)
@@ -435,16 +498,19 @@ def compute_open_world_organ_loglik(
                     )
             continue
 
-        # 2. 全身サイトカイン直結の非局在性随伴症状（カード側 `compute_systemic_coupled_readouts` と完全対称な飽和応答）
+        # 2. 全身サイトカインおよび 6 臓器チャネルに直結する随伴症状（カード側と対称な飽和応答 ＋ 意識・知覚フィルタ r_sens）
         if item_id in CONSTITUTIONAL_INFLAMMATORY_ITEMS and it.kind == "binary" and sys_open is not None:
             p0, q_unk, eps_bin = _binary_noise_params(it)
+            p0_s = min(max(float(it.healthy_prevalence or 0.01), 0.005), 0.985)
             p_ex = sys_open[f"{item_id}_excess"]
-            p_traj = np.clip(p0 + (1.0 - p0) * p_ex, 0.005, 0.97)
+            p_traj = np.clip(p0_s + (1.0 - p0_s) * p_ex, 0.005, 0.97)
             for blk in blocks:
                 pos = np.clip((blk.t_h - t0_grid) / dt_h, 0.0, t_len - 1.000001)
                 idx0 = np.floor(pos).astype(np.int64)
                 frac = (pos - idx0)[None, :]
                 pred_p = (1.0 - frac) * p_traj[:, idx0] + frac * p_traj[:, idx0 + 1]
+                if it.category == "symptom" and r_sens < 1.0 - 1e-12:
+                    pred_p = r_sens * pred_p + (1.0 - r_sens) * p0_s
                 p_mix = (1.0 - eps_bin) * np.clip(pred_p, 0.005, 0.985) + eps_bin * q_unk
                 y_row = blk.y_trans[None, :]
                 w_row = (blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans))[None, :]
@@ -454,13 +520,34 @@ def compute_open_world_organ_loglik(
         if item_id in _CYTOKINE_CONSTITUTIONAL_WEIGHTS and it.kind == "binary":
             p_max, w_il6, w_ifna = _CYTOKINE_CONSTITUTIONAL_WEIGHTS[item_id]
             p0, q_unk, eps_bin = _binary_noise_params(it)
+            p0_s = min(max(float(it.healthy_prevalence or 0.01), 0.005), 0.985)
             c_drive = np.clip(w_il6 * il6_u + w_ifna * ifna_u, 0.0, 1.0)
-            p_traj = np.clip(p0 + (p_max - p0) * c_drive, 0.005, 0.97)
+            p_traj = np.clip(p0_s + (p_max - p0_s) * c_drive, 0.005, 0.97)
             for blk in blocks:
                 pos = np.clip((blk.t_h - t0_grid) / dt_h, 0.0, t_len - 1.000001)
                 idx0 = np.floor(pos).astype(np.int64)
                 frac = (pos - idx0)[None, :]
                 pred_p = (1.0 - frac) * p_traj[:, idx0] + frac * p_traj[:, idx0 + 1]
+                if it.category == "symptom" and r_sens < 1.0 - 1e-12:
+                    pred_p = r_sens * pred_p + (1.0 - r_sens) * p0_s
+                p_mix = (1.0 - eps_bin) * np.clip(pred_p, 0.005, 0.985) + eps_bin * q_unk
+                y_row = blk.y_trans[None, :]
+                w_row = (blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans))[None, :]
+                total_ll_open += np.sum(w_row * np.where(y_row > 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=-1)
+            continue
+
+        if organ_sym_open is not None and item_id in organ_sym_open and it.kind == "binary":
+            _, q_unk, eps_bin = _binary_noise_params(it)
+            p0_s = min(max(float(it.healthy_prevalence or 0.01), 0.005), 0.985)
+            p_ex_org = organ_sym_open[item_id]
+            p_traj = np.clip(p0_s + (1.0 - p0_s) * p_ex_org, 0.005, 0.97)
+            for blk in blocks:
+                pos = np.clip((blk.t_h - t0_grid) / dt_h, 0.0, t_len - 1.000001)
+                idx0 = np.floor(pos).astype(np.int64)
+                frac = (pos - idx0)[None, :]
+                pred_p = (1.0 - frac) * p_traj[:, idx0] + frac * p_traj[:, idx0 + 1]
+                if it.category == "symptom" and r_sens < 1.0 - 1e-12:
+                    pred_p = r_sens * pred_p + (1.0 - r_sens) * p0_s
                 p_mix = (1.0 - eps_bin) * np.clip(pred_p, 0.005, 0.985) + eps_bin * q_unk
                 y_row = blk.y_trans[None, :]
                 w_row = (blk.obs_weights if blk.obs_weights is not None else np.ones_like(blk.y_trans))[None, :]
@@ -575,6 +662,9 @@ def compute_open_world_organ_loglik(
                         p_open = (1.0 - 0.16) * p_s + 0.16 * q_unk
                     else:
                         p_open = (1.0 - 0.075) * p_s + 0.075 * q_unk
+                    if it.category == "symptom" and r_sens < 1.0 - 1e-12:
+                        p_unclaimed_floor = (1.0 - eps_bin) * p_s + eps_bin * q_unk
+                        p_open = r_sens * p_open + (1.0 - r_sens) * p_unclaimed_floor
                     total_ll_open += float(
                         np.sum(w_vec * np.where(blk.y_trans > 0.5, math.log(p_open), math.log(1.0 - p_open)))
                     )

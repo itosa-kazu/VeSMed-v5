@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+import inspect
 import math
 from dataclasses import dataclass, field
 
@@ -16,6 +18,7 @@ import numpy as np
 
 from vocab.vocab import Item, Vocab
 
+from . import physiology as _physiology_mod
 from .fast_kernel import DEFAULT_DT_H, compute_card_channels_batch
 from .inference import PosteriorSummary, build_adaptive_time_grid
 from .microbiology import (
@@ -166,16 +169,27 @@ class TestEVOI:
     c_acq: float = 0.0
 
 
-def get_modality_tat_and_cost(item: Item) -> tuple[float, float]:
+def get_modality_tat_and_cost(item: Item | str) -> tuple[float, float]:
     """検査モダリティ・語彙カテゴリのみから客観的な結果判明時間 `tau_tat_h`（時間）と採取・侵襲コスト `c_acq` を返す（疾患固有ハードコードゼロ）：
-    - `vital`, `symptom`, `neuro`（ベッドサイドバイタル・GCS・問診）：`tau = 0.03h` (~2分), `c = 0.001`
+    - 口頭問診 / Verbal anamnesis（`symptom`, `context`, `history_drug_exposure`, `history_symptom_onset`）：`tau = 0.01h` (~36秒), `c = 0.0004`
+    - `vital`, `neuro`（ベッドサイドバイタルサイン・意識レベル GCS）：`tau = 0.03h` (~2分), `c = 0.001`
     - `physical`（ベッドサイド身体診察）：`tau = 0.05h` (~3分), `c = 0.002`
-    - POCT / 血液ガス / 尿定性沈渣 / ポータブルX線・POCUSエコー：`tau = 0.25h` (~15分), `c = 0.008`
+    - POCT / 血液ガス / 尿定性・尿沈渣 / ポータブルX線・POCUSエコー：`tau = 0.25h` (~15分), `c = 0.008`
     - 一般静脈採血パネル・迅速抗原/PCR：`tau = 0.65h` (~39分), `c = 0.016`
     - 造影CTA・髄液/体腔穿刺液：`tau = 1.20h` (~72分), `c = 0.030`
     """
+    if isinstance(item, str):
+        if item in META_HISTORY_PROBES:
+            return TAU_ANAMNESIS_H, C_ANAMNESIS
+        v = load_v6_vocab()
+        if item not in v.items:
+            return 0.65, 0.016
+        item = v.items[item]
+
     cat = item.category
-    if cat in ("vital", "symptom", "neuro"):
+    if cat in ("symptom", "context") or item.id in META_HISTORY_PROBES:
+        return TAU_ANAMNESIS_H, C_ANAMNESIS
+    if cat in ("vital", "neuro"):
         return 0.03, 0.001
     if cat in ("physical", "physical_exam", "sign"):
         return 0.05, 0.002
@@ -188,6 +202,89 @@ def get_modality_tat_and_cost(item: Item) -> tuple[float, float]:
     if cat in ("csf", "other_fluid"):
         return 1.20, 0.030
     return 0.65, 0.016
+
+
+META_HISTORY_PROBES: dict[str, tuple[str, str]] = {
+    "history_drug_exposure": (
+        "服薬歴・新規薬剤/サプリメント曝露の問診",
+        "Medication & recent drug/supplement exposure history",
+    ),
+    "history_symptom_onset": (
+        "発症時期・症状経過速度の問診",
+        "Symptom onset timing & temporal course history",
+    ),
+}
+TAU_ANAMNESIS_H: float = 0.01  # ~36秒 口頭問診 / Verbal anamnesis
+C_ANAMNESIS: float = 0.0004    # 超低侵襲口頭聴取コスト
+_RESISTANCE_SHIFTING_CONTEXT_ITEMS: frozenset[str] = frozenset((
+    "recent_antibiotic_exposure",
+    "indwelling_urinary_catheter_present",
+    "recent_surgery_instrumentation",
+    "central_venous_catheter_present",
+    "immunosuppression",
+    "solid_organ_transplant",
+))
+
+
+def is_history_probe_id(item_id: str, vocab: Vocab | None = None) -> bool:
+    """項目IDが口頭問診プローブ（症状・宿主/曝露コンテキスト・服薬歴メタ問診・発症経過メタ問診）であるか判定する。"""
+    if item_id in META_HISTORY_PROBES:
+        return True
+    if vocab is not None and item_id in vocab.items:
+        return vocab.items[item_id].category in ("symptom", "context")
+    return _get_item_category_map().get(item_id, "") in ("symptom", "context")
+
+
+def _extract_patient_context_flags(patient: V6Patient, now_h: float | None = None) -> dict[str, float]:
+    """時刻 `now_h` までに観測済みの `category == 'context'` 項目マップを抽出する。"""
+    cut_h = patient.current_time_h() if now_h is None else now_h
+    cat_map = _get_item_category_map()
+    flags: dict[str, float] = {}
+    for o in patient.observations:
+        if o.t_h <= cut_h + 1e-9 and o.value is not None and cat_map.get(o.item_id) == "context":
+            flags[o.item_id] = float(o.value)
+    return flags
+
+
+def _call_infer_pathogen_posterior(
+    pathogen_prior: dict[str, float],
+    observations: tuple[object, ...] | list[object],
+    failed_agent_ids: tuple[str, ...] = (),
+    pan_susceptible_isolated: bool = False,
+    context_flags: Mapping[str, float] | None = None,
+) -> dict[str, float]:
+    """`infer_pathogen_posterior` シグネチャを動的検査し、`context_flags` 対応時は宿主・デバイス耐性シフトを伝達する。"""
+    params = inspect.signature(infer_pathogen_posterior).parameters
+    if "context_flags" in params:
+        return infer_pathogen_posterior(
+            pathogen_prior,
+            observations,
+            failed_agent_ids=failed_agent_ids,
+            pan_susceptible_isolated=pan_susceptible_isolated,
+            context_flags=context_flags,
+        )
+    return infer_pathogen_posterior(
+        pathogen_prior,
+        observations,
+        failed_agent_ids=failed_agent_ids,
+        pan_susceptible_isolated=pan_susceptible_isolated,
+    )
+
+
+def _get_patient_sensorium_reliability(patient: V6Patient, now_h: float) -> float:
+    """患者の意識レベル（GCS / 意識変容）および高齢内臓痛覚鈍麻から症状自己申告信頼度 `r_sens` ∈ [0.30, 1.0] を取得する。"""
+    fn = getattr(_physiology_mod, "patient_sensorium_reliability", None)
+    if callable(fn):
+        return float(fn(patient.observations, patient.age_years, now_h))
+    return 1.0
+
+
+def _card_context_prior_rr(card: DiseaseCard, item_id: str) -> float:
+    fn = getattr(card, "context_prior_multiplier", None)
+    if callable(fn):
+        return float(fn(item_id))
+    cp = getattr(card, "context_priors", None) or {}
+    return float(cp.get(item_id, 1.0))
 
 
 def _collect_latest_obs_map(patient: V6Patient, now_h: float) -> tuple[dict[str, float], set[str]]:
@@ -1197,11 +1294,12 @@ def _resolve_card_pathogen_post(
                     if ag not in failed_agents:
                         failed_agents.append(ag)
 
-    return infer_pathogen_posterior(
+    return _call_infer_pathogen_posterior(
         prior_dist,
         patient.observations,
         failed_agent_ids=tuple(failed_agents),
         pan_susceptible_isolated=pan_susceptible_override,
+        context_flags=_extract_patient_context_flags(patient),
     )
 
 
@@ -2396,10 +2494,14 @@ def rank_next_tests_poker(
     patient: V6Patient,
     posterior: PosteriorSummary,
     decision: PokerDecisionReport,
-    vocab: Vocab,
+    vocab: Vocab | None = None,
     top_k: int = 8,
+    *,
+    _history_only: bool = False,
 ) -> list[TestEVOI]:
-    """按打牌 AI 的【出牌改变价值 EVOI】排序下一项检查，并同时报告传统香农熵减作对比。"""
+    """按打牌 AI 的【1步出牌改变价值 + 2步精查路由 Bellman EVOI】统一排序下一项检查与口頭問診（問診 / Anamnesis），并同时报告传统香农熵减作对比。"""
+    if vocab is None:
+        vocab = load_v6_vocab()
     active_dids = decision.active_disease_ids
     b = decision.active_belief_weights  # (D,)
     loss_mat = decision.card_loss_matrix  # (D, S)
@@ -2556,6 +2658,22 @@ def rank_next_tests_poker(
         return adj
 
     # 1. 局灶查体 / 影像 / 迅速抗原・PCR 等二值检查（全牌堆 + open_world 统一贝叶斯期望损失下降 + モダリティTAT・コスト控除）
+    # 同时收集客観的局在精査（imaging / urinalysis / microbiology_rapid）の事前計算行列，供 2段階 Workup-Routing Bellman EVOI (< 0.2ms) 复用
+    obj_workup_specs: list[tuple[str, np.ndarray, float, np.ndarray, np.ndarray, float]] = []
+    ow_assay_specs: list[tuple[str, np.ndarray, np.ndarray, float]] = []
+    eval_ch_by_d: dict[str, np.ndarray] = {}
+    for ch in CHANNELS:
+        eval_ch_by_d[ch] = np.asarray(
+            [
+                float(cards[d].mechanism_box.max_channel_drives().get(ch, 0.0))
+                if cards[d].mechanism_box is not None
+                else 0.0
+                for d in eval_dids
+            ],
+            dtype=np.float64,
+        )
+    step2_defer_h = max(decision.defer_horizon_h, 0.30)
+
     for item_id in sorted(candidate_binaries):
         it = vocab.items[item_id]
         tau_it, c_it = get_modality_tat_and_cost(it)
@@ -2580,6 +2698,16 @@ def rank_next_tests_poker(
         # 全牌堆外病原学检验（全 10 张卡均未声称该病原，由 orderable_assays.json 的 target_channels 与当前患者激活生理通道纯贝叶斯耦合）
         if max_all_cards_p < 0.05 and item_id in assay_target_channels:
             t_chs = assay_target_channels[item_id]
+            if it.category in ("imaging", "urinalysis", "microbiology_rapid") and t_chs:
+                ch_mat_ow = np.stack([eval_ch_by_d[ch] for ch in t_chs], axis=0)  # (C_t, D_eval)
+                s2_cost_ow = (
+                    decision.hourly_delay_hazard * max(0.0, tau_it - step2_defer_h) + c_it
+                    if is_deferring
+                    else eff_wait_hazard * tau_it + c_it
+                )
+                ow_assay_specs.append((item_id, ch_mat_ow, p_pos_given_d, s2_cost_ow))
+            if _history_only:
+                continue
             ch_drive = max((bar_u.get(ch, 0.0) for ch in t_chs), default=0.0)
             if ch_drive < 0.35:
                 continue
@@ -2611,14 +2739,6 @@ def rank_next_tests_poker(
         if span_in_eval < 0.10:
             continue
 
-        p_pos = float(np.sum(eval_b * p_pos_given_d))
-        p_neg = 1.0 - p_pos
-        if p_pos <= 1e-6 or p_neg <= 1e-6:
-            continue
-
-        b_pos = (eval_b * p_pos_given_d) / p_pos
-        b_neg = (eval_b * (1.0 - p_pos_given_d)) / p_neg
-
         coupled_procs = {pid for pid, tgts in proc_target_map.items() if item_id in tgts}
         if coupled_procs:
             mat_pos = eval_loss_conf
@@ -2626,6 +2746,25 @@ def rank_next_tests_poker(
         else:
             mat_pos = eval_loss_mat
             mat_neg = eval_loss_mat
+
+        if it.category in ("imaging", "urinalysis", "microbiology_rapid"):
+            s2_cost = (
+                decision.hourly_delay_hazard * max(0.0, tau_it - step2_defer_h) + c_it
+                if is_deferring
+                else eff_wait_hazard * tau_it + c_it
+            )
+            obj_workup_specs.append((item_id, p_pos_given_d, p0, mat_pos, mat_neg, s2_cost))
+
+        if _history_only:
+            continue
+
+        p_pos = float(np.sum(eval_b * p_pos_given_d))
+        p_neg = 1.0 - p_pos
+        if p_pos <= 1e-6 or p_neg <= 1e-6:
+            continue
+
+        b_pos = (eval_b * p_pos_given_d) / p_pos
+        b_neg = (eval_b * (1.0 - p_pos_given_d)) / p_neg
 
         losses_pos = b_pos @ mat_pos
         losses_neg = b_neg @ mat_neg
@@ -2699,12 +2838,16 @@ def rank_next_tests_poker(
     z_weights_3 = np.asarray([0.055, 0.245, 0.400, 0.245, 0.055], dtype=np.float64)
 
     t_probe, _ = build_adaptive_time_grid(cards, patient, base_dt_h=DEFAULT_DT_H)
-    unobs_labs = tuple(
-        k
-        for k in key_rapid_labs
-        if k not in recently_observed_cont
-        and not (k == "systolic_blood_pressure" and bp_already_obs)
-        and k in vocab.items
+    unobs_labs = (
+        ()
+        if _history_only
+        else tuple(
+            k
+            for k in key_rapid_labs
+            if k not in recently_observed_cont
+            and not (k == "systolic_blood_pressure" and bp_already_obs)
+            and k in vocab.items
+        )
     )
     if unobs_labs:
         from .fast_kernel import LatentGridSpec, simulate_card_batch
@@ -2985,9 +3128,423 @@ def rank_next_tests_poker(
                 )
             )
 
+    # 3. 能動的問診 POMDP（Active History-Taking: 1-Step Decision-Flip + 2-Step Workup-Routing Bellman EVOI + Sensorium Filter）
+    ref_ent_routing = max(ent_eval_now, 0.35)
+    step2_defer_adv = 0.5 * decision.defer_net_advantage * (0.45 if frac_unobs_vitals_t >= 0.50 else 1.0)
+
+    def _best_objective_workup_evoi(b_vec: np.ndarray) -> tuple[float, str, str]:
+        """任意の疾患信念ベクトル `b_vec` における最良客観的局在精査（画像 / 尿定性・尿沈渣 / 迅速病原抗原・PCR）の期待情報価値 `V_obj(b_vec)` を純粋行列演算 (< 0.2ms) で算出する。"""
+        best_v = 0.0
+        best_oid = ""
+        best_strat = "defer_for_rapid_workup" if is_deferring else strategies[int(np.argmin(b_vec @ eval_loss_mat))].strategy_id
+        s0_b = int(np.argmin(b_vec @ eval_loss_mat))
+
+        for oid, p_vec_m, p0_m, m_pos, m_neg, s2_cost_m in obj_workup_specs:
+            w_p = b_vec * p_vec_m
+            pp_m = float(np.sum(w_p))
+            pn_m = 1.0 - pp_m
+            if pp_m <= 1e-6 or pn_m <= 1e-6:
+                continue
+            bp_m = w_p / pp_m
+            lp_m = bp_m @ m_pos
+            sp_m = int(np.argmin(lp_m))
+            if is_deferring:
+                pp_open = (1.0 - p_unk_now) * pp_m + p_unk_now * p0_m
+                pos_gain = max(0.0, float(lp_m[0] - lp_m[sp_m]))
+                clarity = max(0.0, 1.0 - _shannon_entropy(bp_m) / ref_ent_routing)
+                gross_m = pp_open * max(0.0, 0.42 * pos_gain * (0.35 + 0.65 * clarity) - step2_defer_adv)
+            else:
+                bn_m = (b_vec - w_p) / pn_m
+                ln_m = bn_m @ m_neg
+                sn_m = int(np.argmin(ln_m))
+                cur_br_loss = pp_m * float(lp_m[s0_b]) + pn_m * float(ln_m[s0_b])
+                post_min_loss = pp_m * float(lp_m[sp_m]) + pn_m * float(ln_m[sn_m])
+                gross_m = max(0.0, cur_br_loss - post_min_loss) * (1.0 - 0.5 * p_unk_now)
+            net_m = max(0.0, gross_m - s2_cost_m)
+            if net_m > best_v:
+                best_v = net_m
+                best_oid = oid
+                best_strat = strategies[sp_m].strategy_id if sp_m != 0 else best_strat
+
+        if ow_assay_specs:
+            b_min_loss = float(np.min(b_vec @ eval_loss_mat))
+            mis_loss = max(float(eval_loss_mat[:, 0].mean() - b_min_loss), 0.18) * 0.38
+            for oid_ow, ch_mat_ow, p_vec_ow, s2_cost_ow in ow_assay_specs:
+                ch_drv = float(np.max(ch_mat_ow @ b_vec))
+                if ch_drv < 0.35:
+                    continue
+                w_out_b = min(max(p_unk_now, 0.18 * min(ch_drv / 0.85, 1.15)), 0.55)
+                p_unk_b = min(0.86 * min(ch_drv / 0.80, 1.0), 0.88)
+                pp_ow = w_out_b * p_unk_b + (1.0 - w_out_b) * float(np.sum(b_vec * p_vec_ow))
+                pf_ow = pp_ow if (s0_b != 0 and not is_deferring) else (0.5 * pp_ow if is_deferring else 0.0)
+                net_ow = max(0.0, pf_ow * mis_loss - s2_cost_ow)
+                if net_ow > best_v:
+                    best_v = net_ow
+                    best_oid = oid_ow
+                    best_strat = "abstain_expand_list"
+
+        return best_v, best_oid, best_strat
+
+    v_obj_now, best_obj_now, _ = _best_objective_workup_evoi(eval_b)
+    routing_scale = 0.82 * (1.0 - 0.35 * frac_unobs_vitals_t)
+    r_sens = _get_patient_sensorium_reliability(patient, now_h)
+    tau_hx, c_hx = TAU_ANAMNESIS_H, C_ANAMNESIS
+    extra_tau_hx = max(0.0, tau_hx - decision.defer_horizon_h) if is_deferring else tau_hx
+    hx_cost = eff_wait_hazard * extra_tau_hx + c_hx
+    history_branch_by_id: dict[str, str] = {}
+    eval_parent_groups = sorted({cards[d].parent_group for d in eval_dids})
+
+    def _append_history_probe(
+        probe_id: str,
+        label_ja: str,
+        label_en: str,
+        p_pos_q: float,
+        b_pos_q: np.ndarray,
+        b_neg_q: np.ndarray,
+        branch_tag: str,
+        *,
+        mat_pos_1step: np.ndarray | None = None,
+        mat_neg_1step: np.ndarray | None = None,
+        extra_1step_gain: float = 0.0,
+        override_pos_action: str | None = None,
+        allow_1step_while_deferring: bool = False,
+    ) -> None:
+        p_neg_q = 1.0 - p_pos_q
+        if p_pos_q <= 1e-6 or p_neg_q <= 1e-6:
+            return
+
+        ent_after_q = p_pos_q * _shannon_entropy(b_pos_q) + p_neg_q * _shannon_entropy(b_neg_q)
+        ig_q = max(0.0, ent_eval_now - ent_after_q)
+
+        mp_1 = mat_pos_1step if mat_pos_1step is not None else eval_loss_mat
+        mn_1 = mat_neg_1step if mat_neg_1step is not None else eval_loss_mat
+        lp_1 = b_pos_q @ mp_1
+        ln_1 = b_neg_q @ mn_1
+        sp_1 = int(np.argmin(lp_1))
+        sn_1 = int(np.argmin(ln_1))
+
+        if (not is_deferring) or allow_1step_while_deferring:
+            if not is_deferring:
+                cur_br_1 = p_pos_q * float(lp_1[cur_eval_best_s]) + p_neg_q * float(ln_1[cur_eval_best_s])
+                post_min_1 = p_pos_q * float(lp_1[sp_1]) + p_neg_q * float(ln_1[sn_1])
+                base_1step = max(0.0, cur_br_1 - post_min_1) * (1.0 - 0.5 * p_unk_now)
+            else:
+                base_1step = 0.0
+            evoi_1step_gross = max(base_1step, extra_1step_gain)
+        else:
+            evoi_1step_gross = extra_1step_gain
+
+        v_pos_obj, oid_pos_obj, strat_pos_obj = _best_objective_workup_evoi(b_pos_q)
+        v_neg_obj, oid_neg_obj, strat_neg_obj = _best_objective_workup_evoi(b_neg_q)
+        routing_gain_2step = max(0.0, p_pos_q * v_pos_obj + p_neg_q * v_neg_obj - v_obj_now) * routing_scale
+
+        total_gross = max(evoi_1step_gross, routing_gain_2step)
+        evoi_q = max(0.0, total_gross - hx_cost) if total_gross > 1e-6 else 0.0
+        if evoi_q <= 1e-6 and ig_q < 0.015:
+            return
+
+        if evoi_1step_gross >= routing_gain_2step and evoi_1step_gross > 1e-5:
+            act_pos_q = override_pos_action if override_pos_action is not None else strategies[sp_1].strategy_id
+            act_neg_q = "defer_for_rapid_workup" if is_deferring else strategies[sn_1].strategy_id
+            cur_ref_act = "defer_for_rapid_workup" if is_deferring else strategies[cur_eval_best_s].strategy_id
+            p_flip_q = (p_pos_q if act_pos_q != cur_ref_act else 0.0) + (p_neg_q if act_neg_q != cur_ref_act else 0.0)
+        else:
+            act_pos_q = override_pos_action or (strat_pos_obj if v_pos_obj > 1e-4 else ("defer_for_rapid_workup" if is_deferring else strategies[sp_1].strategy_id))
+            act_neg_q = strat_neg_obj if (v_neg_obj > 1e-4 and oid_neg_obj != oid_pos_obj) else ("defer_for_rapid_workup" if is_deferring else strategies[sn_1].strategy_id)
+            if evoi_q <= 1e-6:
+                p_flip_q = 0.0
+            else:
+                pos_routed = v_pos_obj > 1e-4 and (oid_pos_obj != best_obj_now or v_pos_obj > v_obj_now + 0.008)
+                neg_routed = v_neg_obj > 1e-4 and oid_neg_obj != best_obj_now and oid_neg_obj != oid_pos_obj
+                p_flip_q = (p_pos_q if pos_routed else 0.0) + (p_neg_q if neg_routed else 0.0)
+
+        history_branch_by_id[probe_id] = branch_tag
+        results.append(
+            TestEVOI(
+                item_id=probe_id,
+                name_ja=label_ja,
+                name_en=label_en,
+                evoi=round(evoi_q, 4),
+                p_action_flip=round(min(max(p_flip_q, 0.0), 1.0), 4),
+                info_gain_nats=round(ig_q, 4),
+                action_if_positive_or_high=act_pos_q,
+                action_if_negative_or_low=act_neg_q,
+                tau_tat_h=tau_hx,
+                c_acq=c_hx,
+            )
+        )
+
+    # (a) 局所・臓器チャネル症状の問診 (`category == "symptom"` + Sensorium Filter `r_sens`)
+    candidate_symptoms: set[str] = set()
+    for d in eval_dids:
+        for item_id in cards[d].focal_readouts:
+            if (
+                item_id not in already_observed_binary
+                and item_id in vocab.items
+                and vocab.items[item_id].kind == "binary"
+                and vocab.items[item_id].category == "symptom"
+            ):
+                candidate_symptoms.add(item_id)
+
+    for sym_id in sorted(candidate_symptoms):
+        it_s = vocab.items[sym_id]
+        p0_s = min(max(float(it_s.healthy_prevalence or 0.01), 0.003), 0.50)
+        p_true_vec = np.empty(n_eval_d, dtype=np.float64)
+        for i, d in enumerate(eval_dids):
+            fr = cards[d].focal_readouts.get(sym_id)
+            p_true_vec[i] = float(fr.p_present) if (fr is not None and fr.p_present is not None) else p0_s
+
+        p_rep_vec = r_sens * p_true_vec + (1.0 - r_sens) * p0_s
+        p_pos_sym_d = 0.96 * p_rep_vec + 0.04 * min(max(p0_s, 0.18), 0.50)
+        if n_eval_d <= 1 or float(np.max(p_pos_sym_d) - np.min(p_pos_sym_d)) < 0.08:
+            continue
+
+        p_pos_s = float(np.sum(eval_b * p_pos_sym_d))
+        p_neg_s = 1.0 - p_pos_s
+        if p_pos_s <= 1e-6 or p_neg_s <= 1e-6:
+            continue
+        b_pos_s = (eval_b * p_pos_sym_d) / p_pos_s
+        b_neg_s = (eval_b * (1.0 - p_pos_sym_d)) / p_neg_s
+
+        pg_vals = [
+            max(float(p_true_vec[i]) for i, d in enumerate(eval_dids) if cards[d].parent_group == pg)
+            for pg in eval_parent_groups
+        ]
+        pg_scores = sorted(zip(pg_vals, eval_parent_groups))
+        if len(pg_scores) >= 3 and pg_scores[0][0] >= 0.25 and (pg_scores[-1][0] - pg_scores[0][0]) < 0.45:
+            sym_branch = "history_branch:constitutional"
+        else:
+            sym_branch = f"history_branch:{pg_scores[-1][1]}"
+
+        _append_history_probe(sym_id, it_s.name_ja, it_s.name_en, p_pos_s, b_pos_s, b_neg_s, sym_branch)
+
+    # (b) 上流宿主・デバイス・曝露背景の問診 (`category == "context"` 事前オッズシフト + 抗菌薬耐性スペクトラム転換)
+    base_ctx_flags = _extract_patient_context_flags(patient, now_h)
+    bact_eval_indices = [i for i, d in enumerate(eval_dids) if bool(getattr(cards[d], "pathogen_distribution", None))]
+    base_pp_by_i: dict[int, dict[str, float]] = {}
+    if bact_eval_indices:
+        for i in bact_eval_indices:
+            d = eval_dids[i]
+            base_pp_by_i[i] = _resolve_card_pathogen_post(cards[d], patient, posterior)
+
+    for ctx_id, it_c in sorted(vocab.items.items()):
+        if it_c.category != "context" or ctx_id in already_observed_binary:
+            continue
+        rr_vec = np.asarray([_card_context_prior_rr(cards[d], ctx_id) for d in eval_dids], dtype=np.float64)
+        span_rr = float(np.max(rr_vec) - np.min(rr_vec)) if n_eval_d > 1 else 0.0
+        is_amr_ctx = (ctx_id in _RESISTANCE_SHIFTING_CONTEXT_ITEMS) and bool(bact_eval_indices)
+        if span_rr < 0.65 and not is_amr_ctx:
+            continue
+
+        p_acute = min(max(3.0 * float(it_c.healthy_prevalence or 0.01), 0.02), 0.25)
+        p_c_given_d = (p_acute * rr_vec) / (1.0 - p_acute + p_acute * rr_vec)
+        delta_pos = np.clip(np.log(np.maximum(p_c_given_d, 1e-9) / p_acute), -0.55, 1.25)
+        delta_neg = np.clip(np.log(np.maximum(1.0 - p_c_given_d, 1e-9) / (1.0 - p_acute)), -0.45, 0.25)
+
+        age_ctx_mult = 1.0 + 1.15 * max(0.0, ((patient.age_years or 50.0) - 60.0) / 25.0)
+        p_ed_prior = min(max(p_acute * 1.85 * age_ctx_mult, 0.045), 0.28)
+        p_ed_given_d = (p_ed_prior * rr_vec) / (1.0 - p_ed_prior + p_ed_prior * rr_vec)
+        p_pos_c = (1.0 - p_unk_now) * float(np.sum(eval_b * p_ed_given_d)) + p_unk_now * p_ed_prior
+        p_neg_c = 1.0 - p_pos_c
+        if p_pos_c <= 1e-6 or p_neg_c <= 1e-6:
+            continue
+        b_pos_c = eval_b * np.exp(delta_pos)
+        b_pos_c /= np.sum(b_pos_c)
+        b_neg_c = eval_b * np.exp(delta_neg)
+        b_neg_c /= np.sum(b_neg_c)
+
+        amr_gain = 0.0
+        amr_override_act: str | None = None
+        if is_amr_ctx:
+            bact_mass_pos = sum(float(b_pos_c[i]) for i in bact_eval_indices)
+            if bact_mass_pos >= 0.20:
+                pos_ctx_flags = {**base_ctx_flags, ctx_id: 1.0}
+                pos_pp_by_i: dict[int, dict[str, float]] = {}
+                for i in bact_eval_indices:
+                    d = eval_dids[i]
+                    pos_pp_by_i[i] = _call_infer_pathogen_posterior(
+                        cards[d].pathogen_distribution,
+                        patient.observations,
+                        context_flags=pos_ctx_flags,
+                    )
+                agent_keys = tuple(ANTIMICROBIAL_AGENTS.keys())
+                loss_ag_neg = np.zeros(len(agent_keys), dtype=np.float64)
+                loss_ag_pos = np.zeros(len(agent_keys), dtype=np.float64)
+                for a_idx, ag in enumerate(agent_keys):
+                    sh = ANTIMICROBIAL_AGENTS[ag].stewardship_harm
+                    l_neg_sum = sh
+                    l_pos_sum = sh
+                    for i in bact_eval_indices:
+                        l_wait_i = float(eval_loss_mat[i, 0])
+                        l_hit_i = min(float(np.min(eval_loss_mat[i])), l_wait_i)
+                        gap_i = max(0.0, l_wait_i - l_hit_i)
+                        cov_base = compute_regimen_coverage(base_pp_by_i[i], (ag,))
+                        cov_pos = compute_regimen_coverage(pos_pp_by_i[i], (ag,))
+                        l_neg_sum += float(b_neg_c[i]) * (l_hit_i + 0.55 * (1.0 - cov_base) * gap_i)
+                        l_pos_sum += float(b_pos_c[i]) * (l_hit_i + 0.55 * (1.0 - cov_pos) * gap_i)
+                    loss_ag_neg[a_idx] = l_neg_sum
+                    loss_ag_pos[a_idx] = l_pos_sum
+                best_ag_neg_idx = int(np.argmin(loss_ag_neg))
+                best_ag_pos_idx = int(np.argmin(loss_ag_pos))
+                if best_ag_pos_idx != best_ag_neg_idx:
+                    raw_amr_save = max(0.0, float(loss_ag_pos[best_ag_neg_idx] - loss_ag_pos[best_ag_pos_idx]))
+                    amr_scale = (0.35 * (1.0 - 0.5 * frac_unobs_vitals_t)) if is_deferring else (1.0 - 0.5 * p_unk_now)
+                    amr_gain = p_pos_c * raw_amr_save * amr_scale
+                    if not is_deferring and amr_gain > 1e-4:
+                        amr_override_act = ANTIMICROBIAL_AGENTS[agent_keys[best_ag_pos_idx]].parent_action_id
+
+        if span_rr >= 0.65:
+            best_ctx_pg = max(
+                eval_parent_groups,
+                key=lambda pg: max(float(rr_vec[i]) for i, d in enumerate(eval_dids) if cards[d].parent_group == pg),
+            )
+            ctx_branch = f"history_branch:context:{best_ctx_pg}"
+        else:
+            ctx_branch = "history_branch:context:amr_spectrum"
+
+        _append_history_probe(
+            ctx_id,
+            it_c.name_ja,
+            it_c.name_en,
+            p_pos_c,
+            b_pos_c,
+            b_neg_c,
+            ctx_branch,
+            extra_1step_gain=amr_gain,
+            override_pos_action=amr_override_act,
+        )
+
+    # (c) メタ問診 `"history_drug_exposure"`（服薬歴・新規薬剤/サプリメント曝露の問診）
+    has_stop_done = any(a.action_id == "stop_suspected_drug" for a in patient.actions)
+    exp_mask = np.asarray([1.0 if cards[d].driver_mode == "exposure" else 0.0 for d in eval_dids], dtype=np.float64)
+    if (
+        (not patient.exposures)
+        and (not has_stop_done)
+        and (not bool(getattr(patient, "exposure_inquired", False)))
+        and float(np.sum(exp_mask)) > 0.5
+    ):
+        mass_exp = float(np.sum(eval_b * exp_mask))
+        hep_drive = float(bar_u.get("hepatocyte_necrosis", 0.0) + bar_u.get("biliary_stasis", 0.0))
+        p_exp_pos = float(
+            np.clip(
+                0.85 * mass_exp + 0.04 + 0.10 * min(hep_drive, 1.5) * (mass_exp / max(mass_exp + 0.08, 1e-6)),
+                0.04,
+                0.78,
+            )
+        )
+        b_exp_pos = eval_b * np.where(exp_mask > 0.5, 1.0 / 0.35, 1.0)
+        b_exp_pos /= np.sum(b_exp_pos)
+        b_exp_neg = eval_b * np.where(exp_mask > 0.5, 0.10 / 0.35, 1.0)
+        b_exp_neg /= np.sum(b_exp_neg)
+
+        harm_stop = V6_ACTIONS["stop_suspected_drug"].harm_cost
+        stop_loss_col = np.empty(n_eval_d, dtype=np.float64)
+        for i, d in enumerate(eval_dids):
+            l_wait_d = float(eval_loss_mat[i, 0])
+            eff_st = cards[d].action_effects.get("stop_suspected_drug")
+            if eff_st is not None and eff_st.residual_drive < 0.999:
+                rel_f = eff_st.p_effective * (1.0 - eff_st.residual_drive)
+                stop_loss_col[i] = l_wait_d * (1.0 - 0.68 * rel_f) + harm_stop
+            else:
+                stop_loss_col[i] = l_wait_d + harm_stop
+
+        loss_stop_under_pos = float(b_exp_pos @ stop_loss_col)
+        ref_loss_under_pos = float((b_exp_pos @ eval_loss_mat)[0 if is_deferring else cur_eval_best_s])
+        exp_evidence_gain = max(
+            (
+                max(0.0, float(posterior.fits[d].log_bf_vs_unknown))
+                for d in eval_dids
+                if cards[d].driver_mode == "exposure" and d in posterior.fits
+            ),
+            default=0.0,
+        )
+        organ_injury_gate = float(np.clip(exp_evidence_gain / 1.25, 0.08, 1.0))
+        vital_gate_scale = 0.28 if (is_deferring and frac_unobs_vitals_t >= 0.50) else 1.0
+        unlock_stop_gain = (
+            p_exp_pos
+            * max(0.0, ref_loss_under_pos - loss_stop_under_pos)
+            * (1.0 - 0.5 * p_unk_now)
+            * organ_injury_gate
+            * vital_gate_scale
+        )
+        ja_exp, en_exp = META_HISTORY_PROBES["history_drug_exposure"]
+        _append_history_probe(
+            "history_drug_exposure",
+            ja_exp,
+            en_exp,
+            p_exp_pos,
+            b_exp_pos,
+            b_exp_neg,
+            "history_branch:stop_suspected_drug",
+            extra_1step_gain=unlock_stop_gain,
+            override_pos_action="stop_suspected_drug" if unlock_stop_gain > 1e-4 else None,
+            allow_1step_while_deferring=True,
+        )
+
+    # (d) メタ問診 `"history_symptom_onset"`（発症時期・症状経過速度の問診：急性発症 vs 亜急性/遷延粒子分割）
+    if getattr(patient, "reported_onset_h", None) is None and not bool(getattr(patient, "onset_inquired", False)):
+        p_acute_vec = np.empty(n_eval_d, dtype=np.float64)
+        mat_acute_1s = eval_loss_mat.copy()
+        mat_sub_1s = eval_loss_mat.copy()
+        earliest_exp_st = min((e.start_h for e in patient.exposures), default=None)
+
+        for i, d in enumerate(eval_dids):
+            card_d = cards[d]
+            fit_d = posterior.fits.get(d)
+            if fit_d is not None:
+                gw_d = np.exp(fit_d.log_post_grid)
+                gw_d /= np.sum(gw_d)
+                if card_d.driver_mode == "exposure":
+                    if earliest_exp_st is not None:
+                        dur_h = np.maximum(now_h - (earliest_exp_st + fit_d.grid.onset_h), 0.0)
+                    else:
+                        dur_h = np.maximum(now_h + np.abs(fit_d.grid.onset_h), 0.0)
+                else:
+                    dur_h = np.maximum(now_h - fit_d.grid.onset_h, 0.0)
+                p_ac_part = 1.0 / (1.0 + np.exp(np.clip((dur_h - 84.0) / 24.0, -40.0, 40.0)))
+                p_acute_vec[i] = float(np.clip(np.sum(gw_d * p_ac_part), 0.03, 0.97))
+
+                pl_d = decision.particle_loss_by_disease.get(d)
+                if pl_d is not None and pl_d.shape == (len(gw_d), n_s):
+                    w_ac = gw_d * p_ac_part
+                    s_ac = float(np.sum(w_ac))
+                    if s_ac > 1e-12:
+                        mat_acute_1s[i] = (w_ac / s_ac) @ pl_d
+                    w_sb = gw_d * (1.0 - p_ac_part)
+                    s_sb = float(np.sum(w_sb))
+                    if s_sb > 1e-12:
+                        mat_sub_1s[i] = (w_sb / s_sb) @ pl_d
+            else:
+                dur_mid = (
+                    card_d.onset_window_h.mid(log=True)
+                    if card_d.driver_mode == "exposure"
+                    else abs(card_d.onset_window_h.mid())
+                )
+                exp_arg = min(max((dur_mid - 84.0) / 36.0, -40.0), 40.0)
+                p_acute_vec[i] = float(np.clip(1.0 / (1.0 + math.exp(exp_arg)), 0.05, 0.95))
+
+        p_ac_tot = float(np.sum(eval_b * p_acute_vec))
+        p_sb_tot = 1.0 - p_ac_tot
+        if p_ac_tot > 1e-6 and p_sb_tot > 1e-6:
+            b_acute = (eval_b * p_acute_vec) / p_ac_tot
+            b_sub = (eval_b * (1.0 - p_acute_vec)) / p_sb_tot
+            ja_on, en_on = META_HISTORY_PROBES["history_symptom_onset"]
+            _append_history_probe(
+                "history_symptom_onset",
+                ja_on,
+                en_on,
+                p_ac_tot,
+                b_acute,
+                b_sub,
+                "history_branch:temporal_onset",
+                mat_pos_1step=mat_acute_1s,
+                mat_neg_1step=mat_sub_1s,
+            )
+
     # 主排序键：单检查边际 EVOI；当一次性开单组合面板 (top_k > 1) 时，采用次模贪心面板选择（Submodular Greedy Panel Selection）：
     # - 循環血圧・酸素化・換気・心拍・意識レベルの各ベッドサイドバイタルは互いに直交する生理不全軸を探査するため相互減衰させず、
-    # - 同一臓器・同一治療転換ブランチを重複探査する検査（例：複数の胸部画像所見）にのみ限界効用逓減 (0.42^n) を課す。
+    # - 同一臓器・同一治療転換ブランチを重複探査する客観検査には限界効用逓減 (0.42^n) を課し、
+    # - 口頭問診プローブ (`history_branch:*`) には混合パネル内で `0.35^n_same_branch * 0.65^n_total_hist` を課し、問診・バイタル・客観精査の均衡バンドルを創発させる。
     results.sort(key=lambda r: (-r.evoi, r.tau_tat_h, -r.p_action_flip, -r.info_gain_nats))
     if top_k <= 1 or len(results) <= 1:
         return results[:top_k]
@@ -2995,6 +3552,8 @@ def rank_next_tests_poker(
     cur_strat_id = "defer_for_rapid_workup" if is_deferring else strategies[cur_best_s].strategy_id
 
     def _submodular_branch_key(cand: TestEVOI) -> str:
+        if cand.item_id in history_branch_by_id:
+            return history_branch_by_id[cand.item_id]
         it_c = vocab.items.get(cand.item_id)
         if it_c is not None and it_c.category in ("vital", "neuro"):
             if cand.item_id in ("systolic_blood_pressure", "mean_arterial_pressure", "diastolic_blood_pressure"):
@@ -3008,6 +3567,7 @@ def rank_next_tests_poker(
     selected: list[TestEVOI] = []
     remaining = list(results)
     flip_branch_counts: dict[str, int] = {}
+    n_total_hist_selected = 0
 
     while remaining and len(selected) < top_k:
         best_idx = 0
@@ -3015,9 +3575,14 @@ def rank_next_tests_poker(
         for idx, cand in enumerate(remaining):
             branch_key = _submodular_branch_key(cand)
             n_prior = flip_branch_counts.get(branch_key, 0) if branch_key else 0
-            atten = (0.42 ** n_prior) if n_prior > 0 else 1.0
+            is_hist = cand.item_id in history_branch_by_id
+            if is_hist:
+                atten = (0.35 ** n_prior) * (1.0 if _history_only else (0.65 ** n_total_hist_selected))
+            else:
+                atten = (0.42 ** n_prior) if n_prior > 0 else 1.0
             marg_evoi = cand.evoi * atten
-            key = (round(marg_evoi, 6), round(cand.p_action_flip * atten, 6), cand.info_gain_nats, -cand.tau_tat_h)
+            ig_score = cand.info_gain_nats * atten if is_hist else cand.info_gain_nats
+            key = (round(marg_evoi, 6), round(cand.p_action_flip * atten, 6), round(ig_score, 6), -cand.tau_tat_h)
             if key > best_key:
                 best_key = key
                 best_idx = idx
@@ -3026,5 +3591,29 @@ def rank_next_tests_poker(
         fb = _submodular_branch_key(chosen)
         if fb:
             flip_branch_counts[fb] = flip_branch_counts.get(fb, 0) + 1
+        if chosen.item_id in history_branch_by_id:
+            n_total_hist_selected += 1
 
     return selected
+
+
+def rank_next_history_questions_poker(
+    cards: dict[str, DiseaseCard],
+    patient: V6Patient,
+    posterior: PosteriorSummary,
+    decision: PokerDecisionReport,
+    vocab: Vocab | None = None,
+    top_k: int = 5,
+) -> list[TestEVOI]:
+    """統一 POMDP エンジン（1-step 出牌転換 + 2-step 精査ルーティング Bellman EVOI + Sensorium Filter）を用い、
+    次に聴取すべき口頭問診プローブ（`symptom`, `context`, `history_drug_exposure`, `history_symptom_onset`）の上位 `top_k` 件を返す。
+    """
+    return rank_next_tests_poker(
+        cards,
+        patient,
+        posterior,
+        decision,
+        vocab=vocab,
+        top_k=top_k,
+        _history_only=True,
+    )

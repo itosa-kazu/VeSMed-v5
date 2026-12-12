@@ -170,6 +170,35 @@ def _validate_pathogen_distribution(raw_pdist: Any, where: str) -> dict[str, flo
     return parsed
 
 
+def _validate_context_priors(
+    raw_cp: Any,
+    where: str,
+    vocab: Vocab | None = None,
+) -> dict[str, float]:
+    """Validate optional upstream host/device/exposure `context_priors` dict (keys in `category == 'context'`, values finite floats in `[0.20, 10.0]`)."""
+    if raw_cp is None:
+        return {}
+    if not isinstance(raw_cp, dict):
+        raise ValueError(f"{where}: context_priors must be a JSON object/dict, got {type(raw_cp).__name__}")
+    parsed: dict[str, float] = {}
+    for k, v in raw_cp.items():
+        ks = str(k)
+        if vocab is not None:
+            if ks not in vocab.items:
+                raise ValueError(f"{where}: unknown context item {ks!r} not in vocab")
+            if vocab.items[ks].category != "context":
+                raise ValueError(
+                    f"{where}: item {ks!r} has category {vocab.items[ks].category!r}, expected 'context'"
+                )
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"{where}: multiplier for {ks!r} must be a finite float in [0.20, 10.0], got {v!r}")
+        fv = float(v)
+        if not math.isfinite(fv) or not (0.20 <= fv <= 10.0):
+            raise ValueError(f"{where}: multiplier for {ks!r} must be in [0.20, 10.0], got {v!r}")
+        parsed[ks] = fv
+    return parsed
+
+
 @dataclass(frozen=True)
 class ActionSpec:
     action_id: str
@@ -411,6 +440,7 @@ class DiseaseCard:
     unaffected: frozenset[str] = field(default_factory=frozenset)
     mechanism_summary: str = ""
     pathogen_distribution: dict[str, float] = field(default_factory=dict)
+    context_priors: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.mechanism_box is None:
@@ -422,6 +452,14 @@ class DiseaseCard:
             self.pathogen_distribution, f"{self.disease_id}.pathogen_distribution"
         )
         object.__setattr__(self, "pathogen_distribution", validated_pdist)
+        validated_cp = _validate_context_priors(
+            self.context_priors, f"{self.disease_id}.context_priors"
+        )
+        object.__setattr__(self, "context_priors", validated_cp)
+
+    def context_prior_multiplier(self, item_id: str) -> float:
+        """上流宿主背景・デバイス・曝露コンテキスト (Upstream host/device/exposure context) に対する事前オッズ倍率 RR を返す（未指定時は中立 1.0）。"""
+        return float(self.context_priors.get(item_id, 1.0))
 
     def active_bathtub_items(self) -> frozenset[str]:
         """根据这张疾病卡神经网络盒激活的上游通道，自动推导哪些器官浴缸项受该病影响。"""
@@ -562,6 +600,9 @@ def load_disease_card(path: str | Path, vocab: Vocab) -> DiseaseCard:
     pathogen_distribution = _validate_pathogen_distribution(
         raw.get("pathogen_distribution"), f"{disease_id}.pathogen_distribution"
     )
+    context_priors = _validate_context_priors(
+        raw.get("context_priors"), f"{disease_id}.context_priors", vocab=vocab
+    )
 
     v_ext_ids = set()
     if ORDERABLE_ASSAYS_PATH.exists():
@@ -631,6 +672,7 @@ def load_disease_card(path: str | Path, vocab: Vocab) -> DiseaseCard:
         unaffected=frozenset(unaffected_raw - set(BATHTUB_SPECS.keys())),
         mechanism_summary=str(raw.get("mechanism_summary", "")),
         pathogen_distribution=pathogen_distribution,
+        context_priors=context_priors,
     )
 
 
@@ -681,8 +723,18 @@ class V6Patient:
     now_h: float | None = None
     unmapped: tuple[tuple[str, Any, float], ...] = ()
     age_years: float | None = None
+    reported_onset_h: float | None = None
+    onset_inquired: bool = False
+    exposure_inquired: bool = False
 
     def __post_init__(self) -> None:
+        if self.reported_onset_h is not None:
+            ro_f = float(self.reported_onset_h)
+            if not math.isfinite(ro_f):
+                raise ValueError(f"reported_onset_h must be finite, got {self.reported_onset_h!r}")
+            object.__setattr__(self, "reported_onset_h", ro_f)
+        object.__setattr__(self, "onset_inquired", bool(self.onset_inquired))
+        object.__setattr__(self, "exposure_inquired", bool(self.exposure_inquired))
         has_ctx_obs = bool(
             self.observations
             and any(
@@ -744,6 +796,11 @@ class V6Patient:
             for e in self.exposures
             if e.start_h <= cutoff_h + 1e-9
         )
+        ro_trunc = (
+            self.reported_onset_h
+            if (self.reported_onset_h is not None and self.reported_onset_h <= cutoff_h + 1e-9)
+            else None
+        )
         return V6Patient(
             case_id=self.case_id,
             observations=obs,
@@ -753,6 +810,9 @@ class V6Patient:
             now_h=cutoff_h,
             unmapped=tuple(u for u in self.unmapped if u[2] <= cutoff_h + 1e-9),
             age_years=self.age_years,
+            reported_onset_h=ro_trunc,
+            onset_inquired=self.onset_inquired,
+            exposure_inquired=self.exposure_inquired,
         )
 
 
@@ -1071,6 +1131,22 @@ def load_patient_from_case_json(
         raw_modifiers=raw.get("modifiers") if isinstance(raw.get("modifiers"), dict) else None,
         raw_case=raw,
     )
+    raw_so = raw.get("symptom_onset_day")
+    reported_onset_h: float | None = None
+    onset_inquired = False
+    if isinstance(raw_so, (int, float)) and not isinstance(raw_so, bool) and math.isfinite(float(raw_so)):
+        ro_h = float(raw_so) * 24.0
+        non_neg_obs_ts = [o.t_h for o in v6_obs if o.t_h >= -1e-9]
+        first_non_neg_obs_h = (
+            min(non_neg_obs_ts)
+            if non_neg_obs_ts
+            else (min(o.t_h for o in v6_obs) if v6_obs else 0.0)
+        )
+        if ro_h <= first_non_neg_obs_h + 1e-6:
+            reported_onset_h = ro_h
+            onset_inquired = True
+    exposure_inquired = bool(v6_exps)
+
     pat = V6Patient(
         case_id=legacy.case_id,
         observations=tuple(v6_obs),
@@ -1080,6 +1156,9 @@ def load_patient_from_case_json(
         now_h=float(legacy.now()) * 24.0,
         unmapped=v6_unmapped,
         age_years=derived_mods.age_years,
+        reported_onset_h=reported_onset_h,
+        onset_inquired=onset_inquired,
+        exposure_inquired=exposure_inquired,
     )
     if cutoff_day is not None:
         return pat.truncated(float(cutoff_day) * 24.0)

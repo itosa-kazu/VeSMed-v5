@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -373,27 +373,47 @@ def routine_culturable_fraction(pathogen_dist: dict[str, float] | None) -> float
     return float(sum(max(float(v), 0.0) for g, v in pathogen_dist.items() if g != "atypical_intracellular"))
 
 
+_RESISTANCE_CONTEXT_KEYS: frozenset[str] = frozenset((
+    "recent_antibiotic_exposure",
+    "indwelling_urinary_catheter_present",
+    "recent_surgery_instrumentation",
+    "central_venous_catheter_present",
+    "immunosuppression",
+    "solid_organ_transplant",
+))
+
+
 def infer_pathogen_posterior(
     pathogen_prior: dict[str, float],
     observations: Sequence[Any],
     failed_agent_ids: Sequence[str] = (),
     pan_susceptible_isolated: bool = False,
+    context_flags: Mapping[str, float] | None = None,
 ) -> dict[str, float]:
-    """解剖学的起炎菌事前分布 `pathogen_prior` を、迅速抗原・グラム陰性菌血症・先行薬48h治療不応・感受性確定でベイズ更新する。"""
+    """解剖学的起炎菌事前分布 `pathogen_prior` を、宿主デバイス・抗菌薬曝露背景 (`context_flags`)・迅速抗原・グラム陰性菌血症・先行薬48h治療不応・感受性確定でベイズ更新する。"""
     if not pathogen_prior:
         return {}
     prior_total = sum(max(float(v), 0.0) for v in pathogen_prior.values())
     if prior_total <= 1e-12:
         return {}
 
-    w: dict[str, float] = {m: max(float(pathogen_prior.get(m, 0.0)), 0.0) / prior_total for m in MICROBE_GROUP_IDS}
+    p_anat: dict[str, float] = {m: max(float(pathogen_prior.get(m, 0.0)), 0.0) / prior_total for m in MICROBE_GROUP_IDS}
+    w: dict[str, float] = dict(p_anat)
 
-    # 同一検査の複数記録を統合（陽性が1つでもあれば陽性）
+    # 同一検査の複数記録および観測列内の宿主コンテキスト項目を統合
     assay_polarity: dict[str, float] = {}
+    eff_ctx: dict[str, float] = {}
     for obs in observations:
         iid = getattr(obs, "item_id", "")
         val = getattr(obs, "value", None)
-        if val is None or iid not in (
+        if val is None:
+            continue
+        if iid in _RESISTANCE_CONTEXT_KEYS:
+            pol_c = 1.0 if float(val) >= 0.5 else 0.0
+            prev_c = eff_ctx.get(iid)
+            eff_ctx[iid] = max(prev_c, pol_c) if prev_c is not None else pol_c
+            continue
+        if iid not in (
             "pneumococcal_rapid_antigen",
             "legionella_urinary_antigen",
             "gram_negative_bacteremia",
@@ -403,6 +423,38 @@ def infer_pathogen_posterior(
         pol = 1.0 if float(val) >= 0.5 else 0.0
         prev = assay_polarity.get(iid)
         assay_polarity[iid] = max(prev, pol) if prev is not None else pol
+
+    if context_flags is not None:
+        for ck, cv in context_flags.items():
+            cks = str(ck)
+            if cks in _RESISTANCE_CONTEXT_KEYS and cv is not None:
+                eff_ctx[cks] = float(cv)
+
+    # 0. 上流宿主・デバイス・先行抗菌薬曝露履歴による耐性菌スペクトラム事前ドリフト（解剖学的存在確率 p > 0.005 の菌群のみ）
+    if eff_ctx.get("recent_antibiotic_exposure", 0.0) >= 0.5:
+        # 最近の抗菌薬使用 / Recent antibiotic exposure -> ESBL/AmpC産生耐性腸内細菌目・緑膿菌等ブドウ糖非発酵菌・腸球菌へ 1.85x シフト
+        for m in ("enteric_gnr_esbl_ampc", "nonfermenter_pseudomonas", "enterococcus_faecalis"):
+            if p_anat[m] > 0.005:
+                w[m] *= 1.85
+
+    if (
+        eff_ctx.get("indwelling_urinary_catheter_present", 0.0) >= 0.5
+        or eff_ctx.get("recent_surgery_instrumentation", 0.0) >= 0.5
+        or eff_ctx.get("central_venous_catheter_present", 0.0) >= 0.5
+    ):
+        # 尿道カテーテル留置 / 最近の手術・器具操作 / 中心静脈カテーテル留置 -> 緑膿菌・腸球菌・ESBL/AmpC へ 1.65x シフト
+        for m in ("nonfermenter_pseudomonas", "enterococcus_faecalis", "enteric_gnr_esbl_ampc"):
+            if p_anat[m] > 0.005:
+                w[m] *= 1.65
+
+    if (
+        eff_ctx.get("immunosuppression", 0.0) >= 0.5
+        or eff_ctx.get("solid_organ_transplant", 0.0) >= 0.5
+    ):
+        # 免疫抑制状態 / 固形臓器移植後 -> 緑膿菌・非定型細胞内病原体・ESBL/AmpC へ 1.45x シフト
+        for m in ("nonfermenter_pseudomonas", "atypical_intracellular", "enteric_gnr_esbl_ampc"):
+            if p_anat[m] > 0.005:
+                w[m] *= 1.45
 
     # 1. 尿中肺炎球菌抗原・喀痰双球菌 / Pneumococcal rapid antigen
     if "pneumococcal_rapid_antigen" in assay_polarity:
