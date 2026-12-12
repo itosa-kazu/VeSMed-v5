@@ -1,251 +1,80 @@
-# VeSMed 动态临床状态架构研究
+# VeSMed：显式临床机制生成器与开放世界诊断/决策研究（2026-12 更新）
 
-这个仓库回答的不是“该用向量还是知识图谱”，而是更基础的问题：
+> 历史文档说明：仓库首页原 2026-07《动态临床状态架构研究（`K0`）》已完整归档至 [`docs/README_2026-07_k0_study.md`](docs/README_2026-07_k0_study.md)（该线于 2026-07-14 自判未过 bridge 门禁并封存，当前主线不再使用）。项目级协作与医学术语规范以 [`AGENTS.md`](AGENTS.md) 为准。
 
-> 当病历事实异步到达、观察会被治疗掩盖、证据会冲突或撤回、患者状态不可直接观测、诊断与干预又需要不同数学时，哪些语义必须永远固定，哪些内容应该允许持续扩展？
+## 1. 这个项目在做什么
 
-## 结论先行
+把 LLM 里隐式的医学知识，在**只给病名（English + 日本語）、不喂病例**的前提下，蒸馏成显式的、可按小时运行、可反问、可被观测数据划掉的生理机制模型：
 
-本研究操作性去重并调查了 **13 个候选家族**，实现了 **3 个原子原型**（TEL、dynamic causal/state、typed rewrite/open），另实现 K0 kernel 与 public-model subkernel 两个判别仪器，并在 58 个机器 workload 上运行。结论是：**没有一个原子候选足以单独成为完整固定核心；2026-07-14 的 bridge 反证又使固定核心选择重新开放，目前没有通过全部声明门禁的赢家。**
+- **倒着问（诊断与校准拒答）**：哪个候选疾病、起病时间与严重度怎么填，才能解释病人的纵向化验与体征轨迹？如果名单里的病都解释不了，必须诚实输出 **`expand_list`（都不像，需扩大鉴别名单）**——只划掉，不强行加冕。
+- **顺着问（72h 治疗沙盘）**：从当前后验信念（含未排除的竞争假设）出发，往后推演 72 小时生理负荷，比较「现在出手 vs 先等一项快速检查 vs 暂不盲打侵入性操作」的期望损失。
+- **选下一步（主动問診与检查 EVOI）**：按周转时间（`TAT`）、创伤/获取成本与决策翻转收益（2-Step Bellman EVOI），挑出下一句最值得追问的病史或下一项最能翻盘的床旁检查。
 
-2026-07-13 的 pre-bridge 最强研究基线是一个小的可信控制面 `K0`，加上语义分家的能力子内核：
+**为什么不跟 LLM 抢「常见单病排第一」？**  
+在 2026-09-29 的预注册盲测（[`research/blind_vs_llm/RESULTS.md`](research/blind_vs_llm/RESULTS.md)）中，当真答案在名单内时，直接问 LLM 排第一已达 `8/10`；但**把真答案从名单里拿掉后，直接问 LLM 有 `5/10`（一半）仍硬挑了一个错病**。生成器的目标只聚焦在直接问 LLM 做不稳的四件事：**校准的扩名单（`expand_list`）、近邻疾病的纵向轨迹区分、72h 顺推模拟、选下一句问诊/下一项检查**。
 
-```text
-K0：ledger port / identity / cut / query / result / invariant 合同（不另存事实）
-└── 完整参考联邦
-    ├── 唯一 TEL/TMS evidence authority：事实、来源、撤回、重放
-    ├── state/dynamics：隐藏状态、过滤、平滑、预测
-    ├── causal：conditioning、do、同患者反事实
-    └── typed rewrite/open safety：动作生命周期、可达性、组件连接
-```
+---
 
-该基线不规定唯一 `PatientState`，也不与 TEL 各保存一套事实。它要求对象角色、identity/scope、ledger port、多角色时间与 cut、证据 witness 合同、封闭查询、正交失败和不可绕过的不变量；TEL/TMS 是该参考 profile 中唯一的权威 evidence store。这些要求仍保留，但 `K0 + 当前 bridge` 不再是已冻结赢家。
+## 2. 仓库现状与四代演进地图
 
-完整 profile 要求上述四组子内核能力齐备。受限用途可以降级，但必须显式：缺 state/dynamics 时 filter/smooth/forecast 为 `unsupported`；缺 causal 时 `do`/counterfactual 为 `unsupported`；缺 rewrite/open 时不得声称 action effect、reachability、组合或相应 safety 已执行；缺 evidence authority 时只可离线验证合同，不构成临床事实运行时。
+| 目录 / 模块 | 时间 | 当前定位 | 一句话说明 |
+| :--- | :--- | :--- | :--- |
+| **[`v6/`](v6/README.md)**、`tests/v6/` | 2026-12 | **当前活跃主线** | 10 张盲蒸疾病权重卡 + 4 个共用器官生理网络 + 27 个文献锁死半衰期浴缸 + 开放世界 `U_open` + `R_CC → R0 → R1..R5` 双钟动态问诊/检查博弈 |
+| **[`experiments/crp_greybox/`](experiments/crp_greybox/README.md)** | 2026-11 | **待开封关键实验** | 单指标 `CRP / C-reactive protein` 三臂对照（`Arm A` AI 手写可读控制点 vs `Arm B` 梯度拟合 UDE vs `Arm C` 旧 V5 折线）；练习集与代码已冻结，**25 例外部保留集待一次性开封裁决** |
+| **[`vocab/core_vocab.json`](vocab/core_vocab.json)** | 2026-10 | **冻结词表基础设施** | 封闭词表 `v0.1`（277 项核心词条 + 单位换算 + 别名；V6 另挂 [`v6/orderable_assays.json`](v6/orderable_assays.json) 4 项迅速抗原/血清学）与「答全卷 + 有界意外」报名表合同 |
+| **[`stories/`](stories/STORY_CN.md)**、`engine/` | 2026-10 | **封存曲线基线** | 19 个感染与肝胆故事的显式参数曲线生成器与校准常数扫描（[`stories/RESULTS_2026-10-18.md`](stories/RESULTS_2026-10-18.md)、[`stories/RESULTS_2026-10-19_infection.md`](stories/RESULTS_2026-10-19_infection.md)） |
+| **[`v6/blind_cases/`](v6/blind_cases/)**、`research/*/cases/`、`distillations/cases/` | 2026-08 ~ 12 | **真实文献病例资产** | 来自 PMC / Europe PMC 开放获取文献的按天结构化真实临床病例（含原文 `source_text_value` 与 CC 许可记录；其中 `v6/blind_cases/` 38 例带分步揭晓信封：30 例商用友好许可、8 例 `NC` 非商用许可） |
+| `prototype/`、`ARCHITECTURE.md`、`FORMAL_SPEC.md` 等 | 2026-07 | **历史封存（已证伪重开）** | `K0` 动态临床状态控制面研究；2026-07-14 双实现 bridge holdout 裁决为 `HYPOTHESIS_FAIL + HARNESS_INCOMPLETE`，主线未采用（见 [`docs/README_2026-07_k0_study.md`](docs/README_2026-07_k0_study.md)） |
+| `v5_joint_sde_case_test.py`、`distillations/v5_*.json` | 2026-05 ~ 07 | **旧版封存遗产** | 旧 184 病图谱；2026-09 盲测证明其 94.5% 来自轴名方言共演化，新病例覆盖率仅 38%，已废止「未列项 = 正常扣 74 对数单位」几何 |
 
-bridge 运行前更准确的称呼是：
+---
 
-> **在 2026-07-13 的 T/E 面板范围内，最有支持的研究基线是“类型化可信控制面 + 显式异构能力子内核”的受控联邦；2026-07-14 后该选择已重开。**
+## 3. 当前主线（`v6/`）怎么工作
 
-这不是数学全局最优证明，也不是临床准确性或产品安全认证。
+当前冻结版本（`commit 093deb9`，覆盖肝胆道与感染两大家族 **10 张疾病卡**：`急性胆管炎 / Acute cholangitis [acute_cholangitis]`、`急性胆嚢炎 / Acute cholecystitis [acute_cholecystitis]`、`肝外胆道閉塞 / Extrahepatic biliary obstruction [biliary_obstruction]`、`肝細胞障害型薬物性肝障害 / Hepatocellular DILI [dili_hepatocellular]`、`胆汁うっ滞型薬物性肝障害 / Cholestatic DILI [dili_cholestatic]`、`細菌性肺炎 / Bacterial pneumonia [bacterial_pneumonia]`、`レジオネラ肺炎 / Legionella pneumonia [legionella_pneumonia]`、`ウイルス性肺炎 / Viral pneumonia [viral_pneumonia]`、`急性腎盂腎炎 / Acute pyelonephritis [acute_pyelonephritis]`、`閉塞性腎盂腎炎 / Obstructive pyelonephritis [obstructive_pyelonephritis]`）由三层组成：
 
-### 2026-07-14 bridge holdout 更新
+1. **上游疾病卡（[`v6/cards/*.json`](v6/cards/)）**：
+   - 每张卡仅凭英日病名盲蒸：包含 `context_priors`（14 项宿主背景相对先验乘子，只在卡组内部重分配先验、不虚增开放世界 `log BF`）、`mechanism_box`（3 层 ReLU MLP，5 维病程输入 $\to$ 6 条共用生理驱动通道，10 卡共 `2,283` 个权重参数）、`action_effects`（治疗压制病灶的残余比例与延迟）、`pathogen_distribution`（8 菌群解剖先验）以及对全部非浴缸词表项的 `focal_readouts` / `unaffected` 答全卷声明。
+2. **中游共用人体生理层（[`v6/weights/organ_faucets.json`](v6/weights/organ_faucets.json) + [`v6/physiology.py`](v6/physiology.py)）**：
+   - 所有在库病、双病并发（通道相加）与名单外未知病 `__unknown__`（`U_open`）共用同一套器官层：4 个器官 ReLU 网络（`shock_domino` 67 参数、`inflammation_marrow` 1,705 参数、`hepatobiliary` 485 参数、`cardiorespiratory_renal` 861 参数，合计 `3,118` 个参数，经 `U1–U10` 网格边界校验）把 6 条上游通道（`il6_push`、`ifna_brake`、`hepatocyte_necrosis`、`biliary_stasis`、`alveolar_shunt`、`direct_shock`）与宿主修饰（年龄退热钝化、`肝硬変 / Cirrhosis`、`慢性腎臓病 / CKD`、`トシリズマブ / Tocilizumab`、`解熱鎮痛薬 / Antipyretics`）映射为 **27 项连续化验与生命体征的目标流速**，再经锁死文献半衰期浴缸（如 `体温 / Body temperature` 4h、`白血球数 / WBC` 8h、`AST / Aspartate aminotransferase` 17h、`CRP / C-reactive protein` 19h+6h 延迟、`ALT / Alanine aminotransferase` 47h、`ALP / Alkaline phosphatase` 120h）做精确指数积分。
+3. **下游开放世界推断与双钟打牌层（[`v6/inference.py`](v6/inference.py) + [`v6/open_world.py`](v6/open_world.py) + [`v6/poker_decision.py`](v6/poker_decision.py)）**：
+   - 有界意外似然（二值项夹在 `[0.05, 0.95]`，连续项带宽尾混合），输出 `identified / split / expand_list`；
+   - 按 `抗菌薬 / Antimicrobials` 对 8 大菌群客观活性谱（[`v6/microbiology.py`](v6/microbiology.py)，无 `first_line` 标签）与侵入性操作创伤代价顺推 72h 期望损失，并以二阶贝尔曼 EVOI 驱动 `R_CC`（单主诉主动 `問診 / Medical history taking`）$\to$ `R0`（初诊分诊）$\to$ `R1..R5` 逐步开单决策。
 
-后续冻结双实现 bridge 运行没有巩固上述选择，而是产生了两个同时成立的裁决：
+---
 
-- **`HYPOTHESIS_FAIL`（冻结 A/B 实现层）**：A/B 都没有通过非补偿 bridge 门禁；
-- **`HARNESS_INCOMPLETE`（sealed 41-case corpus 层）**：H01–H30 是原预注册集，H31–H41 是源码封存后、执行前加入的静态审计 addendum；冻结 corpus 并非 41 个完整可执行 hidden fixture。
-
-因此 K0 的 root/scope/time/cut/version/query/result 等要求仍保留，但“当前 bridge 已证明稳定”的固定核心选择已撤回，Checkpoint 3/7 重开。不能把 public 数值 panel 的成功、post-seal probe 或 synthetic mutation judge 写成完整 hidden holdout 通过。详见 [`results/bridge-holdout/REPORT.md`](results/bridge-holdout/REPORT.md)。
-
-## 为什么不能只用一个向量或一张图
-
-至少有三种不能混为一谈的“状态”：
-
-1. **真实患者状态**：现实中存在但通常不可直接观测的生理路径；
-2. **系统信念**：某个证据/模型版本下的 posterior、轨迹或诊断假说；
-3. **权威记录**：真正收到的观察、陈述、动作、来源、更正和撤回。
-
-向量、图或 posterior 都可成为有用计算视图，但通常不能同时无损回答：
-
-- 这条结论来自哪一次测量？
-- 当时医生有资格看到什么？
-- 删除错误来源后哪些推断应失效？
-- 正常血压是在升压药下还是自然状态？
-- `P(Y|T)`、`P(Y|do(T))` 和这个患者的替代历史为何不同？
-- 求解器没有收敛、模型不覆盖和证据不足分别意味着什么？
-
-因此，本研究没有用一个“万能图节点”或 `payload:any` 假装统一。
-
-## 10 分钟演示
-
-要求：Python 3.11+；核心演示只使用标准库。
+## 4. 常用命令入口
 
 ```powershell
-python -m prototype.demo
+# 1. V6 全量单元测试（59 项：U1-U10 生理约束、药理谱、分诊、主动問診与感知滤波）
+python -m unittest discover -s tests/v6 -v
+
+# 2. V6 10 张疾病卡合成互认与删真父组零假加冕自检
+python -m v6.selfcheck
+
+# 3. V6 63 例历史真实文献病例静态评测（含 33 例名单外拒答检验）
+python -m v6.evaluate_slice
+
+# 4. V6 动态双钟迷雾打牌回放（单病例 / 批量）
+python -m v6.rolling_horizon v6/blind_cases/WAVE6A_BILIARY_PAIN_JAUNDICE_PMC13696259.json --true-leaf acute_cholangitis --true-parent biliary_disease
+python -u -m v6.evaluate_rolling
+
+# 5. 封闭词表校验与病例覆盖率报告
+python vocab/vocab.py --coverage
 ```
 
-演示会输出三段 JSON：
+---
 
-1. 一条带时间和来源的体温记录，生成 evidence、rewrite、causal-state 三种不同坐标及各自血缘；
-2. 注册一个新医学规则模块，不修改 K0 源码；
-3. DBN 无法回答同患者反事实时明确返回 `unsupported`，而不是把 forecast 冒充 counterfactual。
+## 5. 当前诚实边界与待决门禁（2026-12-12 审校定调）
 
-## 完整自动测试
+**本项目目前是研究原型，尚未证明在真实临床分布上优于直接询问前沿 LLM，更不可用于临床诊疗决策。** 当前已知硬边界与下一步优先门禁如下：
 
-需要 `pytest`：
-
-```powershell
-python -m pytest -q
-```
-
-仓库通过 `pytest.ini` 只收集 `tests/test_*.py`。2026-07-14 的当前全量 QA 结果为 **`135 passed, 7 subtests passed`**；bridge 专项为 **`16 passed`**。旧 `v5_*_test.py` 是历史研究脚本，依赖可选 SciPy，不属于 K0 自动测试。
-
-## 运行统一架构面板
-
-### Decision-grade 全面板
-
-候选比较证据必须由默认隔离、不可覆盖、带环境与哈希的实验入口生成；`run-id` 必须唯一：
-
-```powershell
-python -m prototype.experiment --run-id my-unique-panel-run
-```
-
-该命令运行 3 个原子候选的 Native/Companion，以及 kernel/model 两个 Native instrument，共 8 个 panel × 58 workloads。单候选复查可用：
-
-```powershell
-python -m prototype.isolated_benchmark --candidate tel --panel all
-python -m prototype.isolated_benchmark --candidate causal --panel all
-python -m prototype.isolated_benchmark --candidate rewrite --panel all
-python -m prototype.isolated_benchmark --candidate kernel --panel all
-python -m prototype.isolated_benchmark --candidate model --panel all
-```
-
-`python -m prototype.benchmark ...` 是同进程开发诊断命令，**不能**产出候选比较证据。
-
-### 冻结 v3 结果
-
-pre-bridge 的 decision-grade panel 位于 [`results/20260713T120910Z-panel-v3/`](results/20260713T120910Z-panel-v3/)；当前选择还必须同时读取 [`results/bridge-holdout/REPORT.md`](results/bridge-holdout/REPORT.md) 的反证：
-
-| 面板 | PASS | HONEST_UNSUPPORTED | FAIL |
-|---|---:|---:|---:|
-| TEL Native / Companion | 36 / 36 | 20 / 20 | 2 / 2 |
-| causal/state Native / Companion | 3 / 3 | 53 / 53 | 2 / 2 |
-| rewrite/open Native / Companion | 31 / 31 | 23 / 23 | 4 / 4 |
-| K0 kernel instrument Native | 36 | 20 | 2 |
-| public-model instrument Native | 13 | 44 | 1 |
-
-不能把这张表当排行榜：不同候选面对的原生适用项不同；`HONEST_UNSUPPORTED` 只证明边界诚实，不代表能力完成；kernel/model 是判别仪器，PASS 不能反记给任一原子家族。
-
-### 为什么 v1/v2 不能承担最终裁决
-
-- [`results/20260713T200000Z-panel-v1/`](results/20260713T200000Z-panel-v1/)：红队前同进程诊断基线；oracle 隔离、semantic eligibility、轨迹覆盖、rebuild 与部分 fixture 区分力不足。
-- [`results/20260713T115159Z-panel-v2/`](results/20260713T115159Z-panel-v2/)：已有 fresh `python -I -S` 和 stdin-only candidate view，但 pure-Python 候选仍可探测更广文件系统/外部路径；只作过渡诊断。
-- **v3**：增加 CPython audit hook、最小读 allowlist，阻断 subprocess、network、native loader，并记录 candidate/workload/oracle/benchmark hash 与环境。
-
-v3 是针对**已审计 pure-Python 候选**的 Python-level confinement，**不是 OS sandbox**。它不覆盖恶意 native code、解释器漏洞或操作系统侧信道；若候选来自不可信第三方，应改用独立 OS/container/VM 再复现。
-
-## 目录导览
-
-### 先读这五份
-
-| 文件 | 内容 |
-|---|---|
-| [`FIRST_PRINCIPLES.md`](FIRST_PRINCIPLES.md) | 不依赖数学背景的问题推导 |
-| [`REQUIREMENTS.md`](REQUIREMENTS.md) | HARD/SOFT 要求、反目标和反例 |
-| [`DECISION.md`](DECISION.md) | 当前重开裁决、历史 Pareto、反对意见和再冻结条件 |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | K0 研究基线的可读目标合同和两张一页图 |
-| [`FORMAL_SPEC.md`](FORMAL_SPEC.md) | 待重证控制面基线的类型、操作、时间、proof、query、Outcome 与不变量 |
-
-### 研究证据
-
-| 文件 | 内容 |
-|---|---|
-| [`SOURCES.md`](SOURCES.md) | 第一手论文/规范/官方文档，以及每项实际支持和不支持什么 |
-| [`CANDIDATES.md`](CANDIDATES.md) | 本研究操作性去重的 13 个家族统一问卷比较 |
-| [`RESEARCH_LOG.md`](RESEARCH_LOG.md) | 搜索路径、路线改变与反证 |
-| [`THREATS_TO_VALIDITY.md`](THREATS_TO_VALIDITY.md) | 偏差、证据不足、医学安全边界 |
-| [`research_notes/`](research_notes/) | 分领域长版调查和旧 V5 运行审计 |
-
-### 可执行部分
-
-| 路径 | 内容 |
-|---|---|
-| [`prototype/contract.py`](prototype/contract.py) | 统一 Candidate API、artifact/query/result 类型 |
-| [`prototype/ir.py`](prototype/ir.py) | 无 callback 的封闭表达式 IR |
-| [`prototype/candidates/temporal_ledger.py`](prototype/candidates/temporal_ledger.py) | TEL 原型 |
-| [`prototype/candidates/causal_state.py`](prototype/candidates/causal_state.py) | finite DBN + finite SCM 原型 |
-| [`prototype/candidates/rewrite_open.py`](prototype/candidates/rewrite_open.py) | typed rewrite/open-machine 原型 |
-| [`prototype/kernel.py`](prototype/kernel.py) | K0 编排、显式路由和 evidence→model bridge |
-| [`prototype/model_subkernel.py`](prototype/model_subkernel.py) | E01–E08 的封闭公共实验模型解释器 |
-| [`prototype/bridge_holdout/`](prototype/bridge_holdout/) | 已冻结、源码互异且无跨 import 的 A/B bridge 与 A/B public-panel 实现；作为反证证据保留，不是独立团队复现或合规赢家 |
-| [`prototype/benchmark.py`](prototype/benchmark.py) | candidate-view/oracle-view runner |
-| [`prototype/isolated_benchmark.py`](prototype/isolated_benchmark.py), [`prototype/isolated_worker.py`](prototype/isolated_worker.py) | fresh `python -I -S` oracle-free candidate 边界 |
-| [`prototype/experiment.py`](prototype/experiment.py) | 默认隔离、不可覆盖、原子发布的全量运行记录 |
-| [`prototype/metrics.py`](prototype/metrics.py), [`results/metrics-final.json`](results/metrics-final.json) | 原语/LOC/分支/test-dispatch 下界与最终指标快照 |
-| [`results/metrics-final-vs-current.json`](results/metrics-final-vs-current.json) | 基线与最终快照的 core/harness/extension 分组比较；基线含前三个扩展，最终新增 test-method 扩展 |
-| [`tests/workloads/`](tests/workloads/) | T01–T50 与 E01–E08 独立 JSON |
-| [`tests/bridge_holdout/`](tests/bridge_holdout/) | preregistration、sealed corpus、executability audit、A/B runner 与 deterministic redteam probes |
-| [`results/bridge-holdout/`](results/bridge-holdout/) | hash 绑定的 A/B 运行、redteam、机器摘要与最终裁决 |
-| [`examples/`](examples/) | 三个演示的输入、输出和解释 |
-| [`examples/extensions/`](examples/extensions/) | 新疾病/干预/任务投影/检查方法的内容扩展包 |
-
-## 扩展与机械指标
-
-四个 checked-in 扩展包均通过正常的封闭 typed module 注册，不使用 callback、字符串求值或 extension-id 分支：
-
-| 扩展 | 执行能力 | 性质 |
-|---|---|---|
-| [`disease_acute_kidney_injury_architecture_toy.json`](examples/extensions/disease_acute_kidney_injury_architecture_toy.json) | finite dynamic module/filter | 新疾病/机制架构 toy，不是临床校准 |
-| [`intervention_norepinephrine_architecture_toy.json`](examples/extensions/intervention_norepinephrine_architecture_toy.json) | finite SCM population `do` | 新药物/干预架构 toy，不证明疗效 |
-| [`task_projection_renal_safety_review.json`](examples/extensions/task_projection_renal_safety_review.json) | TEL read-only task projection | 新任务/检查安全视图 |
-| [`test_method_cystatin_c_architecture_toy.json`](examples/extensions/test_method_cystatin_c_architecture_toy.json) | TEL closed derivation rule | 新检查方法架构 toy；仅匹配指定 assay 并保留 value/unit/root |
-
-`tests/test_extensions.py` 验证注册、执行、旧结果稳定和 extension ID 无 runtime 专属分支。最终 metrics 快照报告：
-
-- 4 个 knowledge-extension 文件；
-- 在运行时注册四个 knowledge package 不需要修改 7 个 fixed-core 文件，旧结果语义 delta 为 **0**，且 runtime 中没有 extension-id 专属分支；
-- 5 个候选/仪器实现的 literal T/E ID、test/oracle dispatch、benchmark/reference import 静态计数均为 **0**；
-- harness 的红队修订单独记账，不伪装成知识扩展成本。
-
-这些是机械可审计下界，不证明语义最小、没有全部领域特例或临床正确。`metrics-current.json` 已含前三个扩展，因此它们没有 authoring 前快照；但最终新增的 test-method 扩展有静态 before/after，差分为 knowledge-extension 新增 1、fixed-core added/modified/removed 均为 0，同时另记 harness 修改 5 个文件。完整解释见 [`examples/README.md`](examples/README.md) 和 metrics JSON 的 `limitations`。
-
-## 统一测试在检查什么
-
-T01–T50 覆盖：
-
-- 支持治疗掩盖观察；
-- 多时钟与未来信息隔离；
-- unknown/conflict/masked/out-of-model；
-- 同源证据、派生血缘和撤回；
-- 计划/医嘱/执行/停止动作；
-- 历史回放与当前理论重释；
-- 局部扩展、单位/设备/作用域；
-- 循环、无解、多解、数值失败和安全拒绝。
-
-E01–E08 覆盖：
-
-- 过滤、预测与治疗掩盖；
-- observation 与 `do` 的反转；
-- 同患者 AAP；
-- 不规则非线性滞后；
-- 相同表型的不同机制；
-- 非线性模块组合；
-- 组合律；
-- 合法反馈、rootless 自证、无解与多解。
-
-每个 workload 把 `candidate_view` 和 runner-only `oracle_view` 分开。证据运行把候选复制到最小 allowlist 临时包，以 fresh `python -I -S` 启动，并只从 stdin 接收序列化 `candidate_view`；judge/reference/oracle 留在父进程。v3 再用 CPython audit hook 限制文件读取并阻断 subprocess/network/native-loader；这是 Python-level confinement，不是 OS sandbox。原型不能凭 manifest 自报能力获得行为 PASS；明确拒绝与行为覆盖分别计账。
-
-`prototype/contract.py` 是 `FORMAL_SPEC.md` 中明确列出的 **K0 可执行子集**，不是完整形式规范。它在复制/哈希/序列化前只接受 exact-builtin JSON-like 图，并以 depth=64、nodes=65,536、bytes=1,048,576 的有限预算拒绝对象子类、callback、循环和非有限浮点；其自由字符串结果轴和 `value: Any` 仍是已披露的 conformance 差距。
-
-## 当前实现的诚实边界
-
-这是一套研究参考实现，不是生产系统。当前明确不声称：
-
-- 真实疾病诊断或治疗效果已经验证；
-- 本次三个原子原型中有任何一个已被证明可独立覆盖全部 hard semantics；
-- 任意医学模型可自动组合；
-- 因果结构可从病历相关性自动识别；
-- LLM 抽取永远正确；
-- provenance/replay 已在目标临床规模证明性能；
-- sealed corpus 的 H01–H30 与 H31–H41 addendum 已作为 41 个完整 executable hidden fixtures 运行或通过；
-- post-seal external probe、public numerical panel 或 synthetic mutation self-test 等同于 preregistered hidden PASS；
-- 权限、隐私、监管、部署、人因和临床工作流已经解决。
-
-红队发现与修订是交付的一部分。任何未修复的失败都应保留为 typed limitation，而不是用“LLM 能处理”或“以后加一个规则”掩盖。
-
-## 旧 V5/SDE 代码如何定位
-
-仓库中原有 `v5_*` 文件没有被删除。运行审计证明当前 V5 的真实诊断路径主要是 endpoint Gaussian/MVN scoring，并非设计文档声称的完整 PF/SDE；还存在轴注册漂移、未来/适用域污染和 treatment simulator 接口错误。
-
-因此：
-
-- SDE/SSM 仍保留为有价值的 dynamics subkernel 候选；
-- 旧 V5 结果不能证明 K0 或新架构正确；
-- 新架构不把疾病专属 bonus、hard gate 或病例补丁带入固定核心。
-
-## 什么会解决当前重开的选择
-
-一种能收敛当前选择的直接证据是：存在一个更小的单 calculus，在没有 hidden K0、foreign callback、第二权威事实源或病例特例的条件下，通过全部 hard T/E 测试和新一轮完整 operational bridge holdout，且 extension blast radius、trace 和计算成本不差。本研究只调查了 13 个家族并实现 3 个原子原型；“最小”和“没有单一候选足够”都不是不可约性或全局不可能性证明。
-
-其他推翻条件和下一项判别实验见 [`DECISION.md`](DECISION.md)。
+1. **缺正面基线同台盲测（头号待补证据）**：
+   Wave 1–6（共 38 例，每波仅 6 例）虽严格执行了「先冻结代码哈希并 push、再采新 PMC 病例做 1-Shot 测试、看过失败即降为校准集」，但**尚未在同一套 `R_CC → R0` 未拆确诊信封的逐步揭晓条件下，与「直接问前沿 LLM（显式允许回答 `expand_list`）」做配对盲测**；且既往采例综合征方向由同家族 AI 协调器设定、病例标签未经人类医生独立盲审。在完成用户选定/随机分布的 20～30+ 新病例同台对比前，停止继续扩充新病种。
+2. **AI 手写 MLP 权重 vs 具名可拟合生理方程尚未裁决**：
+   V6 目前含 `5,401` 个由 AI 直接手写的 ReLU MLP 权重参数；虽通过 `U1–U10` 边界扫描，但人类医生无法逐元素审查矩阵内部形状，也未用数据拟合。2026-11 设计的 [`experiments/crp_greybox/`](experiments/crp_greybox/README.md) 三臂保留集（25 例外部封存考题）**尚未开封运行**——开封评测后将直接决定中间层是否放弃手写神经网络权重、改用具名且可数据拟合的显式生理方程。
+3. **当前 6 通道中间生理层无法直接扩展到数百病种**：
+   - 上游通道写死为 6 条（偏感染与肝胆），缺肾小球滤过、凝血、`血糖 / Glucose`、脑灌注/颅内压等核心生理节点；
+   - 治疗主要压制上游病因（加少量 `トシリズマブ / Tocilizumab`、`解熱鎮痛薬 / Antipyretics` 受体阻断），尚缺 `昇圧薬 / Vasopressors`、`輸液 / Fluid resuscitation`、`酸素投与 / Supplemental O2` 等对生命体征的掩盖动力学及休克恶化正反馈；
+   - `__unknown__` 槽在内部已推断出激活的生理通道，但对外仅输出 `expand_list`，尚未把「未知疾病但哪些病理生理轴正在失代偿」报给用户；
+   - 词表每新增条目需同步所有旧卡 `unaffected`，双病并发按 $O(N^2)$ 遍历，扩至数百病前须重构中间层与默认稀疏契约。

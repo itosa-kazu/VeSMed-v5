@@ -1,6 +1,25 @@
-# 动态临床状态架构研究计划
+# VeSMed 研究与验证计划（2026-12-12 更新）
 
-> 状态：Checkpoint 1–8 曾关闭；bridge 执行轮已封存但完成门禁未达成，Checkpoint 3/7 现已重开
+## 当前行动计划（2026-12-12 审校后生效）
+
+当前主线已由 2026-07 的 `K0` 控制面研究切换至显式生理机制生成器（见 [`README.md`](README.md) 与 [`v6/README.md`](v6/README.md)）。针对 2026-12-12 外部审校指出的证据缺口与 6 通道中间层扩展瓶颈，当前执行顺序锁死如下：
+
+1. **暂停新病种与新侧挂机制扩张**：保持 `v6/` 在 `commit 093deb9`（10 张感染与肝胆道疾病卡）冻结，不再重复「每轮加机制 + 同方向抽 6 例自测」的小样本循环。
+2. **Gate 1 — 开封评测 2026-11 `CRP / C-reactive protein` 灰箱三臂保留集（[`experiments/crp_greybox/`](experiments/crp_greybox/README.md)）**：
+   - 对外部封存保留集（25 例）执行一次性配对评测：`Arm A`（`A1_control_points/weights/v013`，AI 手写可读控制点）vs `Arm B`（`arm_b/weights/final`，L-BFGS-B 梯度拟合 UDE）vs `Arm C`（旧 V5 `weighted_median` 基线），用预注册 `greybox.compare`（2,000 次按病例 bootstrap 95% 区间）判定 AI 手写参数相对梯度拟合与旧基线的真实泛化表现。
+3. **Gate 2 — 预注册 `V6 vs 直接问前沿 LLM` 正面配对盲测**：
+   - 语料：纳入最新一波及新增 20～30+ 例真实开放获取病例（名单外病种由用户指定或随机抽取，真值病名标签经医生核定）。
+   - 公平协议：双方接收完全相同的 `R_CC → R0`（未揭晓 `use_in_ranking: false` 确诊项）分步临床观测；直接问 LLM 的提示词显式列出同一份 10 病名单并明确允许回答 `expand_list`（都不像）。
+   - 事先锁死两个主指标：① 名单外病例的 `expand_list` 正确拒答率 vs 名单内误拒答率（校准对比）；② 早期轮次（`R_CC / R0`）诊断与关键首轮检查选择准确度。
+4. **Gate 3 — 中间生理层重构（仅在 Gate 1 & 2 结果明确后启动）**：
+   - 将当前写死的 6 条通道与 `3,118` 个不可审手写器官 MLP 浮点数，重做为覆盖灌注、肾、凝血、`血糖 / Glucose`、脑灌注/颅内压、菌负荷与对症治疗掩盖（`昇圧薬 / Vasopressors`、`輸液 / Fluid resuscitation`、`酸素投与 / Supplemental O2` 等）的**具名、带文献参数出处、医生可逐条审查且支持数据拟合的显式生理方程图**；
+   - 在 `__unknown__`（`expand_list`）输出中直接报告激活的病理生理通道；并解除词表扩容对旧卡的全量重写耦合与双病 $O(N^2)$ 组合开销。
+
+---
+
+## 历史记录：2026-07 动态临床状态（`K0`）架构研究计划（归档备查）
+
+> 状态：Checkpoint 1–8 曾关闭；2026-07-14 bridge 执行轮裁决为 `HYPOTHESIS_FAIL + HARNESS_INCOMPLETE`，该线已封存归档（见 [`docs/README_2026-07_k0_study.md`](docs/README_2026-07_k0_study.md)）
 > 研究日期：2026-07-13 起  
 > 核心承诺：不预设 V5/SDE、高维向量、图、概率模型或任何混合方案为答案。
 

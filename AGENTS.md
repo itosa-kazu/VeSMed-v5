@@ -92,11 +92,20 @@ distillations/          旧 184 叶 atlas：参数矿，不再是产品；v5_joi
 ## 工程入口
 
 ```powershell
+# 当前主线 V6（生理水龙头 + 锁死半衰期浴缸 + 双钟主动問診/检查博弈）
+python -m unittest discover -s tests/v6 -v       # 59 项生理硬约束与第一性原理单元测试
+python -m v6.selfcheck                           # 疾病卡合成互认与删父组零假加冕自检
+python -m v6.evaluate_slice                      # 63 例真实文献病例静态评测（含 33 例名单外拒答）
+python -m v6.rolling_horizon <case.json> [--true-leaf <id> --true-parent <group>]
+python -u -m v6.evaluate_rolling                 # 批量多阶段动态迷雾打牌回放
+python -m v6.make_card_prompt <id> "<English name>" "<日本語病名>" --parent <group>
+python -m v6.make_card_prompt --validate v6/cards/<id>.json
+
+# 词表与 2026-10 封存对照曲线基线（engine/）
 python vocab/vocab.py --coverage                 # 校验词表，报告病例覆盖率
-python stories/make_prompt.py <id> "<English name>" "<日本語病名>"   # 生成只给病名的蒸馏 prompt
+python stories/make_prompt.py <id> "<English name>" "<日本語病名>"   # 生成只给病名的旧版故事蒸馏 prompt
 python -m engine.run_case <case.json> [--residuals] [--action start_antibiotics --outcome-item c_reactive_protein]
 python -m engine.run_batch "research/liver_slice/cases/*.json"   # 每份一行：叶层判决、父层判决、前三名
-python -m pytest tests/engine tests/liver_slice -q   # 需要 pytest；默认 python 只有 numpy
 ```
 
 ## 旧资产定位
