@@ -17,7 +17,7 @@
     "acute_interstitial_pneumonia",
     "pulmonary_embolism"
   ],
-  "n_params": 312,
+  "n_params": 346,
   "read_global_slots": [
     6
   ],
@@ -25,15 +25,17 @@
     0,
     1,
     2,
+    4,
     5,
     8,
     12,
+    16,
     18,
     22
   ],
   "tau_z_h": [
-    3.0,
-    18.0
+    12.0,
+    32.0
   ],
   "etio_treatment_channels": [
     2,
@@ -44,35 +46,35 @@
     "weights": [
       [
         [
-          0.25,
+          0.2,
           0.0,
-          0.72,
+          0.74,
           0.08,
           -5.0,
           0.0,
           0.0
         ],
         [
+          0.2,
           0.0,
-          0.0,
-          0.0,
-          1.0,
+          0.74,
+          0.08,
           -5.0,
           0.0,
           0.0
         ],
         [
-          0.82,
-          0.22,
+          0.85,
+          0.15,
           0.0,
           0.0,
-          -3.2,
+          0.0,
           0.0,
           0.08
         ],
         [
-          0.75,
-          0.25,
+          0.55,
+          0.45,
           0.0,
           0.0,
           0.0,
@@ -119,7 +121,7 @@
       [
         [
           1.0,
-          -0.08,
+          -0.25,
           0.0,
           0.0,
           0.0,
@@ -138,73 +140,73 @@
           0.0
         ],
         [
-          0.28,
-          -0.02,
-          0.0,
-          1.0,
           0.0,
           0.0,
           0.0,
-          0.15
+          1.55,
+          0.0,
+          0.0,
+          0.0,
+          -0.7
         ],
         [
-          0.15,
-          -0.01,
-          0.0,
-          0.72,
-          0.0,
-          0.0,
-          0.0,
-          0.1
-        ],
-        [
-          0.2,
-          -0.02,
-          0.0,
-          1.12,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.52,
-          0.22
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.15,
-          0.0,
-          0.0,
-          0.22
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.72,
-          0.12
-        ],
-        [
-          0.0,
-          0.0,
           0.0,
           0.0,
           0.0,
           0.8,
           0.0,
+          0.0,
+          0.0,
+          0.35
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.9,
+          0.0,
+          0.0,
+          0.0,
+          -0.15
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.25
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.1,
+          0.55
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.85,
+          0.0,
+          0.0,
+          1.05
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.58,
           0.1
         ],
         [
@@ -214,23 +216,45 @@
           0.0,
           0.0,
           0.0,
-          0.85,
-          0.28
+          0.0,
+          0.8
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.65,
+          0.0,
+          0.15
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.62,
+          0.95
         ]
       ]
     ],
     "biases": [
       [
         0.0,
-        -1.25,
+        -1.45,
         0.0,
         0.0,
         0.0,
         0.0,
         0.0,
-        -1.1
+        -1.12
       ],
       [
+        0.0,
+        0.0,
         0.0,
         0.0,
         0.0,
@@ -403,8 +427,8 @@
           ],
           [
             [
-              7.2,
-              -5.6
+              6.0,
+              -5.2
             ]
           ]
         ],
@@ -491,8 +515,8 @@
           ],
           [
             [
-              7.2,
-              -5.8
+              6.4,
+              -5.4
             ]
           ]
         ],
@@ -502,6 +526,55 @@
             -0.8
           ],
           [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "heart_rate": {
+      "item_id": "heart_rate",
+      "kind": "continuous",
+      "lag_h": 0.0,
+      "half_life_h": 2.0,
+      "n_params": 16,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              -17.0,
+              22.0
+            ],
+            [
+              0.0,
+              0.0
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0,
+            -1.15
+          ],
+          [
+            0.0,
             -5.0
           ]
         ],
@@ -535,8 +608,8 @@
           ],
           [
             [
-              7.4,
-              -5.8
+              6.5,
+              -5.5
             ]
           ]
         ],
@@ -623,8 +696,8 @@
           ],
           [
             [
-              0.55,
-              -0.1
+              0.45,
+              0.35
             ],
             [
               4.8,
@@ -635,7 +708,7 @@
         "biases": [
           [
             0.0,
-            -1.5
+            -1.2
           ],
           [
             0.0,
@@ -672,8 +745,8 @@
           ],
           [
             [
-              -3.4,
-              1.2
+              -1.2,
+              0.6
             ],
             [
               5.8,
@@ -684,7 +757,7 @@
         "biases": [
           [
             0.0,
-            -1.5
+            -1.2
           ],
           [
             0.0,
@@ -699,11 +772,11 @@
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "肺胞マクロファージ内レジオネラ増殖負荷 / Intracellular Legionella pulmonary replication (tau_z_h[0] = 3.0h)",
-      "z1": "肺胞・肺外炎症負荷 / Alveolar & extrapulmonary inflammatory burden (tau_z_h[1] = 18.0h)"
+      "z0": "肺胞マクロファージ内レジオネラ増殖負荷 / Intracellular Legionella pulmonary replication (tau_z_h[0] = 12.0h; 細胞内除菌の緩徐さと定型肺炎より遅い解熱経過に対応)",
+      "z1": "肺胞・肺外炎症負荷 / Alveolar & extrapulmonary inflammatory burden (tau_z_h[1] = 32.0h; 有効抗菌薬開始後 24–48h の一過性画像・酸素化悪化と遷延改善に対応)"
     },
     "etio_treatment_channels": {
-      "a0_ch2": "非定型抗菌薬（マクロライド/キノロン） / Atypical antimicrobial (macrolide / fluoroquinolone; β-ラクタム ch 0 は無効)",
+      "a0_ch2": "非定型抗菌薬（マクロライド/キノロン） / Atypical antimicrobial (macrolide / fluoroquinolone; z0 を 0 へ抑制し、z1 が遅れて緩徐寛解；β-ラクタム ch 0 は無効)",
       "a1_ch1": "ドレナージ / Drainage (重み 0)"
     },
     "core_net_inputs": [
@@ -716,31 +789,33 @@
       "6: s6 (read_global_slots[0] = slot 6 tissue_hypoperfusion)"
     ],
     "core_net_hidden_units": [
-      "h0: acute intracellular replication ramp (z0, sev, tau_log; extinguished by a0; FiLM h[4] frailty)",
-      "h1: tau_log plateau cap at tau_log >= 1.25",
-      "h2: alveolar & extrapulmonary inflammatory target (z0, z1, mild s6; extinguished by a0)",
-      "h3: fast acute-phase IL-6, pyrexia & PAMP drive (0.75*z0 + 0.25*z1)",
+      "h0: intracellular replication drive (0.20*z0 + 0.74*sev + 0.08*tau_log - 5.0*a0; FiLM h[4] frailty)",
+      "h1: carrying-capacity saturation knee for z0 (bias -1.45; keeps severe z0 ≈ 1.68)",
+      "h2: alveolar & extrapulmonary inflammatory target following z0 (0.85*z0 + 0.15*z1 + 0.08*s6; no direct a0 reset so z1 peaks 12–24h post-abx)",
+      "h3: acute-phase IL-6, pyrexia & PAMP blend (0.55*z0 + 0.45*z1)",
       "h4: alveolar consolidation burden (0.45*z0 + 0.55*z1)",
       "h5: classic SIADH hyponatremia drive (0.55*z0 + 0.45*z1; FiLM h[7] hyponatremia vulnerability)",
       "h6: extrapulmonary hepatic / GI-CK / hypovolemia drive (0.55*z0 + 0.45*z1)",
-      "h7: severe decompensation threshold (0.50*z0 + 0.50*z1 > 1.10)"
+      "h7: severe decompensation threshold (0.50*z0 + 0.50*z1 > 1.12 -> distributive shock du[4], rhabdomyolytic AKI du[16], severe ARDS du[8], rhabdomyolysis du[22])"
     ],
     "core_net_outputs": [
       "0: z0_target",
       "1: z1_target",
-      "2: du[0] il6_acute_phase",
-      "3: du[1] bacterial_pamp_neutrophil",
-      "4: du[2] hypothalamic_fever",
-      "5: du[5] hypovolemia",
-      "6: du[8] alveolar_consolidation",
-      "7: du[12] hepatocellular_injury",
-      "8: du[18] siadh_hyponatremia",
-      "9: du[22] gi_myocyte_injury"
+      "2: du[0] il6_acute_phase (定型肺炎より高 CRP：中等症 ~19.4 mg/dL, 重症 ~38.5 mg/dL)",
+      "3: du[1] bacterial_pamp_neutrophil (定型肺炎より控えめな WBC：中等症 ~14k, 重症 ~20k)",
+      "4: du[2] hypothalamic_fever (高熱遷延：中等症 ~39.5°C, 重症 ~40.2°C)",
+      "5: du[4] vasodilation_leak (重症 h7 のみ：菌血症なしの重症敗血症性ショックを駆動)",
+      "6: du[5] hypovolemia (下痢・発熱による脱水＋重症漏出)",
+      "7: du[8] alveolar_consolidation (急速多葉進展・重症 ARDS P/F ~160)",
+      "8: du[12] hepatocellular_injury (中等症 AST/ALT ~130 U/L, 重症 ~760 U/L)",
+      "9: du[16] aki_gfr_loss (重症 h7 のみ：横紋筋融解・間質性腎炎による重症 AKI Cr ~4.0 mg/dL)",
+      "10: du[18] siadh_hyponatremia (中等症 Na ~129, 重症 ~121 mEq/L；mech_5 経由で早期せん妄を駆動)",
+      "11: du[22] gi_myocyte_injury (水様性下痢・CK 上昇・重症横紋筋融解)"
     ],
-    "focal_heads_summary": "肺外・画像二値ヘッド: diarrhea, headache, myalgia, abdominal_pain, ground_glass_opacity, pulmonary_infiltrate, pulmonary_consolidation, altered_mental_status, crackles; 局所連続ヘッド: serum_sodium (SIADH lag 12h), serum_creatine_kinase (rhabdomyolysis lag 6h)"
+    "focal_heads_summary": "肺外・画像二値ヘッド (6 頭): crackles, diarrhea, ground_glass_opacity, headache, myalgia, pulmonary_consolidation; 局所連続ヘッド (3 頭): heart_rate (相対的徐脈 / Faget sign), serum_creatine_kinase (rhabdomyolysis lag 6h), serum_sodium (SIADH 補助 lag 12h)"
   },
   "notes": {
-    "round_tag": "diseases_round4",
-    "authoring_mode": "isolated_textbook_physiology_zero_patch"
+    "round_tag": "diseases_pass1",
+    "authoring_mode": "aligned_with_shared_pass1_and_legionella_textbook"
   }
 }
