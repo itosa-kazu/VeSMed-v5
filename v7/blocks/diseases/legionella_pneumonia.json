@@ -35,7 +35,7 @@
   ],
   "tau_z_h": [
     6.0,
-    20.0
+    22.0
   ],
   "etio_treatment_channels": [
     2,
@@ -48,8 +48,8 @@
         [
           0.2,
           0.0,
-          0.74,
-          0.08,
+          0.84,
+          0.015,
           -5.0,
           0.0,
           0.0
@@ -57,8 +57,8 @@
         [
           0.2,
           0.0,
-          0.74,
-          0.08,
+          0.84,
+          0.015,
           -5.0,
           0.0,
           0.0
@@ -82,8 +82,8 @@
           0.0
         ],
         [
-          0.45,
-          0.55,
+          0.2,
+          0.8,
           0.0,
           0.0,
           0.0,
@@ -153,7 +153,7 @@
           0.0,
           0.0,
           0.0,
-          0.86,
+          0.9,
           0.0,
           0.0,
           0.0,
@@ -773,7 +773,7 @@
   "unit_notes": {
     "lesion_states": {
       "z0": "肺胞マクロファージ内レジオネラ増殖負荷 / Intracellular Legionella pulmonary replication (tau_z_h[0] = 6.0h; 定型肺炎 5.0h よりやや緩徐な細胞内除菌・解熱経過を保ちつつ 12–24h の急性発症を再現)",
-      "z1": "肺胞・肺外炎症負荷 / Alveolar & extrapulmonary inflammatory burden (tau_z_h[1] = 20.0h; 定型肺炎 16.0h より緩徐な酸素化・画像改善に対応)"
+      "z1": "肺胞・肺外炎症負荷 / Alveolar & extrapulmonary inflammatory burden (tau_z_h[1] = 22.0h; 定型肺炎 16.0h より緩徐な酸素化・画像改善に対応)"
     },
     "etio_treatment_channels": {
       "a0_ch2": "非定型抗菌薬（マクロライド/キノロン） / Atypical antimicrobial (macrolide / fluoroquinolone; z0 を 0 へ抑制し、z1 が遅れて緩徐寛解；β-ラクタム ch 0 は無効)",
@@ -789,13 +789,13 @@
       "6: s6 (read_global_slots[0] = slot 6 tissue_hypoperfusion)"
     ],
     "core_net_hidden_units": [
-      "h0: intracellular replication drive (0.20*z0 + 0.74*sev + 0.08*tau_log - 5.0*a0; FiLM h[4] frailty)",
-      "h1: carrying-capacity saturation knee for z0 (bias -1.45; keeps severe z0 ≈ 1.68)",
+      "h0: intracellular replication drive (0.20*z0 + 0.84*sev + 0.015*tau_log - 5.0*a0; FiLM h[4] frailty; removes late d5–d14 drift so moderate peaks at 48–96h)",
+      "h1: carrying-capacity saturation knee for z0 (bias -1.45; keeps severe z0 ≈ 1.80)",
       "h2: alveolar & extrapulmonary inflammatory target following z0 (0.85*z0 + 0.15*z1 + 0.08*s6; no direct a0 reset so z1 peaks 12–24h post-abx)",
-      "h3: acute-phase IL-6, pyrexia & PAMP blend (0.55*z0 + 0.45*z1)",
-      "h4: alveolar consolidation burden (0.45*z0 + 0.55*z1)",
-      "h5: classic SIADH hyponatremia drive (0.55*z0 + 0.45*z1; FiLM h[7] hyponatremia vulnerability)",
-      "h6: extrapulmonary hepatic / GI-CK / hypovolemia drive (0.55*z0 + 0.45*z1)",
+      "h3: acute-phase IL-6, pyrexia & PAMP blend (0.72*z0 + 0.28*z1)",
+      "h4: alveolar consolidation burden (0.20*z0 + 0.80*z1; z1-weighted so consolidation & SpO2 recovery lag systemic onset and defervescence)",
+      "h5: classic SIADH hyponatremia drive (0.65*z0 + 0.35*z1; FiLM h[7] hyponatremia vulnerability)",
+      "h6: extrapulmonary hepatic / GI-CK / hypovolemia drive (0.65*z0 + 0.35*z1)",
       "h7: severe decompensation threshold (0.50*z0 + 0.50*z1 > 1.12 -> distributive shock du[4], rhabdomyolytic AKI du[16], severe ARDS du[8], rhabdomyolysis du[22])"
     ],
     "core_net_outputs": [
@@ -815,7 +815,7 @@
     "focal_heads_summary": "肺外・画像二値ヘッド (6 頭): crackles, diarrhea, ground_glass_opacity, headache, myalgia, pulmonary_consolidation; 局所連続ヘッド (3 頭): heart_rate (相対的徐脈 / Faget sign), serum_creatine_kinase (rhabdomyolysis lag 6h), serum_sodium (SIADH 補助 lag 12h)"
   },
   "notes": {
-    "round_tag": "round1_textbook_check",
-    "authoring_mode": "aligned_with_shared_round1_and_legionella_textbook"
+    "round_tag": "round2_textbook_check",
+    "authoring_mode": "aligned_with_shared_round2_and_legionella_textbook"
   }
 }
