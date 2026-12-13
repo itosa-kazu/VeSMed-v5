@@ -838,7 +838,8 @@ class _PreparedPatientBlocks:
     cont_blocks: tuple[_PreparedContBlock, ...]
     bin_blocks: tuple[_PreparedBinBlock, ...]
     ll_unk_total: float
-    latest_cont_obs: dict[str, tuple[float, float]]  # item_id -> (t_h, y_z)
+    latest_cont_obs: dict[str, tuple[float, float]]                    # item_id -> (t_h, y_z)
+    all_cont_obs: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)  # 全部已观测连续项（含未建模项）-> (t_h, y_z)
 
 
 def _chol_and_logdet(cov: np.ndarray) -> tuple[np.ndarray, float]:
@@ -934,6 +935,7 @@ def _prepare_patient_blocks(
 ) -> _PreparedPatientBlocks:
     """按项分块预计算相关观测协方差、结构共线去重权与开放世界零模型 __unknown__ 对数似然（与候选严格同尺度、同项集）。"""
     cont_raw: dict[str, list[tuple[float, float]]] = {}
+    all_cont_raw: dict[str, list[tuple[float, float]]] = {}
     bin_raw: dict[str, list[tuple[float, float]]] = {}
     latest_cont: dict[str, tuple[float, float]] = {}
 
@@ -953,6 +955,7 @@ def _prepare_patient_blocks(
             prev = latest_cont.get(obs.item_id)
             if prev is None or obs.t_h >= prev[0] - 1e-9:
                 latest_cont[obs.item_id] = (float(obs.t_h), y_z)
+            all_cont_raw.setdefault(obs.item_id, []).append((float(obs.t_h), y_z))
             if modeled_cont_items is not None and obs.item_id not in modeled_cont_items:
                 continue
             cont_raw.setdefault(obs.item_id, []).append((float(obs.t_h), y_z))
@@ -1126,12 +1129,127 @@ def _prepare_patient_blocks(
         for d in bin_staged
     )
 
+    all_cont_obs: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for iid, pts_raw in all_cont_raw.items():
+        pts_s = sorted(pts_raw, key=lambda x: x[0])
+        all_cont_obs[iid] = (
+            np.asarray([p[0] for p in pts_s], dtype=np.float64),
+            np.asarray([p[1] for p in pts_s], dtype=np.float64),
+        )
+
     return _PreparedPatientBlocks(
         cont_blocks=cont_blocks,
         bin_blocks=bin_blocks,
         ll_unk_total=ll_unk_total,
         latest_cont_obs=latest_cont,
+        all_cont_obs=all_cont_obs,
     )
+
+
+def _forecast_candidate_z(
+    *,
+    fw: ForwardOutput,
+    db: DiseaseBlock,
+    readout_heads: Mapping[str, Any],
+    prepared: _PreparedPatientBlocks,
+    cont_block_by_id: Mapping[str, _PreparedContBlock],
+    grid_weights: np.ndarray,
+    forecast_targets: Sequence[tuple[str, float]],
+    vocab: Vocab,
+) -> dict[tuple[str, float], float]:
+    """与打分噪声模型严格一致的未来化验变换空间预测（C1 后验受累概率 + C2 高斯条件期望）。
+
+    - 不新增任何常数：严格复用 _prepare_patient_blocks 与 _score_forward_blocks 中的
+      cov_aff = (1.35*sig_aff)^2 * 1 + (0.85*sig_aff)^2 * exp(-|dt|/120h) + (0.50*sig_aff)^2 * I
+      与 cov_base = (0.75*sig)^2 * 1 + (0.66*sig)^2 * I；
+    - C1：受累支中心取 readout_mu（不受时间衰减包络 readout_expected 拖曳），按病人一次定后验受累概率 P_post；
+    - C2：受累支与基线支各自加 Σ_fe Σ_ee^{-1} r_e（无读数头且无局部头的项走纯基线支条件期望）。
+    """
+    t_h = fw.t_h
+    by_item: dict[str, list[float]] = {}
+    for iid, day in forecast_targets:
+        it = vocab.items.get(iid)
+        if it is None or it.kind != "continuous":
+            continue
+        by_item.setdefault(iid, []).append(float(day))
+
+    out_z: dict[tuple[str, float], float] = {}
+    for iid, days_list in by_item.items():
+        if iid not in fw.personal_baselines:
+            continue
+        it = vocab.items[iid]
+        unique_days = list(dict.fromkeys(days_list))
+        t_fc_h = np.asarray([d * 24.0 for d in unique_days], dtype=np.float64)
+        t_fc_idx = np.argmin(np.abs(t_h[None, :] - t_fc_h[:, None]), axis=1)  # (F,)
+
+        base_orig = fw.personal_baselines[iid]  # (G,)
+        if it.log_scale:
+            base_z = np.log(np.maximum(base_orig + it.log_offset, 1e-9))
+        else:
+            base_z = base_orig.astype(np.float64, copy=False)
+
+        is_modeled = (iid in readout_heads) or (iid in db.focal_heads)
+        if is_modeled and (iid in fw.readout_mu) and (iid in fw.readout_p):
+            mu_orig_all = fw.readout_mu[iid]  # (G, T)
+            if it.log_scale:
+                mu_z_all = np.log(np.maximum(mu_orig_all + it.log_offset, 1e-9))
+            else:
+                mu_z_all = mu_orig_all.astype(np.float64, copy=False)
+            mu_f_z = mu_z_all[:, t_fc_idx]  # (G, F)
+
+            blk = cont_block_by_id.get(iid)
+            if blk is not None:
+                t_e_idx = np.argmin(np.abs(t_h[None, :] - blk.t_h[:, None]), axis=1)  # (m,)
+                mu_e_z = mu_z_all[:, t_e_idx]                                        # (G, m)
+                p_aff_e = fw.readout_p[iid][:, t_e_idx]                              # (G, m)
+                p_item = np.clip(np.max(p_aff_e, axis=1), 0.02, 0.99)                # (G,)
+
+                r_aff_e = blk.y_z[None, :] - mu_e_z                                  # (G, m)
+                r_base_e = blk.y_z[None, :] - base_z[:, None]                        # (G, m)
+                lp_aff, _ = _mvn_logpdf_batch(r_aff_e, blk.chol_aff, blk.logdet_aff)
+                lp_base, _ = _mvn_logpdf_batch(r_base_e, blk.chol_base, blk.logdet_base)
+
+                # C1：精确后验受累概率 P_post = p*L_aff / (p*L_aff + (1-p)*L_base)（对整段预测期恒定）
+                log_odds = (np.log(p_item) + lp_aff) - (np.log(1.0 - p_item) + lp_base)
+                p_post = _sigmoid(log_odds)  # (G,)
+
+                # C2：受累支与基线支各自按同一组协方差做高斯条件期望 Σ_fe Σ_ee^{-1} r_e
+                dt_fe = np.abs(t_fc_h[:, None] - blk.t_h[None, :])  # (F, m)
+                cov_fe_aff = ((1.35 * blk.sig_aff) ** 2) + ((0.85 * blk.sig_aff) ** 2) * np.exp(-dt_fe / 120.0)
+                alpha_aff = np.linalg.solve(blk.chol_aff.T, np.linalg.solve(blk.chol_aff, r_aff_e.T))  # (m, G)
+                z_cond_aff = mu_f_z + (cov_fe_aff @ alpha_aff).T  # (G, F)
+
+                cov_fe_base = np.full((len(unique_days), len(blk.t_h)), (0.75 * blk.sig_base) ** 2, dtype=np.float64)
+                alpha_base = np.linalg.solve(blk.chol_base.T, np.linalg.solve(blk.chol_base, r_base_e.T))  # (m, G)
+                z_cond_base = base_z[:, None] + (cov_fe_base @ alpha_base).T  # (G, F)
+
+                z_pred = p_post[:, None] * z_cond_aff + (1.0 - p_post[:, None]) * z_cond_base
+            else:
+                # 早期未观测的建模项：按与打分相同的 max 规则取预测目标时刻上 p_aff 最大值，整段预测期恒定
+                p_aff_f = fw.readout_p[iid][:, t_fc_idx]  # (G, F)
+                p_item = np.clip(np.max(p_aff_f, axis=1), 0.02, 0.99)  # (G,)
+                z_pred = p_item[:, None] * mu_f_z + (1.0 - p_item[:, None]) * base_z[:, None]
+        else:
+            # 无读数头、亦无该病块局部头的项：只有基线支，用 cov_base 做高斯条件期望
+            obs_pair = prepared.all_cont_obs.get(iid)
+            if obs_pair is not None:
+                t_e, y_e = obs_pair
+                m = len(t_e)
+                sig = _item_sigma(it)
+                cov_base = ((0.75 * sig) ** 2) * np.ones((m, m), dtype=np.float64) + ((0.66 * sig) ** 2) * np.eye(m, dtype=np.float64)
+                c_base, _ = _chol_and_logdet(cov_base)
+                r_base_e = y_e[None, :] - base_z[:, None]  # (G, m)
+                cov_fe_base = np.full((len(unique_days), m), (0.75 * sig) ** 2, dtype=np.float64)
+                alpha_base = np.linalg.solve(c_base.T, np.linalg.solve(c_base, r_base_e.T))  # (m, G)
+                z_pred = base_z[:, None] + (cov_fe_base @ alpha_base).T  # (G, F)
+            else:
+                z_pred = np.broadcast_to(base_z[:, None], (len(base_z), len(unique_days)))
+
+        z_cand = grid_weights @ z_pred  # (F,)
+        for fi, d_val in enumerate(unique_days):
+            out_z[(iid, d_val)] = float(z_cand[fi])
+
+    return out_z
 
 
 def _score_forward_blocks(
@@ -1444,7 +1562,8 @@ def infer_v7(
     # 再对胜出的 top_k_fine 跑全量细网格 (4×3×3=36)，既保证 2,000–20,000 病规模下的毫秒级细算，又保留全部粗筛候选进入后验。
     log_marginals: dict[str, float] = {}
     cand_gof_info: dict[str, tuple[float, float, float]] = {}  # did -> (gof_p, unexp_nats, claim_nats)
-    cand_forecasts: dict[str, dict[tuple[str, float], float]] = {}
+    cand_forecasts_z: dict[str, dict[tuple[str, float], float]] = {}
+    cont_block_by_id = {blk.item_id: blk for blk in prepared_blocks.cont_blocks}
     fine_forward_s = 0.0
     likelihood_s = 0.0
 
@@ -1544,18 +1663,16 @@ def infer_v7(
         if forecast_targets:
             w = np.exp(ll_grid - float(np.max(ll_grid)))
             w /= max(float(np.sum(w)), 1e-12)
-            fc_map: dict[tuple[str, float], float] = {}
-            for iid, day in forecast_targets:
-                if iid in fw.readout_expected:
-                    t_idx = int(np.argmin(np.abs(t_h - day * 24.0)))
-                    it = vocab.items[iid]
-                    vals = fw.readout_expected[iid][:, t_idx]
-                    if it.log_scale:
-                        z_avg = float(np.dot(w, np.log(np.maximum(vals + it.log_offset, 1e-9))))
-                        fc_map[(iid, day)] = float(it.untransform(z_avg))
-                    else:
-                        fc_map[(iid, day)] = float(np.dot(w, vals))
-            cand_forecasts[did] = fc_map
+            cand_forecasts_z[did] = _forecast_candidate_z(
+                fw=fw,
+                db=db,
+                readout_heads=system.readout_block.heads,
+                prepared=prepared_blocks,
+                cont_block_by_id=cont_block_by_id,
+                grid_weights=w,
+                forecast_targets=forecast_targets,
+                vocab=vocab,
+            )
         likelihood_s += time.perf_counter() - tl0
 
     # 仅为胜出的第一名候选生成逐项对数似然分账（几乎零开销，便于全透明审计开放世界拒答）
@@ -1603,19 +1720,21 @@ def infer_v7(
     else:
         verdict = "split"
 
-    # 后验加权未来化验预测（未知成分采用从早期末值按生理半衰期平滑回归的中性先验）
+    # 后验加权未来化验预测（未知成分保持从早期末值按生理半衰期平滑回归的中性先验）
     pred_future: dict[tuple[str, float], float] = {}
-    if forecast_targets and cand_forecasts:
+    if forecast_targets and cand_forecasts_z:
         for iid, day in forecast_targets:
             it = vocab.items.get(iid)
             if it is None or it.kind != "continuous":
                 continue
+            day_f = float(day)
             z_mix = 0.0
             w_sum = 0.0
             for d in top_candidates:
-                if (iid, day) in cand_forecasts.get(d, {}):
+                fc_d = cand_forecasts_z.get(d)
+                if fc_d is not None and (iid, day_f) in fc_d:
                     wd = posterior[d]
-                    z_mix += wd * it.transform(cand_forecasts[d][(iid, day)])
+                    z_mix += wd * fc_d[(iid, day_f)]
                     w_sum += wd
             base_z = (
                 it.transform(float(explicit_baseline_labs[iid]))
@@ -1625,7 +1744,7 @@ def infer_v7(
             latest = prepared_blocks.latest_cont_obs.get(iid)
             if latest is not None:
                 t_last, z_last = latest
-                dt_fc = max(day * 24.0 - t_last, 0.0)
+                dt_fc = max(day_f * 24.0 - t_last, 0.0)
                 hl_item, _ = get_v7_item_kinetics(it)
                 decay_u = 0.5 ** (dt_fc / max(1.5 * hl_item, 24.0))
                 z_unk = base_z + decay_u * (z_last - base_z)
@@ -1634,7 +1753,9 @@ def infer_v7(
             z_mix += p_unk * z_unk
             w_sum += p_unk
             if w_sum > 1e-12:
-                pred_future[(iid, day)] = float(it.untransform(z_mix / w_sum))
+                lo, hi = get_v7_continuous_bounds(it)
+                val_pred = float(it.untransform(z_mix / w_sum))
+                pred_future[(iid, day)] = float(min(max(val_pred, lo), hi))
 
     total_ms = (time.perf_counter() - t_total0) * 1000.0
     return V7InferenceResult(
