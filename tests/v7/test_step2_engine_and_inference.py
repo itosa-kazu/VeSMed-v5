@@ -9,6 +9,8 @@ import numpy as np
 from v6.schema import V6Observation, V6Patient, load_v6_vocab
 from v7.benchmark_progressive import load_early_patient_with_result_delay
 from v7.engine_blocks import (
+    MechanismBlock,
+    MechanismSubblock,
     SlotSpec,
     SparseMLPBlock,
     TreatmentEvent,
@@ -17,6 +19,7 @@ from v7.engine_blocks import (
     evaluate_treatments_grid,
     get_v7_continuous_bounds,
     make_random_mlp,
+    make_zero_mlp,
 )
 from v7.engine_forward import forward_simulate
 from v7.engine_inference import CoarseScreener, infer_v7, measure_coarse_miss_rate
@@ -242,6 +245,143 @@ class TestV7EngineAndInference(unittest.TestCase):
         self.assertEqual(miss["n_cases_evaluated"], 1)
         self.assertGreaterEqual(miss["per_case"][0]["coarse_rank"], 1)
         self.assertEqual(miss["miss_rates"]["miss_rate_top_20"], 0.0)
+
+    def test_07_append_only_slot_invariance_at_d256_float32(self) -> None:
+        """大状态线 D=256（infer_v7 自动走 float32 SIMD 路径的最小格数）上加 1 格、加 8 格逐例完全不变。"""
+        sys_256 = build_random_system(self.vocab, state_dim=256, n_diseases=8, seed=256)
+        manual_257 = sys_256.manual.append_slots([
+            SlotSpec(slot_id=256, hint="new_appended_slot_256", added_on="2026-12-13", default_tau_h=12.0),
+        ])
+        manual_264 = manual_257.append_slots([
+            SlotSpec(slot_id=257 + i, hint=f"new_appended_slot_{257 + i}", added_on="2026-12-13", default_tau_h=16.0)
+            for i in range(7)
+        ])
+
+        # 加 1 格：旧块一字节不改，新增格无写块（恒零）
+        sys_257 = V7System(
+            manual_257, sys_256.patient_block, sys_256.mechanism_block, sys_256.readout_block, sys_256.disease_blocks
+        )
+
+        # 加 8 格：追加一个同构 6 格零权重机制子块（迫使 CompiledMechanismBank 的 float32 打包张量 M -> M+1）+ 2 格零权重子块
+        sb0 = sys_256.mechanism_block.subblocks[0]
+        sb_zero_6 = MechanismSubblock(
+            subblock_id="mech_appended_zero_6",
+            read_slots=(256, 257, 258, 259),
+            read_lags_h=(0.0, 0.0, 2.0, 4.0),
+            drive_slots=(256, 257, 258),
+            phys_treatment_channels=(0,),
+            write_slots=(256, 257, 258, 259, 260, 261),
+            net=make_zero_mlp(
+                n_in=sb0.net.n_in,
+                hidden_dims=(sb0.net.weights[0].shape[0],),
+                n_out=6,
+                activation=sb0.net.activation,
+                film_h_indices=sb0.net.film_h_indices,
+            ),
+        )
+        sb_zero_2 = MechanismSubblock(
+            subblock_id="mech_appended_zero_2",
+            read_slots=(262, 263),
+            read_lags_h=(0.0, 0.0),
+            drive_slots=(262, 263),
+            phys_treatment_channels=(0,),
+            write_slots=(262, 263),
+            net=make_zero_mlp(n_in=5, hidden_dims=(8,), n_out=2, activation="tanh", film_h_indices=(0, 1)),
+        )
+        mech_264 = MechanismBlock(subblocks=sys_256.mechanism_block.subblocks + (sb_zero_6, sb_zero_2))
+        sys_264 = V7System(
+            manual_264, sys_256.patient_block, mech_264, sys_256.readout_block, sys_256.disease_blocks
+        )
+
+        t_h = np.arange(-24.0, 96.0, 2.0, dtype=np.float64)
+        pat_feat = np.asarray(
+            [[0.3, 1.0, 0.2, 0.1, 0.0, 0.0, 0.5], [-0.2, 0.0, 0.0, 0.4, 0.0, 0.0, -0.3]],
+            dtype=np.float64,
+        )
+        dis = (sys_256.disease_blocks["syn_disease_00000"], sys_256.disease_blocks["syn_disease_00003"])
+        onsets = (np.asarray([-12.0, -6.0]), np.asarray([0.0, 4.0]))
+        sevs = (np.asarray([1.1, 1.5]), np.asarray([0.8, 1.2]))
+        txs = (
+            TreatmentEvent("abx", 12.0, None, waveform="step", dose_scale=1.0, target="etio", channel_idx=0),
+            TreatmentEvent("fluid", 6.0, None, waveform="pulse", dose_scale=1.0, target="phys", channel_idx=0),
+            TreatmentEvent("toci", 18.0, None, waveform="step", dose_scale=1.0, target="readout", channel_idx=0),
+        )
+
+        fw_256 = forward_simulate(
+            manual=sys_256.manual, patient_block=sys_256.patient_block, mechanism_block=sys_256.mechanism_block,
+            readout_block=sys_256.readout_block, diseases=dis, vocab=self.vocab, t_h=t_h,
+            patient_features=pat_feat, onset_h_per_disease=onsets, severity_per_disease=sevs,
+            treatments=txs, mech_dtype="float32",
+        )
+        fw_257 = forward_simulate(
+            manual=sys_257.manual, patient_block=sys_257.patient_block, mechanism_block=sys_257.mechanism_block,
+            readout_block=sys_257.readout_block, diseases=dis, vocab=self.vocab, t_h=t_h,
+            patient_features=pat_feat, onset_h_per_disease=onsets, severity_per_disease=sevs,
+            treatments=txs, mech_dtype="float32",
+        )
+        fw_264 = forward_simulate(
+            manual=sys_264.manual, patient_block=sys_264.patient_block, mechanism_block=sys_264.mechanism_block,
+            readout_block=sys_264.readout_block, diseases=dis, vocab=self.vocab, t_h=t_h,
+            patient_features=pat_feat, onset_h_per_disease=onsets, severity_per_disease=sevs,
+            treatments=txs, mech_dtype="float32",
+        )
+
+        # 旧 256 格在 float32 路径下逐点完全一致，新增格恒为 0
+        self.assertLess(float(np.max(np.abs(fw_256.state_history - fw_257.state_history[:, :256, :]))), 1e-12)
+        self.assertLess(float(np.max(np.abs(fw_256.state_history - fw_264.state_history[:, :256, :]))), 1e-12)
+        self.assertEqual(float(np.max(np.abs(fw_257.state_history[:, 256:, :]))), 0.0)
+        self.assertEqual(float(np.max(np.abs(fw_264.state_history[:, 256:, :]))), 0.0)
+
+        for iid in fw_256.readout_mu:
+            self.assertLess(float(np.max(np.abs(fw_256.readout_mu[iid] - fw_257.readout_mu[iid]))), 1e-12)
+            self.assertLess(float(np.max(np.abs(fw_256.readout_mu[iid] - fw_264.readout_mu[iid]))), 1e-12)
+            self.assertLess(float(np.max(np.abs(fw_256.readout_expected[iid] - fw_264.readout_expected[iid]))), 1e-12)
+        for iid in fw_256.readout_p:
+            self.assertLess(float(np.max(np.abs(fw_256.readout_p[iid] - fw_264.readout_p[iid]))), 1e-12)
+
+        # 完整倒推（默认 mech_dtype=None，D >= 256 自动走 float32 SIMD）也逐例逐候选一致
+        inf_256 = infer_v7(sys_256, self.pat_cap, self.vocab, top_k_coarse=8)
+        inf_257 = infer_v7(sys_257, self.pat_cap, self.vocab, top_k_coarse=8)
+        inf_264 = infer_v7(sys_264, self.pat_cap, self.vocab, top_k_coarse=8)
+        self.assertEqual(inf_256.verdict, inf_257.verdict)
+        self.assertEqual(inf_256.verdict, inf_264.verdict)
+        self.assertEqual(inf_256.top_disease, inf_257.top_disease)
+        self.assertEqual(inf_256.top_disease, inf_264.top_disease)
+        for did in inf_256.log_marginal_liks:
+            self.assertAlmostEqual(inf_256.log_marginal_liks[did], inf_257.log_marginal_liks[did], places=12)
+            self.assertAlmostEqual(inf_256.log_marginal_liks[did], inf_264.log_marginal_liks[did], places=12)
+            self.assertAlmostEqual(inf_256.posterior[did], inf_257.posterior[did], places=12)
+            self.assertAlmostEqual(inf_256.posterior[did], inf_264.posterior[did], places=12)
+
+    def test_08_batched_exact_screener_matches_single_forward(self) -> None:
+        """批量并行正算粗筛指纹（_build_exact_forward_batched）与逐病 forward_simulate 数学一致。"""
+        from v7.engine_inference import COARSE_WINDOWS_H, _item_sigma
+
+        sys_24 = build_random_system(self.vocab, state_dim=24, n_diseases=8, seed=7)
+        sc = CoarseScreener.build(sys_24, self.vocab, fast_sparse_approx=False, batch_size=3)
+        self.assertEqual(sc.index_mode, "exact_forward_batched")
+        t_h = np.arange(0.0, 336.0 + 1e-6, 2.0, dtype=np.float64)
+        pf = np.zeros((1, sys_24.patient_block.s0_net.n_in), dtype=np.float64)
+        checked = 0
+        for d_idx, did in enumerate(sc.disease_ids):
+            fw = forward_simulate(
+                manual=sys_24.manual, patient_block=sys_24.patient_block, mechanism_block=sys_24.mechanism_block,
+                readout_block=sys_24.readout_block, diseases=(sys_24.disease_blocks[did],), vocab=self.vocab,
+                t_h=t_h, patient_features=pf, onset_h_per_disease=(np.zeros(1),), severity_per_disease=(np.ones(1),),
+            )
+            for iid, (d_arr, w_arr, v_arr) in sc.cont_index.items():
+                mask = (d_arr == d_idx)
+                for wi, val in zip(w_arr[mask], v_arr[mask]):
+                    w0, w1 = COARSE_WINDOWS_H[int(wi)]
+                    wm = (t_h >= w0) & (t_h <= w1)
+                    it = self.vocab.items[iid]
+                    bz = it.transform(float(fw.personal_baselines[iid][0]))
+                    vals = fw.readout_expected[iid][0, wm]
+                    zv = np.log(np.maximum(vals + it.log_offset, 1e-9)) if it.log_scale else vals
+                    ref = float(np.mean(zv - bz) / _item_sigma(it))
+                    self.assertAlmostEqual(float(val), ref, places=5)
+                    checked += 1
+        self.assertGreater(checked, 0)
 
 
 if __name__ == "__main__":
