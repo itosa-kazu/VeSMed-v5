@@ -1,0 +1,1172 @@
+{
+  "schema_version": "v7_state_manual_v1",
+  "state_dim": 24,
+  "dt_h": 2.0,
+  "max_lag_h": 48.0,
+  "h_dim": 8,
+  "scale_convention": "0.0=健康 (Healthy), 1.0=中等度 (Moderate), 2.0=重症/危重 (Severe/Critical), clipped to [0.0, 4.0]",
+  "slots": [
+    {
+      "slot_id": 0,
+      "hint": "il6_acute_phase: 全身IL-6・急性期炎症 / Systemic IL-6 & acute-phase inflammation (0=正常, 1=CRP~100, 2=CRP~280)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 3.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 1,
+      "hint": "bacterial_pamp_neutrophil: 細菌性PAMPs・好中球動員 / Bacterial PAMP & neutrophil mobilization (0=正常, 1=WBC~15k/PCT~1.6, 2=WBC~23k/PCT~15)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 2,
+      "hint": "hypothalamic_fever: 視床下部発熱ドライブ / Hypothalamic pyrexia drive (0=37.0℃, 1=38.7℃, 2=39.9℃)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 3,
+      "hint": "catabolic_macrophage: 異化・マクロファージ活性化 / Catabolic & macrophage activation (0=正常, 1=Alb~3.4/Fer~520, 2=Alb~2.7/Fer~2100)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 24.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 4,
+      "hint": "vasodilation_leak: 全身血管拡張・透過性亢進 / Systemic vasodilation & capillary leak (0=SBP120, 1=SBP98, 2=SBP74)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 5,
+      "hint": "hypovolemia: 有効循環血漿量不足 / Intravascular volume depletion (0=正常, 1=中等度脱水, 2=高度循環虚脱)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 6,
+      "hint": "tissue_hypoperfusion: 組織低灌流・嫌気代謝 / Tissue hypoperfusion & anaerobic lactate (0=Lac1.25, 1=Lac3.4, 2=Lac7.1)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 7,
+      "hint": "sympathetic_drive: 交感神経頻脈ドライブ / Sympathetic chronotropic drive (0=HR75, 1=HR105, 2=HR133)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 3.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 8,
+      "hint": "alveolar_consolidation: 肺胞炎症・実変 / Alveolar inflammation & consolidation (0=無, 1=大葉・区域浸潤, 2=広範両側浸潤)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 9,
+      "hint": "vq_shunt_hypoxemia: 換気血流不均等・シャント / V/Q mismatch & intrapulmonary shunt (0=SpO2 97.5, 1=SpO2 90/PF270, 2=SpO2 82/PF140)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 10,
+      "hint": "respiratory_drive: 呼吸ドライブ・頻呼吸 / Ventilatory drive & tachypnea (0=RR16, 1=RR25, 2=RR35)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 11,
+      "hint": "airway_pleural_irritation: 気道・胸膜刺激 / Airway & pleural irritation (0=無, 1=咳嗽・喀痰, 2=高度咳嗽・胸膜痛・胸水)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 12,
+      "hint": "hepatocellular_injury: 肝細胞壊死・逸脱 / Hepatocellular injury (0=AST/ALT20, 1=AST/ALT~170, 2=AST/ALT~850)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 10.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 13,
+      "hint": "biliary_cholestasis: 胆道内圧上昇・胆汁うっ滞 / Biliary obstruction & cholestasis (0=正常, 1=Bil3.8/ALP340, 2=Bil10/ALP840)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 14,
+      "hint": "biliary_sepsis_translocation: 胆道局所炎症・菌血症移行 / Biliary wall inflammation & bacterial translocation (0=無, 1=RUQ痛・胆管炎, 2=化膿性胆管炎)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 15,
+      "hint": "hepatic_synthetic_dysfunction: 肝合成能低下 / Hepatic synthetic dysfunction (0=INR1.05, 1=INR1.45, 2=INR2.20)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 18.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 16,
+      "hint": "aki_gfr_loss: 急性腎障害・GFR低下 / Acute kidney injury & GFR loss (0=Cr0.9, 1=Cr1.9, 2=Cr3.7)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 10.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 17,
+      "hint": "urinary_tract_inflammation: 腎実質・尿路炎症 / Renal & urinary tract inflammation (0=無, 1=急性腎盂腎炎, 2=重症尿路感染)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 18,
+      "hint": "siadh_hyponatremia: SIADH・低ナトリウム血症ドライブ / SIADH & hyponatremia drive (0=Na140, 1=Na130, 2=Na120)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 19,
+      "hint": "metabolic_acidosis: 代謝性アシドーシス負荷 / Metabolic acidosis load (0=pH7.40/HCO3 25.5, 1=pH7.31/HCO3 18, 2=pH7.18/HCO3 11)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 20,
+      "hint": "dic_platelet_consumption: 凝固活性化・血小板消費 / Coagulopathy & platelet consumption (0=Plt250k, 1=Plt130k, 2=Plt55k)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 21,
+      "hint": "encephalopathy_delirium: 敗血症性脳症・意識障害 / Encephalopathy & delirium (0=GCS15, 1=GCS13/錯乱, 2=GCS9/昏睡)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 22,
+      "hint": "gi_myocyte_injury: 消化管・筋組織障害 / GI & myocyte injury (0=無, 1=下痢・軽度CK上昇, 2=高度下痢・横紋筋融解)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 10.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 23,
+      "hint": "bacteremia_load: 菌血症・血行性播種負荷 / Bacteremia & bloodstream load (0=陰性, 1=中等度菌血症, 2=高負荷菌血症)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    }
+  ],
+  "patient_feature_channels": [
+    {
+      "idx": 0,
+      "name": "age_norm",
+      "formula": "clip((age_years - 45)/40, -1.5, 2.0); 45yo=0.0, 85yo=1.0"
+    },
+    {
+      "idx": 1,
+      "name": "sex_reserved",
+      "formula": "0.0 default"
+    },
+    {
+      "idx": 2,
+      "name": "cirrhosis_severity",
+      "formula": "1.0 - liver_capacity in [0, 1]"
+    },
+    {
+      "idx": 3,
+      "name": "ckd_severity",
+      "formula": "1.0 - renal_capacity in [0, 1]"
+    },
+    {
+      "idx": 4,
+      "name": "neutropenia_severity",
+      "formula": "0.0 healthy -> 0.9 severe marrow suppression"
+    },
+    {
+      "idx": 5,
+      "name": "immunosuppression",
+      "formula": "0.0 -> 1.0"
+    },
+    {
+      "idx": 6,
+      "name": "host_z",
+      "formula": "individual latent reactivity in [-1.5, 1.5]"
+    }
+  ],
+  "host_vector_h_meaning": [
+    {
+      "h_idx": 0,
+      "meaning": "高齢発熱鈍麻 / Geriatric pyrexia blunting"
+    },
+    {
+      "h_idx": 1,
+      "meaning": "肝硬変・急性期蛋白産生低下 / Cirrhosis hepatic reserve loss"
+    },
+    {
+      "h_idx": 2,
+      "meaning": "慢性腎臓病・腎排泄予備能低下 / CKD renal reserve loss"
+    },
+    {
+      "h_idx": 3,
+      "meaning": "顆粒球減少・骨髄予備能低下 / Neutropenia & marrow suppression"
+    },
+    {
+      "h_idx": 4,
+      "meaning": "高齢虚弱・脳症/AKI脆弱性 / Geriatric frailty & encephalopathy susceptibility"
+    },
+    {
+      "h_idx": 5,
+      "meaning": "個体炎症反応強度 / Individual inflammatory reactivity"
+    },
+    {
+      "h_idx": 6,
+      "meaning": "個体循環予備能 / Individual hemodynamic vulnerability"
+    },
+    {
+      "h_idx": 7,
+      "meaning": "低Na・体液貯留脆弱性 / Hyponatremia & fluid vulnerability"
+    }
+  ],
+  "treatments": [
+    {
+      "id": "start_betalactam_antibiotics",
+      "waveform": "step",
+      "target": "etio",
+      "channel_idx": 0,
+      "effect": "β-ラクタム系抗菌薬：定型細菌病灶 z0 を抑制 / Beta-lactam antimicrobial"
+    },
+    {
+      "id": "start_atypical_coverage",
+      "waveform": "step",
+      "target": "etio",
+      "channel_idx": 2,
+      "effect": "非定型抗菌薬（マクロライド/キノロン）：細胞内病原体病灶 z0 を抑制 / Atypical antimicrobial"
+    },
+    {
+      "id": "start_antibiotics",
+      "waveform": "step",
+      "target": "etio",
+      "channel_idx": [
+        0,
+        2
+      ],
+      "effect": "広域経験的抗菌薬：etio ch 0 & 2 同時作動 / Broad empiric antimicrobials"
+    },
+    {
+      "id": "ercp_biliary_drainage / source_control_drainage",
+      "waveform": "step (+36h readout ch 1 pulse for ERCP)",
+      "target": "etio",
+      "channel_idx": 1,
+      "effect": "胆道ドレナージ・ソースコントロール：閉塞/膿瘍 z1 と z0 を解除 / Source control drainage"
+    },
+    {
+      "id": "start_corticosteroids",
+      "waveform": "step",
+      "target": [
+        "phys",
+        "readout"
+      ],
+      "channel_idx": [
+        0,
+        0
+      ],
+      "effect": "副腎皮質ステロイド：炎症/発熱/血管拡張を緩和し WBC 軽度上昇 / Corticosteroids"
+    },
+    {
+      "id": "iv_fluid_resuscitation",
+      "waveform": "pulse (36-48h)",
+      "target": "phys",
+      "channel_idx": 1,
+      "effect": "輸液蘇生：有効循環血漿量不足 (slot 5) を是正し灌流・乳酸・腎血流を改善 / IV fluids"
+    },
+    {
+      "id": "start_vasopressors",
+      "waveform": "step",
+      "target": [
+        "phys",
+        "readout"
+      ],
+      "channel_idx": [
+        2,
+        3
+      ],
+      "effect": "昇圧薬（ノルアドレナリン）：SBP/MAP を直接挙上、乳酸・病灶は消去しない / Vasopressors"
+    },
+    {
+      "id": "start_tocilizumab",
+      "waveform": "step",
+      "target": [
+        "phys",
+        "readout"
+      ],
+      "channel_idx": [
+        3,
+        2
+      ],
+      "effect": "トシリズマブ（抗IL-6R）：CRP 産生と発熱を強力抑制、病灶・PCT・WBC は持続 / Tocilizumab"
+    }
+  ],
+  "kinetics_source": "27 bathtub items inherit half_life_h, lag_h, (min_val, max_val) verbatim from v6/physiology.py BATHTUB_SPECS.",
+  "mechanism_subblocks_interface": [
+    {
+      "subblock_id": "mech_0_inflammation",
+      "is_feedback": false,
+      "read_slots": [
+        0,
+        23
+      ],
+      "read_lags_h": [
+        4.0,
+        2.0
+      ],
+      "drive_slots": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "phys_treatment_channels": [
+        0,
+        3
+      ],
+      "write_slots": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "subblock_id": "mech_1_hemodynamics",
+      "is_feedback": false,
+      "read_slots": [
+        0,
+        2,
+        4,
+        5,
+        23
+      ],
+      "read_lags_h": [
+        2.0,
+        0.0,
+        2.0,
+        0.0,
+        2.0
+      ],
+      "drive_slots": [
+        4,
+        5
+      ],
+      "phys_treatment_channels": [
+        1
+      ],
+      "write_slots": [
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "subblock_id": "mech_2_respiratory",
+      "is_feedback": false,
+      "read_slots": [
+        2,
+        8,
+        9,
+        19
+      ],
+      "read_lags_h": [
+        0.0,
+        2.0,
+        0.0,
+        2.0
+      ],
+      "drive_slots": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "phys_treatment_channels": [],
+      "write_slots": [
+        8,
+        9,
+        10,
+        11
+      ]
+    },
+    {
+      "subblock_id": "mech_3_hepatobiliary",
+      "is_feedback": false,
+      "read_slots": [
+        6,
+        12,
+        13,
+        14
+      ],
+      "read_lags_h": [
+        4.0,
+        6.0,
+        4.0,
+        2.0
+      ],
+      "drive_slots": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "phys_treatment_channels": [],
+      "write_slots": [
+        12,
+        13,
+        14,
+        15
+      ]
+    },
+    {
+      "subblock_id": "mech_4_renal_electrolyte",
+      "is_feedback": false,
+      "read_slots": [
+        5,
+        6,
+        16,
+        8
+      ],
+      "read_lags_h": [
+        2.0,
+        4.0,
+        4.0,
+        6.0
+      ],
+      "drive_slots": [
+        16,
+        17,
+        18,
+        19
+      ],
+      "phys_treatment_channels": [],
+      "write_slots": [
+        16,
+        17,
+        18,
+        19
+      ]
+    },
+    {
+      "subblock_id": "mech_5_coag_neuro_bacteremia",
+      "is_feedback": false,
+      "read_slots": [
+        0,
+        6,
+        9,
+        14,
+        18
+      ],
+      "read_lags_h": [
+        4.0,
+        2.0,
+        2.0,
+        2.0,
+        4.0
+      ],
+      "drive_slots": [
+        20,
+        22,
+        23
+      ],
+      "phys_treatment_channels": [],
+      "write_slots": [
+        20,
+        21,
+        22,
+        23
+      ]
+    },
+    {
+      "subblock_id": "fb_septic_shock",
+      "is_feedback": true,
+      "read_slots": [
+        6,
+        23
+      ],
+      "read_lags_h": [
+        4.0,
+        4.0
+      ],
+      "drive_slots": [],
+      "phys_treatment_channels": [],
+      "write_slots": [
+        0,
+        4
+      ]
+    },
+    {
+      "subblock_id": "fb_hypoxemia_strain",
+      "is_feedback": true,
+      "read_slots": [
+        9,
+        19
+      ],
+      "read_lags_h": [
+        4.0,
+        4.0
+      ],
+      "drive_slots": [],
+      "phys_treatment_channels": [],
+      "write_slots": [
+        6,
+        7
+      ]
+    }
+  ],
+  "readout_heads_interface": {
+    "abdominal_pain": {
+      "kind": "binary",
+      "read_slots": [
+        14,
+        22
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "absolute_neutrophil_count": {
+      "kind": "continuous",
+      "read_slots": [
+        1
+      ],
+      "readout_treatment_channels": [
+        0
+      ],
+      "half_life_h": 8.0,
+      "lag_h": 1.0
+    },
+    "altered_mental_status": {
+      "kind": "binary",
+      "read_slots": [
+        21
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "anorexia_poor_oral_intake": {
+      "kind": "binary",
+      "read_slots": [
+        0,
+        3
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "arterial_pao2": {
+      "kind": "continuous",
+      "read_slots": [
+        9
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 3.0,
+      "lag_h": 0.0
+    },
+    "arterial_ph": {
+      "kind": "continuous",
+      "read_slots": [
+        19
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 4.0,
+      "lag_h": 0.0
+    },
+    "biliary_duct_dilation": {
+      "kind": "binary",
+      "read_slots": [
+        13
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "blood_culture_positivity": {
+      "kind": "binary",
+      "read_slots": [
+        23
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "blood_urea_nitrogen": {
+      "kind": "continuous",
+      "read_slots": [
+        16,
+        5
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 4.0
+    },
+    "body_temperature": {
+      "kind": "continuous",
+      "read_slots": [
+        2
+      ],
+      "readout_treatment_channels": [
+        0,
+        2
+      ],
+      "half_life_h": 4.0,
+      "lag_h": 0.5
+    },
+    "chills_rigors": {
+      "kind": "binary",
+      "read_slots": [
+        1,
+        2
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "cough": {
+      "kind": "binary",
+      "read_slots": [
+        11,
+        8
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "crackles": {
+      "kind": "binary",
+      "read_slots": [
+        8
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "cva_tenderness": {
+      "kind": "binary",
+      "read_slots": [
+        17
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "d_dimer": {
+      "kind": "continuous",
+      "read_slots": [
+        20,
+        0
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 18.0,
+      "lag_h": 4.0
+    },
+    "dark_urine": {
+      "kind": "binary",
+      "read_slots": [
+        13
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 4.0
+    },
+    "dehydration_signs": {
+      "kind": "binary",
+      "read_slots": [
+        5
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "diarrhea": {
+      "kind": "binary",
+      "read_slots": [
+        22
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "diastolic_blood_pressure": {
+      "kind": "continuous",
+      "read_slots": [
+        4,
+        5
+      ],
+      "readout_treatment_channels": [
+        3
+      ],
+      "half_life_h": 2.0,
+      "lag_h": 0.0
+    },
+    "dyspnea": {
+      "kind": "binary",
+      "read_slots": [
+        9,
+        10
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "dysuria": {
+      "kind": "binary",
+      "read_slots": [
+        17
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "fatigue_malaise": {
+      "kind": "binary",
+      "read_slots": [
+        0,
+        3
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "fever_history": {
+      "kind": "binary",
+      "read_slots": [
+        2
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "flank_pain": {
+      "kind": "binary",
+      "read_slots": [
+        17
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "glasgow_coma_scale": {
+      "kind": "continuous",
+      "read_slots": [
+        21
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 6.0,
+      "lag_h": 0.0
+    },
+    "gram_negative_bacteremia": {
+      "kind": "binary",
+      "read_slots": [
+        23,
+        14
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "heart_rate": {
+      "kind": "continuous",
+      "read_slots": [
+        7
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 2.0,
+      "lag_h": 0.0
+    },
+    "jaundice": {
+      "kind": "binary",
+      "read_slots": [
+        13
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 6.0
+    },
+    "mean_arterial_pressure": {
+      "kind": "continuous",
+      "read_slots": [
+        4,
+        5
+      ],
+      "readout_treatment_channels": [
+        3
+      ],
+      "half_life_h": 2.0,
+      "lag_h": 0.0
+    },
+    "neutrophil_fraction": {
+      "kind": "continuous",
+      "read_slots": [
+        1
+      ],
+      "readout_treatment_channels": [
+        0
+      ],
+      "half_life_h": 8.0,
+      "lag_h": 1.0
+    },
+    "oxygen_saturation": {
+      "kind": "continuous",
+      "read_slots": [
+        9
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 3.0,
+      "lag_h": 0.0
+    },
+    "pao2_fio2_ratio": {
+      "kind": "continuous",
+      "read_slots": [
+        9
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 4.0,
+      "lag_h": 0.0
+    },
+    "platelet_count": {
+      "kind": "continuous",
+      "read_slots": [
+        20
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 36.0,
+      "lag_h": 6.0
+    },
+    "prothrombin_time_inr": {
+      "kind": "continuous",
+      "read_slots": [
+        15,
+        20
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 12.0
+    },
+    "prothrombin_time_seconds": {
+      "kind": "continuous",
+      "read_slots": [
+        15,
+        20
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 12.0
+    },
+    "pulmonary_consolidation": {
+      "kind": "binary",
+      "read_slots": [
+        8
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "pulmonary_infiltrate": {
+      "kind": "binary",
+      "read_slots": [
+        8
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "respiratory_rate": {
+      "kind": "continuous",
+      "read_slots": [
+        10
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 3.0,
+      "lag_h": 0.0
+    },
+    "right_upper_quadrant_pain": {
+      "kind": "binary",
+      "read_slots": [
+        14
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "right_upper_quadrant_tenderness": {
+      "kind": "binary",
+      "read_slots": [
+        14
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "serum_albumin": {
+      "kind": "continuous",
+      "read_slots": [
+        3,
+        15
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 96.0,
+      "lag_h": 12.0
+    },
+    "serum_alkaline_phosphatase": {
+      "kind": "continuous",
+      "read_slots": [
+        13,
+        12
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 120.0,
+      "lag_h": 12.0
+    },
+    "serum_alt": {
+      "kind": "continuous",
+      "read_slots": [
+        12,
+        13
+      ],
+      "readout_treatment_channels": [
+        1
+      ],
+      "half_life_h": 47.0,
+      "lag_h": 2.0
+    },
+    "serum_ast": {
+      "kind": "continuous",
+      "read_slots": [
+        12,
+        13
+      ],
+      "readout_treatment_channels": [
+        1
+      ],
+      "half_life_h": 17.0,
+      "lag_h": 1.0
+    },
+    "serum_bicarbonate": {
+      "kind": "continuous",
+      "read_slots": [
+        19
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 8.0,
+      "lag_h": 0.0
+    },
+    "serum_bilirubin_direct": {
+      "kind": "continuous",
+      "read_slots": [
+        13,
+        12
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 36.0,
+      "lag_h": 6.0
+    },
+    "serum_bilirubin_total": {
+      "kind": "continuous",
+      "read_slots": [
+        13,
+        12
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 36.0,
+      "lag_h": 6.0
+    },
+    "serum_creatine_kinase": {
+      "kind": "continuous",
+      "read_slots": [
+        22
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 6.0
+    },
+    "serum_creatinine": {
+      "kind": "continuous",
+      "read_slots": [
+        16
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 18.0,
+      "lag_h": 4.0
+    },
+    "serum_crp": {
+      "kind": "continuous",
+      "read_slots": [
+        0
+      ],
+      "readout_treatment_channels": [
+        2
+      ],
+      "half_life_h": 19.0,
+      "lag_h": 6.0
+    },
+    "serum_ferritin": {
+      "kind": "continuous",
+      "read_slots": [
+        3,
+        0
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 72.0,
+      "lag_h": 12.0
+    },
+    "serum_gamma_glutamyl_transferase": {
+      "kind": "continuous",
+      "read_slots": [
+        13,
+        12
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 96.0,
+      "lag_h": 12.0
+    },
+    "serum_glucose": {
+      "kind": "continuous",
+      "read_slots": [
+        0
+      ],
+      "readout_treatment_channels": [
+        0
+      ],
+      "half_life_h": 6.0,
+      "lag_h": 0.0
+    },
+    "serum_lactate": {
+      "kind": "continuous",
+      "read_slots": [
+        6
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 4.0,
+      "lag_h": 0.5
+    },
+    "serum_ldh": {
+      "kind": "continuous",
+      "read_slots": [
+        12,
+        8,
+        6
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 2.0
+    },
+    "serum_potassium": {
+      "kind": "continuous",
+      "read_slots": [
+        16,
+        19
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "serum_procalcitonin": {
+      "kind": "continuous",
+      "read_slots": [
+        1,
+        23
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 3.0
+    },
+    "serum_sodium": {
+      "kind": "continuous",
+      "read_slots": [
+        18
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 8.0
+    },
+    "shock": {
+      "kind": "binary",
+      "read_slots": [
+        4,
+        6
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "systolic_blood_pressure": {
+      "kind": "continuous",
+      "read_slots": [
+        4,
+        5
+      ],
+      "readout_treatment_channels": [
+        3
+      ],
+      "half_life_h": 2.0,
+      "lag_h": 0.0
+    },
+    "urine_leukocyte_esterase_positivity": {
+      "kind": "binary",
+      "read_slots": [
+        17
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "urine_nitrite_positivity": {
+      "kind": "binary",
+      "read_slots": [
+        17
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "urine_output": {
+      "kind": "continuous",
+      "read_slots": [
+        16,
+        5
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 4.0,
+      "lag_h": 0.0
+    },
+    "white_blood_cell_count": {
+      "kind": "continuous",
+      "read_slots": [
+        1
+      ],
+      "readout_treatment_channels": [
+        0
+      ],
+      "half_life_h": 8.0,
+      "lag_h": 1.0
+    }
+  }
+}
