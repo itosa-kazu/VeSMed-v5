@@ -197,10 +197,31 @@ $$\theta = \big(\text{onset\_h} \in G_{\text{onset}},\; \text{severity} \in G_{\
 
 本节公式与 `v7/benchmark_progressive.py` 逐符号一致，拆盲前写死，之后不改。
 
-### 7.1 逐步揭晓切分与防泄漏协议
-- **输入窗口**：仅暴露 `day <= cutoff_day`（默认 `cutoff_day = 1.0`）的可排名观测、暴露史与已知治疗动作（默认 `causal_cutoff` 模式，不泄露 `day > cutoff_day` 的未来处置；另有可选 `--reveal-future-actions` 反事实模式，两侧接收完全相同列表）。
-- **防泄漏硬裁剪**：构造给 LLM 的摘要（`build_clean_vignette`）强制剥离 `paper_diagnosis*`、`target_disease*`、`source_pmcid/pmid/url/doi/title/citation`、`typicality`、`confirmatory_evidence`（及所有 `use_in_ranking: false` 段落）、`treatment_and_outcome`、`outcome`、`quality_warnings` 及所有 `day > cutoff_day` 数据。
+### 7.1 逐步揭晓切分、晚出结果回报延迟与防泄漏协议（2026-12-13 业主四条裁定定稿）
+- **输入窗口与治疗揭示（裁定 B.2）**：
+  - 仅暴露可揭晓时刻 $\le \text{cutoff\_day}$（默认 `cutoff_day = 1.0`）的可排名观测、暴露史与已知治疗动作。
+  - **主项严格采用 `causal_cutoff` 模式**：不给 `day > cutoff_day` 才开始的治疗；
+  - **参考报告并排输出 `--reveal-future-actions` 模式**（提前给出截止日后已执行的治疗），两份并排列出，不混用。
+- **晚出结果检查按回报日揭晓（裁定 B.1，两边同一规则）**：
+  - 练习病例 JSON 保持原样不修改；新考题整理时推荐对培养等晚出结果项在记录中直接标注结果回报日（`result_day`，或将 `day` 记为结果回报日）。
+  - 在对照脚本中，V6 侧与直接问大模型侧共用同一过滤器 `filter_patient_by_result_availability`：
+    1. 若病例观测记录显式带有 `result_day`，该条观测的可揭晓时刻为 `result_day`；
+    2. 若只记了采样日 `day`，则按下表加上默认回报延迟 `lag_days`，仅当 `day + lag_days <= cutoff_day` 时向两边揭晓：
+
+| 词表项 ID | 検査名（日本語 / English） | 默认回报延迟 (`lag_days`) | 临床依据 |
+|---|---|---:|---|
+| `blood_culture_positivity` | 血液培養陽性 / Blood culture positivity | `2.0` 天（48h） | 常规血培养阳报与初鉴周期（与 `v6/poker_decision.py` `DELAYED_CULTURE_ITEM_IDS` 对齐） |
+| `gram_negative_bacteremia` | グラム陰性桿菌菌血症 / Gram-negative organism in blood culture | `2.0` 天（48h） | 血培养阳报后革兰染色/鉴定周期 |
+| `urine_culture_positivity` | 尿培養陽性 / Urine culture positivity | `2.0` 天（48h） | 常规尿培养定量与菌种回报周期 |
+| `csf_viral_pcr_positivity` | 髄液ウイルスPCR / CSF viral PCR positivity | `1.0` 天（24h） | 常规外送/批次脑脊液病毒 PCR 回报周期 |
+
+  - 其余床旁迅速抗原（`legionella_urinary_antigen`、`pneumococcal_rapid_antigen`、`respiratory_viral_antigen_or_pcr`）、常规血生化、生命体征、影像与症状体征默认延迟为 `0.0` 天（当日揭晓）。
+- **防泄漏硬裁剪**：构造给 LLM 的摘要（`build_clean_vignette`）强制剥离 `paper_diagnosis*`、`target_disease*`、`source_pmcid/pmid/url/doi/title/citation`、`typicality`、`confirmatory_evidence`（及所有 `use_in_ranking: false` 段落）、`treatment_and_outcome`、`outcome`、`quality_warnings` 及所有可揭晓时刻 `> cutoff_day` 的数据。
 - **预测目标窗口**：`cutoff_day < day <= horizon_end_day`（默认 `horizon_end_day = 7.0`）的全部词表连续数值观测 `(item_id, day)`（同项每 0.5 天桶去重取最晚值）。
+- **名单外病例范围与统一标法（裁定 B.3 & 标法统一）**：
+  - 考场中所有病例（名单内与名单外）给两侧的输入/提示格式完全同构，绝不通过去掉预测项向模型泄露「此例在名单外」；
+  - **打分时，主项 STE 严格只计算名单内病例（`condition == "full_deck"` 且真病在名单内）**；名单外病例只计入第二项「都不像」正确拒答率，不计入主项 STE；
+  - V6 侧与直接问大模型侧的 JSON/Markdown 输出统一用字符串 `"OUT_OF_DECK"` 标识名单外病例真病。
 - **双口径并报**：
   - **主口径**：27 项共享浴缸连续项（`BATHTUB_ITEM_IDS`）；
   - **全量参考口径**：词表全部 102 项连续项。
@@ -210,23 +231,23 @@ $$\theta = \big(\text{onset\_h} \in G_{\text{onset}},\; \text{severity} \in G_{\
 1. **单点误差**：
    $$e_{c,i,t} = \frac{|T_i(\hat{y}_{c,i,t}) - T_i(y_{c,i,t})|}{\sigma_i}$$
    若某一方漏填或输出不可解析/非正对数数值，记入缺失率并在误差计算中以健康中位数 $T_i(\text{healthy\_mid})$ 替代计罚分（同时单列仅有效点误差与覆盖率，防跳题刷分）。
-2. **层级等权聚合（防密集采血单例垄断全集）**：
-   $$\bar{e}_{c,i} = \frac{1}{|T_{c,i}|} \sum_{t \in T_{c,i}} e_{c,i,t}, \qquad E_c = \frac{1}{|I_c|} \sum_{i \in I_c} \bar{e}_{c,i}, \qquad \bar{E} = \frac{1}{N} \sum_{c=1}^{N} E_c$$
+2. **层级等权聚合（防密集采血单例垄断全集；仅对名单内病例聚合）**：
+   $$\bar{e}_{c,i} = \frac{1}{|T_{c,i}|} \sum_{t \in T_{c,i}} e_{c,i,t}, \qquad E_c = \frac{1}{|I_c|} \sum_{i \in I_c} \bar{e}_{c,i}, \qquad \bar{E} = \frac{1}{N_{\text{in-deck}}} \sum_{c \in \mathcal{C}_{\text{in-deck}}} E_c$$
 3. **临床直观辅指标**：
    - 对数项几何倍数中位误差 $\text{GMFE} = \exp(\operatorname{median}|\ln \hat{y} - \ln y|)$；
    - 方向命中率 $\text{DirAcc}$：对早期有观测且后期变化 $|T_i(y_t) - T_i(y_{t_0})| \ge 0.5\sigma_i$ 的点，预测变化方向与真实方向一致的比例。
 
 ### 7.3 第二项打分公式：名单外拒答与不误拒（完整名单 + 拿掉答案）
 - **条件 A（`full_deck`）**：完整候选名单（加 `none_fit` / `__unknown__`）。对真病在名单内的病例计误拒答率 $\text{FPR}_{\text{reject}}$（以及 Top-1 命中率、假加冕率）。
-- **条件 B（`leave_one_out` + 天然名单外病例）**：对名单内病例删去 `true_leaf` 重跑；对天然名单外病例直接用完整名单跑。计正确拒答率 $\text{TPR}_{\text{reject}}$。
+- **条件 B（`leave_one_out` + 天然名单外病例 `OUT_OF_DECK`）**：对名单内病例删去 `true_leaf` 重跑；对天然名单外病例直接用完整名单跑。计正确拒答率 $\text{TPR}_{\text{reject}}$。
 - **净拒答辨别度**：
   $$J_{\text{reject}} = \text{TPR}_{\text{reject}} - \text{FPR}_{\text{reject}}$$
 
-### 7.4 直接问同一大模型的干净会话方式与自身出入（Noise Floor）胜负判定
+### 7.4 直接问同一大模型的干净会话方式与自身出入（Noise Floor）胜负判定（裁定 B.4）
 - **如何开干净新会话**（可替换 `LLMBackend` 接口）：
-  1. **首选本地 CLI 后端（`agy`）**：每题（每例 × 每条件 × 每遍）独立启动 `agy --new-project --disable-slash-commands --model gemini-4-neon-high --output-format json -p`，并在临时空目录（`tempfile.TemporaryDirectory`）运行，确保不加载仓库 `AGENTS.md` 与任何历史对话；解析输出 JSON 时强制审计 `tool_calls_detected == False`（若出现工具调用则该条作废并记录）。
-  2. **直调 API 后端（`gemini_api`）**：使用 Python 标准库 `urllib` 直调 Google Gemini REST API（零工具声明、零项目上下文、支持设定 `temperature`）。
-  3. **离线可审计链路（`export_prompts` + `file_replay`）**：先导出无泄漏 `prompts_bundle.jsonl`，外部执行保存全部原样回答至 `raw_llm_responses.jsonl`，再用 `file_replay` 确定性复算全部指标。
+  1. **正式与练习统一走本机登录的 `agy`（无需 API 钥匙）**：每题（每例 × 每条件 × 每遍）独立启动 `agy -p <prompt> --disable-slash-commands --model gemini-4-neon-high --output-format json`（不带 `--new-project`，在固定的空目录如 `<temp>/vesmed_agy_clean_cwd` 运行且强校验目录为空，防加载仓库 `AGENTS.md`；读写明写 UTF-8；预估命令行超过 `28,000` 字符时自动切 `--input-format stream-json --output-format stream-json` 经 UTF-8 stdin 零截断传递）；解析顶层 `response` 字段，强制审计 `tool_calls` / `tool_uses` / `denied_actions` 均为空（出现即作废并记录）；连续失败 3 次即中止并返回非零退出码，存在任何失败时报告第 1 行明写失败数。
+  2. **离线可审计与增量重问链路（`export_prompts`、`file_replay`、`partial_replay`、`agy_reask_missing`）**：支持按 `prompt_sha256` 逐字比对，未变提示直接重放，变动提示仅导出或仅重问变动子集。
+  3. **保留备选 `gemini_api` 接口**（不作为本机默认，仅保留代码兼容性）。
 - **重复询问与噪音底（$R \ge 2$ 遍）**：
   - 点对点自身轨迹出入 $\Delta_{\text{self}}^{\text{point}}$：对所有无序重复对 $(r_1 < r_2)$ 计算 $|T_i(\hat{y}^{(r_1)}_{c,i,t}) - T_i(\hat{y}^{(r_2)}_{c,i,t})| / \sigma_i$，按与 STE 相同的层级聚合。
   - 轮次总分极差 $\Delta_{\text{self}}^{\text{score}} = \max_r \bar{E}_{\text{LLM}}^{(r)} - \min_r \bar{E}_{\text{LLM}}^{(r)}$。
