@@ -356,6 +356,26 @@ def _item_name(vocab: Vocab, iid: str) -> str:
     return f"{it.name_ja} / {it.name_en}" if it else iid
 
 
+def _verdict_words(res: "ei.V7InferenceResult") -> str:
+    """引擎判决照它自己判的那几条原因说白话（条件与 engine_inference.infer_v7 判决处逐条对应，只读结果里的数）。"""
+    if res.verdict == "identified":
+        return "认定是第 1 个"
+    if res.verdict == "expand_list":
+        if res.p_unknown >= 0.50:
+            return "名单上都不像，要扩名单"
+        return "名单上都不像，要扩名单（第 1 名比「都不像」好得不够多）"
+    why = []
+    if res.top_disease_prob < 0.90:
+        why.append("第 1 名不到九成")
+    if res.p_unknown >= 0.10:
+        why.append("「都不像」还有一成以上")
+    if res.gof_p < 0.02:
+        why.append(f"第 1 名预计的样子和这些所见对得不够好（拟合检验 p={res.gof_p:.3g}）")
+    if res.gof_unexplained_nats + res.gof_claimed_nats >= 8.0:
+        why.append("有一大块所见第 1 名解释不了")
+    return "还不敢认定（" + "；".join(why) + "）" if why else "还不敢认定"
+
+
 def _card_name(system: V7System, did: str) -> str:
     if did == "__unknown__":
         return "都不像（名单外）"
@@ -593,8 +613,7 @@ def run(case_file: Path, out_file: Path, blocks_dir: Path, cutoff_day: float | N
     for i, d in enumerate(ranked[:TOP_N_SHOWN], 1):
         L.append(f"  {i}. {_card_name(system, d)}　{post[d]*100:.0f}%")
     L.append(f"  都不像（名单上没有）：{p_unk*100:.0f}%")
-    verdict_word = {"identified": "认定是第 1 个", "split": "还分不开", "expand_list": "名单上都不像，要扩名单"}.get(res.verdict, res.verdict)
-    L.append(f"  引擎的判决：{verdict_word}")
+    L.append(f"  引擎的判决：{_verdict_words(res)}")
     if res.verdict == "expand_list" and p_unk >= 0.5:
         L.append("  （名单上的 %d 个病没有一个对得上这些所见。）" % n_cards)
     L.append("")
