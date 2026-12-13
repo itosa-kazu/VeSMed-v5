@@ -60,6 +60,34 @@ EXAM_CATEGORIES_EXCLUDED = {"symptom", "context"}
 # ---------------------------------------------------------------------------
 
 
+LOG_ODDS_SHOWN = math.log(1.25)  # 赔率变不到 1.25 倍的所见不列
+
+
+def _log_odds(res: Any, did: str) -> float:
+    """某张卡对「其余所有可能（其他卡 + 都不像）」的对数赔率，按引擎自己的边际似然和先验算（不经已饱和的后验百分数）。"""
+    lm = res.log_marginal_liks
+    cands = [d for d in res.posterior if d != "__unknown__"]
+    n = max(len(cands), 1)
+    lp_each = math.log((1.0 - ei.PRIOR_UNKNOWN_MASS) / n)
+    joints = {d: lm[d] + lp_each for d in cands if d in lm}
+    joints["__unknown__"] = res.log_lik_unknown + math.log(ei.PRIOR_UNKNOWN_MASS)
+    if did not in joints:
+        return -math.inf
+    others = np.asarray([v for k, v in joints.items() if k != did], dtype=np.float64)
+    m = float(np.max(others))
+    return float(joints[did] - (m + math.log(float(np.sum(np.exp(others - m))))))
+
+
+def _ratio(x: float) -> str:
+    r = math.exp(min(x, 700.0))
+    if r < 10:
+        return f"{r:.1f}"
+    if r < 1000:
+        return f"{r:.0f}"
+    e = int(math.floor(math.log10(r)))
+    return f"{r / 10 ** e:.0f}×10^{e}" if e < 300 else "极大"
+
+
 class PlainStop(Exception):
     """入口该停下时说的一句白话。"""
 
@@ -413,7 +441,7 @@ def run(case_file: Path, out_file: Path, blocks_dir: Path, cutoff_day: float | N
             continue
         r2 = _infer(system, p2, vocab, overrides, screener)
         for d in explained:
-            loo[d][iid] = post[d] - r2.posterior.get(d, 0.0)
+            loo[d][iid] = _log_odds(res, d) - _log_odds(r2, d)
 
     # 每张靠前卡的格点细节（身体状态、往后预测、下一项检查都从这里来）
     prepared = _prepared(system, patient, vocab)
@@ -571,14 +599,15 @@ def run(case_file: Path, out_file: Path, blocks_dir: Path, cutoff_day: float | N
         L.append("  （名单上的 %d 个病没有一个对得上这些所见。）" % n_cards)
     L.append("")
 
-    L.append("三、凭什么（拿掉这一条再算一遍，它的把握变多少个百分点；正 = 这条在给它加分）")
+    L.append("三、凭什么（拿掉这一条再算一遍：有这条比没这条，它对「其余所有可能（含都不像）」的赔率是几倍；×N = 加分，÷N = 扣分）")
+    last_val = {iid: _obs_text(vocab, obs[-1]) for iid, obs in by_item.items()}
     for d in explained:
         contrib = sorted(loo[d].items(), key=lambda kv: -abs(kv[1]))
-        plus = [(i, v) for i, v in contrib if v > 0.005][:4]
-        minus = [(i, v) for i, v in contrib if v < -0.005][:3]
+        plus = [(i, v) for i, v in contrib if v > LOG_ODDS_SHOWN][:4]
+        minus = [(i, v) for i, v in contrib if v < -LOG_ODDS_SHOWN][:3]
         short = _card_name(system, d).split(" / ")[0]
-        ptxt = "、".join(f"{vocab.items[i].name_ja} +{v*100:.0f}" for i, v in plus) or "无"
-        mtxt = "、".join(f"{vocab.items[i].name_ja} {v*100:.0f}" for i, v in minus) or "无"
+        ptxt = "、".join(f"{vocab.items[i].name_ja}（{last_val[i]}）×{_ratio(v)}" for i, v in plus) or "无"
+        mtxt = "、".join(f"{vocab.items[i].name_ja}（{last_val[i]}）÷{_ratio(-v)}" for i, v in minus) or "无"
         L.append(f"  {short}：加分 {ptxt}；扣分 {mtxt}")
     L.append("")
 
