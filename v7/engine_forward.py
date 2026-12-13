@@ -451,18 +451,25 @@ def forward_simulate(
                 h_exp = np.broadcast_to(h[:, None, :], (g_len, t_len, h.shape[-1]))
                 out_rh = rh.net.forward(x_rh, h_exp)  # (G, T, 2)
                 delta_z_raw = out_rh[:, :, 0]
-                p_sys = np.clip(_sigmoid(out_rh[:, :, 1]), 0.02, 0.99)
-                # 强制延迟生效 + 锁死清除半衰期浴缸积分
+                p_sys_raw = np.clip(_sigmoid(out_rh[:, :, 1]), 0.02, 0.99)
+                # 强制延迟生效；p_sys 沿用同延迟与慢包络记忆，避免治疗撤除刺激瞬间把浴缸惯性抹平
                 delta_z_lagged = _shift_lag_2d(delta_z_raw, rh.lag_h, dt_h, 0.0)
-                delta_z_int = exact_bathtub_integrate(
-                    delta_z_lagged, dt_h=dt_h, half_life_h=max(rh.half_life_h, 2.0), c0=np.zeros(g_len)
+                hl_sys = max(rh.half_life_h, 2.0)
+                p_init = p_sys_raw[:, 0]
+                p_lagged = _shift_lag_2d(p_sys_raw, rh.lag_h, dt_h, p_init)
+                p_mem = exact_bathtub_integrate(
+                    p_lagged, dt_h=dt_h, half_life_h=max(4.0 * hl_sys, 96.0), c0=p_init
                 )
+                p_sys = np.clip(np.maximum(p_lagged, p_mem), 0.02, 0.99)
             else:
-                delta_z_int = np.zeros((g_len, t_len), dtype=np.float64)
+                delta_z_lagged = np.zeros((g_len, t_len), dtype=np.float64)
                 p_sys = np.full((g_len, t_len), 0.02, dtype=np.float64)
+                hl_sys = 24.0
 
-            # 叠加任何活跃病块的局部连续输出头（同样强制延迟 + 积分）
+            # 叠加任何活跃病块的局部连续输出头（同样强制延迟 + 质量守恒浴缸积分）
             p_total = p_sys
+            linear_focal_int = np.zeros((g_len, t_len), dtype=np.float64)
+            log_focal_dz = np.zeros((g_len, t_len), dtype=np.float64)
             for k, db in enumerate(diseases):
                 fh = db.focal_heads.get(iid)
                 if fh is None or fh.kind != "continuous":
@@ -476,19 +483,41 @@ def forward_simulate(
                 h_exp = np.broadcast_to(h[:, None, :], (g_len, t_len, h.shape[-1]))
                 out_fh = fh.net.forward(x_fh, h_exp)
                 dz_f = _shift_lag_2d(out_fh[:, :, 0] * mask_f, fh.lag_h, dt_h, 0.0)
-                dz_f_int = exact_bathtub_integrate(dz_f, dt_h=dt_h, half_life_h=max(fh.half_life_h, 2.0), c0=np.zeros(g_len))
-                delta_z_int = delta_z_int + dz_f_int
-                p_f = np.clip(_sigmoid(out_fh[:, :, 1]) * mask_f, 0.0, 0.98)
+                hl_f = max(fh.half_life_h, 2.0)
+                if v_item.log_scale:
+                    log_focal_dz = log_focal_dz + dz_f
+                    if rh is None:
+                        hl_sys = hl_f
+                else:
+                    linear_focal_int = linear_focal_int + exact_bathtub_integrate(
+                        dz_f, dt_h=dt_h, half_life_h=hl_f, c0=np.zeros(g_len)
+                    )
+                p_f_raw = np.clip(_sigmoid(out_fh[:, :, 1]) * mask_f, 0.0, 0.98)
+                p_f_lag = _shift_lag_2d(p_f_raw, fh.lag_h, dt_h, 0.0)
+                p_f_mem = exact_bathtub_integrate(
+                    p_f_lag, dt_h=dt_h, half_life_h=max(4.0 * hl_f, 96.0), c0=np.zeros(g_len)
+                )
+                p_f = np.clip(np.maximum(p_f_lag, p_f_mem), 0.0, 0.98)
                 p_total = np.clip(1.0 - (1.0 - p_total) * (1.0 - p_f), 0.02, 0.99)
 
-            z_mu = base_z[:, None] + delta_z_int
             if v_item.log_scale:
-                mu_orig = np.clip(np.exp(np.clip(z_mu, -20.0, 20.0)) - v_item.log_offset, lo, hi)
+                # 物理质量守恒浴缸：对数尺度血浆指标（CRP/PCT/AST/ALT/Bil/ALP/GGT/CK 等）
+                # 必须在原单位浓度空间做一阶指数积分，才能忠实呈现 4-6h 起升、36-50h 达峰及精确 t_1/2 清除动力学。
+                z_target = base_z[:, None] + delta_z_lagged + log_focal_dz
+                c_target = np.clip(np.exp(np.clip(z_target, -20.0, 20.0)) - v_item.log_offset, lo, hi)
+                mu_orig = np.clip(
+                    exact_bathtub_integrate(c_target, dt_h=dt_h, half_life_h=hl_sys, c0=base_orig),
+                    lo,
+                    hi,
+                )
                 z_mu_clipped = np.log(np.maximum(mu_orig + v_item.log_offset, 1e-9))
                 z_exp = p_total * z_mu_clipped + (1.0 - p_total) * base_z[:, None]
                 exp_orig = np.clip(np.exp(np.clip(z_exp, -20.0, 20.0)) - v_item.log_offset, lo, hi)
             else:
-                mu_orig = np.clip(z_mu, lo, hi)
+                delta_z_int = exact_bathtub_integrate(
+                    delta_z_lagged, dt_h=dt_h, half_life_h=hl_sys, c0=np.zeros(g_len)
+                ) + linear_focal_int
+                mu_orig = np.clip(base_orig[:, None] + delta_z_int, lo, hi)
                 exp_orig = np.clip(p_total * mu_orig + (1.0 - p_total) * base_orig[:, None], lo, hi)
 
             readout_mu[iid] = mu_orig

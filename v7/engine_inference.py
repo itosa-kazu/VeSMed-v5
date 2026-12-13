@@ -32,10 +32,23 @@ from .engine_blocks import (
     _apply_activation,
     _sigmoid,
     get_v7_continuous_bounds,
+    get_v7_item_kinetics,
 )
 from .engine_forward import CompiledMechanismBank, ForwardOutput, _shift_lag_2d, forward_simulate
 
 EPS_OUTLIER: float = 0.05
+EPS_OUTLIER_BIN: float = 0.04
+ALPHA_UNK_CONT: float = 0.22
+ALPHA_UNK_BIN: float = 0.16
+Q_UNK_POS_BIN: float = 0.65
+OPEN_WORLD_RANGE_SIGMA: float = 6.0
+OPEN_WORLD_SLOPE_SCALE: float = 1.6
+UNK_REGIMES: tuple[tuple[float, float], ...] = (
+    (0.15, 0.10),  # 局所轻症未知病 / Focal unknown
+    (0.45, 0.16),  # 中度多系统未知病 / Moderate multi-organ unknown
+    (0.70, 0.20),  # 重症全身炎症/败血症未知病 / Systemic critical unknown
+)
+GOF_ALLOWANCE_NATS: float = 5.0
 PRIOR_UNKNOWN_MASS: float = 0.20
 LOG2PI: float = math.log(2.0 * math.pi)
 COARSE_WINDOWS_H: tuple[tuple[float, float], ...] = (
@@ -72,18 +85,27 @@ def extract_patient_static_features(patient: V6Patient, n_in: int = 7, host_z: f
 
 
 def map_v6_actions_to_v7_treatments(patient: V6Patient) -> tuple[TreatmentEvent, ...]:
-    """将病例中的动作统一转换为 V7 的带时刻脉冲/阶跃 TreatmentEvent（零病名特判）。"""
+    """将病例中的动作统一转换为 V7 的带时刻脉冲/阶跃 TreatmentEvent（零病名特判，纯药理通道映射）。
+
+    通道约定（写入 v7/blocks/state_manual.json）：
+    - etio ch 0: β-ラクタム系/一般細菌抗菌薬或停药 (start_betalactam_antibiotics, start_antibiotics, stop_suspected_drug)
+    - etio ch 1: 解剖学的ソースコントロール・ドレナージ (ercp_biliary_drainage, source_control_drainage 等)
+    - etio ch 2: 非定型肺炎カバー抗菌薬 / 抗ウイルス薬 (start_atypical_coverage, start_antibiotics, start_antivirals)
+    - phys ch 0 / readout ch 0: 副腎皮質ステロイド (start_corticosteroids)
+    - phys ch 1: 輸液蘇生 (iv_fluid_resuscitation)
+    - phys ch 2 / readout ch 3: 昇圧薬 (start_vasopressors)
+    - phys ch 3 / readout ch 2: 抗IL-6受容体抗体トシリズマブ (start_tocilizumab)
+    """
     out: list[TreatmentEvent] = []
     for act in patient.actions:
         aid = act.action_id
-        if aid in (
-            "start_antibiotics",
-            "start_betalactam_antibiotics",
-            "start_atypical_coverage",
-            "start_antivirals",
-            "stop_suspected_drug",
-        ):
+        if aid == "start_antibiotics":
             out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="etio", channel_idx=0))
+            out.append(TreatmentEvent(aid + "_atyp", act.t_h, None, waveform="step", dose_scale=1.0, target="etio", channel_idx=2))
+        elif aid in ("start_betalactam_antibiotics", "stop_suspected_drug"):
+            out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="etio", channel_idx=0))
+        elif aid in ("start_atypical_coverage", "start_antivirals"):
+            out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="etio", channel_idx=2))
         elif aid in (
             "ercp_biliary_drainage",
             "cholecystectomy_or_gallbladder_drainage",
@@ -97,6 +119,14 @@ def map_v6_actions_to_v7_treatments(patient: V6Patient) -> tuple[TreatmentEvent,
         elif aid == "start_corticosteroids":
             out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="phys", channel_idx=0))
             out.append(TreatmentEvent(aid + "_readout", act.t_h, None, waveform="step", dose_scale=1.0, target="readout", channel_idx=0))
+        elif aid == "iv_fluid_resuscitation":
+            out.append(TreatmentEvent(aid, act.t_h, None, waveform="pulse", dose_scale=1.0, target="phys", channel_idx=1, pulse_duration_h=36.0))
+        elif aid == "start_vasopressors":
+            out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="phys", channel_idx=2))
+            out.append(TreatmentEvent(aid + "_readout", act.t_h, None, waveform="step", dose_scale=1.0, target="readout", channel_idx=3))
+        elif aid == "start_tocilizumab":
+            out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="phys", channel_idx=3))
+            out.append(TreatmentEvent(aid + "_readout", act.t_h, None, waveform="step", dose_scale=1.0, target="readout", channel_idx=2))
         else:
             out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="phys", channel_idx=1))
     return tuple(out)
@@ -387,16 +417,29 @@ class CoarseScreener:
                 x_rh = np.stack(feats, axis=-1)  # (n_act, T, n_in)
                 out_rh = rh.net.forward(x_rh, h_exp_bt[:n_act])  # (n_act, T, 2)
                 dz_lag = _shift_lag_2d(out_rh[:, :, 0], rh.lag_h, dt_h, 0.0)
-                dz_int = exact_bathtub_integrate(dz_lag, dt_h=dt_h, half_life_h=max(rh.half_life_h, 2.0), c0=np.zeros(n_act))
-                p_sys = np.clip(_sigmoid(out_rh[:, :, 1]), 0.02, 0.99)
-                z_mu = bz + dz_int
+                hl_sys = max(rh.half_life_h, 2.0)
+                p_sys_raw = np.clip(_sigmoid(out_rh[:, :, 1]), 0.02, 0.99)
+                p_init = p_sys_raw[:, 0]
+                p_lag = _shift_lag_2d(p_sys_raw, rh.lag_h, dt_h, p_init)
+                p_mem = exact_bathtub_integrate(
+                    p_lag, dt_h=dt_h, half_life_h=max(4.0 * hl_sys, 96.0), c0=p_init
+                )
+                p_sys = np.clip(np.maximum(p_lag, p_mem), 0.02, 0.99)
                 if it.log_scale:
-                    mu_orig = np.clip(np.exp(np.clip(z_mu, -20.0, 20.0)) - it.log_offset, lo, hi)
+                    c_target = np.clip(np.exp(np.clip(bz + dz_lag, -20.0, 20.0)) - it.log_offset, lo, hi)
+                    mu_orig = np.clip(
+                        exact_bathtub_integrate(
+                            c_target, dt_h=dt_h, half_life_h=hl_sys, c0=np.full(n_act, b_orig, dtype=np.float64)
+                        ),
+                        lo,
+                        hi,
+                    )
                     z_mu_c = np.log(np.maximum(mu_orig + it.log_offset, 1e-9))
                     z_exp = p_sys * z_mu_c + (1.0 - p_sys) * bz
                     z_dev_bt = (z_exp - bz) / sig
                 else:
-                    mu_orig = np.clip(z_mu, lo, hi)
+                    dz_int = exact_bathtub_integrate(dz_lag, dt_h=dt_h, half_life_h=hl_sys, c0=np.zeros(n_act))
+                    mu_orig = np.clip(bz + dz_int, lo, hi)
                     exp_orig = np.clip(p_sys * mu_orig + (1.0 - p_sys) * b_orig, lo, hi)
                     z_dev_bt = (exp_orig - bz) / sig
 
@@ -746,6 +789,541 @@ class V7InferenceResult:
     log_lik_unknown: float
     timing_ms: dict[str, float]                  # {"coarse_ms", "fine_forward_ms", "likelihood_ms", "unknown_ms", "total_ms"}
     predicted_future_labs: dict[tuple[str, float], float] = field(default_factory=dict)
+    gof_p: float = 1.0
+    gof_unexplained_nats: float = 0.0
+    gof_claimed_nats: float = 0.0
+    score_ledger: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _PreparedContBlock:
+    item_id: str
+    item: Item
+    t_h: np.ndarray            # (m,)
+    y_z: np.ndarray            # (m,)
+    sig_base: float
+    sig_aff: float             # 对称受累尺度 max(sig_base, 0.22 * max_dev)，与 AGENTS.md 峰值范围/4 一致
+    base_z_ref: float
+    weight: float              # 结构共线去重权 1/sqrt(同主读格已观测项数)，两侧完全对称
+    chol_aff: np.ndarray       # (m, m)
+    logdet_aff: float
+    v_ones_aff: np.ndarray     # L_aff^{-1} 1_m，供自由幅值开放世界边际似然闭式求解
+    a_ones_aff: float          # 1^T Sigma_aff^{-1} 1
+    chol_trend: np.ndarray | None
+    logdet_trend: float
+    v_ones_trend: np.ndarray | None
+    a_ones_trend: float
+    chol_base: np.ndarray      # (m, m)
+    logdet_base: float
+    ll_base_ref: float
+    ll_open_aff_ref: float
+    ll_unk: float              # MAP 开放世界档位下未乘 weight 的单项对数似然
+    is_abnormal: bool
+
+
+@dataclass(frozen=True)
+class _PreparedBinBlock:
+    item_id: str
+    item: Item
+    t_h: np.ndarray            # (m,)
+    y_bin: np.ndarray          # (m,)
+    p0: float
+    q_unk: float
+    ll_unk: float
+    is_abnormal_pos: bool
+
+
+@dataclass(frozen=True)
+class _PreparedPatientBlocks:
+    cont_blocks: tuple[_PreparedContBlock, ...]
+    bin_blocks: tuple[_PreparedBinBlock, ...]
+    ll_unk_total: float
+    latest_cont_obs: dict[str, tuple[float, float]]  # item_id -> (t_h, y_z)
+
+
+def _chol_and_logdet(cov: np.ndarray) -> tuple[np.ndarray, float]:
+    chol = np.linalg.cholesky(cov)
+    logdet = float(2.0 * np.sum(np.log(np.diag(chol))))
+    return chol, logdet
+
+
+def _mvn_logpdf_batch(resid_gm: np.ndarray, chol_mm: np.ndarray, logdet: float) -> tuple[np.ndarray, np.ndarray]:
+    """计算批量残差 resid_gm (G, m) 在协方差 L L^T 下的二次型 q (G,) 与对数密度 lp (G,)。"""
+    m = resid_gm.shape[1]
+    if m == 1:
+        z = resid_gm[:, 0] / float(chol_mm[0, 0])
+        q = z * z
+    else:
+        sol = np.linalg.solve(chol_mm, resid_gm.T)  # (m, G)
+        q = np.sum(sol * sol, axis=0)
+    lp = -0.5 * (m * LOG2PI + logdet + q)
+    return lp, q
+
+
+def _open_world_aff_logpdf_batch(
+    resid_gm: np.ndarray,
+    chol_cov: np.ndarray,
+    logdet_cov: float,
+    v_ones: np.ndarray,
+    a_ones: float,
+    sig_aff: float,
+) -> np.ndarray:
+    """开放世界自由幅值边际对数似然：
+    假设未知病把该项推向未知持久水平 delta ~ Uniform[-W, +W]（W = 6*sig_aff，超界平滑高斯衰减）。
+    与平滑趋势协方差组合后，对任意幅值与上升/下降斜率的异常轨迹，候选相对零模型的奥卡姆增益恒温和有界。
+    """
+    m = resid_gm.shape[1]
+    s_eff = max(sig_aff, 1e-6)
+    w_range = OPEN_WORLD_RANGE_SIGMA * s_eff
+    if m == 1:
+        delta_hat = resid_gm[:, 0]
+        q_perp = np.zeros_like(delta_hat)
+    else:
+        w_mg = np.linalg.solve(chol_cov, resid_gm.T)         # (m, G)
+        delta_hat = (v_ones @ w_mg) / max(a_ones, 1e-12)
+        q_tot = np.sum(w_mg * w_mg, axis=0)
+        q_perp = np.maximum(0.0, q_tot - a_ones * delta_hat * delta_hat)
+    excess = np.maximum(0.0, np.abs(delta_hat) - w_range)
+    tail_pen = -0.5 * ((excess / (3.0 * s_eff)) ** 2)
+    const = -0.5 * (m * LOG2PI + logdet_cov) + 0.5 * math.log(2.0 * math.pi / max(a_ones, 1e-12)) - math.log(2.0 * w_range)
+    return const - 0.5 * q_perp + tail_pen
+
+
+def _open_world_mix_logpdf_batch(
+    resid_gm: np.ndarray,
+    chol_aff: np.ndarray,
+    logdet_aff: float,
+    v_ones_aff: np.ndarray,
+    a_ones_aff: float,
+    chol_trend: np.ndarray | None,
+    logdet_trend: float,
+    v_ones_trend: np.ndarray | None,
+    a_ones_trend: float,
+    sig_aff: float,
+) -> np.ndarray:
+    """2 成分开放世界平滑轨迹似然：50% 平台未知病 (cov_aff) + 50% 进展/消退趋势未知病 (cov_trend)。
+    彻底消除平直零模型在 PT/INR/GCS/Cr/BUN/Bil/GGT/ALT 等随时间攀升或下降指标上的 q_perp 二次型爆炸。
+    """
+    lp_flat = _open_world_aff_logpdf_batch(resid_gm, chol_aff, logdet_aff, v_ones_aff, a_ones_aff, sig_aff)
+    if chol_trend is None or v_ones_trend is None:
+        return lp_flat
+    lp_trend = _open_world_aff_logpdf_batch(resid_gm, chol_trend, logdet_trend, v_ones_trend, a_ones_trend, sig_aff)
+    log_half = math.log(0.5)
+    return np.logaddexp(log_half + lp_flat, log_half + lp_trend)
+
+
+def _chi2_sf_approx(chi2_val: float, df: int) -> float:
+    """Wilson-Hilferty 近似的卡方上尾 p 值（纯标准库，零 SciPy 依赖）。"""
+    if df <= 0 or chi2_val <= 0.0:
+        return 1.0
+    if df == 1:
+        return float(math.erfc(math.sqrt(chi2_val / 2.0)))
+    k = float(df)
+    w = 2.0 / (9.0 * k)
+    z = ((chi2_val / k) ** (1.0 / 3.0) - (1.0 - w)) / math.sqrt(w)
+    return float(min(max(0.5 * math.erfc(z / math.sqrt(2.0)), 0.0), 1.0))
+
+
+def _prepare_patient_blocks(
+    patient: V6Patient,
+    vocab: Vocab,
+    *,
+    modeled_cont_items: frozenset[str] | None = None,
+    explicit_baseline_labs: Mapping[str, float] | None = None,
+    cont_primary_slot: Mapping[str, int] | None = None,
+) -> _PreparedPatientBlocks:
+    """按项分块预计算相关观测协方差、结构共线去重权与开放世界零模型 __unknown__ 对数似然（与候选严格同尺度、同项集）。"""
+    cont_raw: dict[str, list[tuple[float, float]]] = {}
+    bin_raw: dict[str, list[tuple[float, float]]] = {}
+    latest_cont: dict[str, tuple[float, float]] = {}
+
+    for obs in patient.observations:
+        if obs.value is None or obs.censor_rule is not None:
+            continue
+        it = vocab.items.get(obs.item_id)
+        if it is None or it.category == "context":
+            continue
+        val = float(obs.value)
+        if not math.isfinite(val):
+            continue
+        if it.kind == "continuous":
+            if it.log_scale and val + it.log_offset <= 0.0:
+                continue
+            y_z = float(it.transform(val))
+            prev = latest_cont.get(obs.item_id)
+            if prev is None or obs.t_h >= prev[0] - 1e-9:
+                latest_cont[obs.item_id] = (float(obs.t_h), y_z)
+            if modeled_cont_items is not None and obs.item_id not in modeled_cont_items:
+                continue
+            cont_raw.setdefault(obs.item_id, []).append((float(obs.t_h), y_z))
+        elif it.kind == "binary":
+            bin_raw.setdefault(obs.item_id, []).append((float(obs.t_h), 1.0 if val >= 0.5 else 0.0))
+
+    # 纯图结构共线去重：多个已观测连续项读取同一主状态格 (read_slots[0]) 时按 1/sqrt(n_slot) 两侧对称折权，
+    # 防止同一生理格的 3-4 个派生指标（如 SBP/DBP/MAP、WBC/ANC/Neu%）以 3x 权重淹没其他器官异常。
+    slot_counts: dict[Any, int] = {}
+    item_slot_key: dict[str, Any] = {}
+    for iid in cont_raw:
+        skey: Any = cont_primary_slot[iid] if (cont_primary_slot is not None and iid in cont_primary_slot) else iid
+        item_slot_key[iid] = skey
+        slot_counts[skey] = slot_counts.get(skey, 0) + 1
+
+    n_regimes = len(UNK_REGIMES)
+    regime_totals = np.zeros(n_regimes, dtype=np.float64)
+
+    cont_staged: list[dict[str, Any]] = []
+    for iid in sorted(cont_raw.keys()):
+        pts = sorted(cont_raw[iid], key=lambda x: x[0])
+        it = vocab.items[iid]
+        t_arr = np.asarray([p[0] for p in pts], dtype=np.float64)
+        y_arr = np.asarray([p[1] for p in pts], dtype=np.float64)
+        m = len(pts)
+        sig = _item_sigma(it)
+        base_z_ref = (
+            float(it.transform(float(explicit_baseline_labs[iid])))
+            if (explicit_baseline_labs is not None and iid in explicit_baseline_labs)
+            else float(it.healthy_mid_log())
+        )
+        r_ref = (y_arr - base_z_ref)[None, :]
+        max_dev = float(np.max(np.abs(r_ref)))
+        # 对称受累尺度：正常项保持 healthy_sigma，显著异常项按峰值偏离/4.5 随幅值扩展（与 AGENTS.md 峰值范围/4 一致，候选与零模型完全共用）
+        sig_aff = max(sig, 0.22 * max_dev)
+
+        dt_mat = np.abs(t_arr[:, None] - t_arr[None, :])
+        corr = np.exp(-dt_mat / 120.0)
+        eye = np.eye(m, dtype=np.float64)
+        ones = np.ones((m, m), dtype=np.float64)
+
+        cov_aff = ((1.35 * sig_aff) ** 2) * ones + ((0.85 * sig_aff) ** 2) * corr + ((0.50 * sig_aff) ** 2) * eye
+        cov_base = ((0.75 * sig) ** 2) * ones + ((0.66 * sig) ** 2) * eye
+
+        c_aff, ld_aff = _chol_and_logdet(cov_aff)
+        c_base, ld_base = _chol_and_logdet(cov_base)
+        v_ones_aff = np.linalg.solve(c_aff, np.ones(m, dtype=np.float64))
+        a_ones_aff = float(np.dot(v_ones_aff, v_ones_aff))
+
+        t_span = float(t_arr[-1] - t_arr[0]) if m >= 2 else 0.0
+        if m >= 2 and t_span > 1e-6:
+            u_vec = (t_arr - float(np.mean(t_arr))) / max(0.5 * t_span, 24.0)
+            cov_trend = (
+                cov_aff
+                + ((OPEN_WORLD_SLOPE_SCALE * sig_aff) ** 2) * np.outer(u_vec, u_vec)
+                + ((0.65 * sig_aff) ** 2) * corr
+            )
+            c_tr, ld_tr = _chol_and_logdet(cov_trend)
+            v_ones_tr = np.linalg.solve(c_tr, np.ones(m, dtype=np.float64))
+            a_ones_tr = float(np.dot(v_ones_tr, v_ones_tr))
+        else:
+            c_tr, ld_tr, v_ones_tr, a_ones_tr = None, 0.0, None, 0.0
+
+        lp_base_arr, q_base_arr = _mvn_logpdf_batch(r_ref, c_base, ld_base)
+        lp_open_arr = _open_world_mix_logpdf_batch(
+            r_ref, c_aff, ld_aff, v_ones_aff, a_ones_aff, c_tr, ld_tr, v_ones_tr, a_ones_tr, sig_aff
+        )
+        ll_base_ref = float(lp_base_arr[0])
+        ll_open_aff_ref = float(lp_open_arr[0])
+        weight_i = 1.0 / math.sqrt(float(slot_counts[item_slot_key[iid]]))
+        ll_unk_per_reg: list[float] = []
+        for rk, (ac, _ab) in enumerate(UNK_REGIMES):
+            lu_k = float(np.logaddexp(math.log(1.0 - ac) + ll_base_ref, math.log(ac) + ll_open_aff_ref))
+            ll_unk_per_reg.append(lu_k)
+            regime_totals[rk] += weight_i * lu_k
+        z_rms = math.sqrt(max(float(q_base_arr[0]), 0.0) / max(m, 1))
+        cont_staged.append({
+            "item_id": iid,
+            "item": it,
+            "t_h": t_arr,
+            "y_z": y_arr,
+            "sig_base": sig,
+            "sig_aff": sig_aff,
+            "base_z_ref": base_z_ref,
+            "weight": weight_i,
+            "chol_aff": c_aff,
+            "logdet_aff": ld_aff,
+            "v_ones_aff": v_ones_aff,
+            "a_ones_aff": a_ones_aff,
+            "chol_trend": c_tr,
+            "logdet_trend": ld_tr,
+            "v_ones_trend": v_ones_tr,
+            "a_ones_trend": a_ones_tr,
+            "chol_base": c_base,
+            "logdet_base": ld_base,
+            "ll_base_ref": ll_base_ref,
+            "ll_open_aff_ref": ll_open_aff_ref,
+            "ll_unk_per_reg": ll_unk_per_reg,
+            "is_abnormal": (z_rms >= 2.2),
+        })
+
+    bin_staged: list[dict[str, Any]] = []
+    for iid in sorted(bin_raw.keys()):
+        pts = sorted(bin_raw[iid], key=lambda x: x[0])
+        it = vocab.items[iid]
+        t_arr = np.asarray([p[0] for p in pts], dtype=np.float64)
+        y_arr = np.asarray([p[1] for p in pts], dtype=np.float64)
+        p0 = min(max(float(it.healthy_prevalence or 0.01), 0.005), 0.50)
+        q_unk_per_reg: list[float] = []
+        ll_unk_per_reg_b: list[float] = []
+        for rk, (_ac, ab) in enumerate(UNK_REGIMES):
+            qk = min(max((1.0 - ab) * p0 + ab * Q_UNK_POS_BIN, p0), 0.50)
+            lu_b = float(np.mean(np.where(y_arr >= 0.5, math.log(qk), math.log(1.0 - qk))))
+            q_unk_per_reg.append(qk)
+            ll_unk_per_reg_b.append(lu_b)
+            regime_totals[rk] += lu_b
+        bin_staged.append({
+            "item_id": iid,
+            "item": it,
+            "t_h": t_arr,
+            "y_bin": y_arr,
+            "p0": p0,
+            "q_unk_per_reg": q_unk_per_reg,
+            "ll_unk_per_reg": ll_unk_per_reg_b,
+            "is_abnormal_pos": bool(np.max(y_arr) >= 0.5 and p0 <= 0.15),
+        })
+
+    # 层次化开放世界边际似然：在局所/中度/全身三档未知病之间按均匀先验求边际，
+    # 单项残余与逐项分账采用 MAP 档位（与边际总分差距 <= log(3) ≈ 1.1 nats）。
+    ll_unk_total = float(_logsumexp(regime_totals) - math.log(n_regimes))
+    best_rk = int(np.argmax(regime_totals))
+
+    cont_blocks = tuple(
+        _PreparedContBlock(
+            item_id=d["item_id"],
+            item=d["item"],
+            t_h=d["t_h"],
+            y_z=d["y_z"],
+            sig_base=d["sig_base"],
+            sig_aff=d["sig_aff"],
+            base_z_ref=d["base_z_ref"],
+            weight=d["weight"],
+            chol_aff=d["chol_aff"],
+            logdet_aff=d["logdet_aff"],
+            v_ones_aff=d["v_ones_aff"],
+            a_ones_aff=d["a_ones_aff"],
+            chol_trend=d["chol_trend"],
+            logdet_trend=d["logdet_trend"],
+            v_ones_trend=d["v_ones_trend"],
+            a_ones_trend=d["a_ones_trend"],
+            chol_base=d["chol_base"],
+            logdet_base=d["logdet_base"],
+            ll_base_ref=d["ll_base_ref"],
+            ll_open_aff_ref=d["ll_open_aff_ref"],
+            ll_unk=d["ll_unk_per_reg"][best_rk],
+            is_abnormal=d["is_abnormal"],
+        )
+        for d in cont_staged
+    )
+    bin_blocks = tuple(
+        _PreparedBinBlock(
+            item_id=d["item_id"],
+            item=d["item"],
+            t_h=d["t_h"],
+            y_bin=d["y_bin"],
+            p0=d["p0"],
+            q_unk=d["q_unk_per_reg"][best_rk],
+            ll_unk=d["ll_unk_per_reg"][best_rk],
+            is_abnormal_pos=d["is_abnormal_pos"],
+        )
+        for d in bin_staged
+    )
+
+    return _PreparedPatientBlocks(
+        cont_blocks=cont_blocks,
+        bin_blocks=bin_blocks,
+        ll_unk_total=ll_unk_total,
+        latest_cont_obs=latest_cont,
+    )
+
+
+def _score_forward_blocks(
+    fw: ForwardOutput,
+    prepared: _PreparedPatientBlocks,
+    *,
+    return_map_ledger_at: int | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[dict[str, Any]]]:
+    """按项分块计算候选轨迹在 G 个隐变量格点上的：
+    (total_ll_bounded, unexp_deficit_nats, claimed_deficit_nats, gof_chi2, gof_df, ledger_items)。
+    """
+    g_len = fw.state_history.shape[0]
+    t_h = fw.t_h
+    total_ll = np.zeros(g_len, dtype=np.float64)
+    unexp_nats = np.zeros(g_len, dtype=np.float64)
+    claim_nats = np.zeros(g_len, dtype=np.float64)
+    gof_chi2 = np.zeros(g_len, dtype=np.float64)
+    gof_df = np.zeros(g_len, dtype=np.int64)
+    ledger_items: list[dict[str, Any]] = []
+
+    log_eps = math.log(EPS_OUTLIER)
+    log_1m_eps = math.log(1.0 - EPS_OUTLIER)
+    g_idx = return_map_ledger_at
+
+    for blk in prepared.cont_blocks:
+        w = blk.weight
+        if blk.item_id not in fw.readout_mu:
+            total_ll += w * blk.ll_unk
+            continue
+        t_idx = np.argmin(np.abs(t_h[None, :] - blk.t_h[:, None]), axis=1)  # (m,)
+        mu_orig = fw.readout_mu[blk.item_id][:, t_idx]                      # (G, m)
+        p_aff_mat = fw.readout_p[blk.item_id][:, t_idx]                     # (G, m)
+        base_orig = fw.personal_baselines[blk.item_id]                      # (G,)
+
+        it = blk.item
+        if it.log_scale:
+            mu_z = np.log(np.maximum(mu_orig + it.log_offset, 1e-9))
+            base_z = np.log(np.maximum(base_orig + it.log_offset, 1e-9))
+        else:
+            mu_z = mu_orig
+            base_z = base_orig
+
+        r_aff = blk.y_z[None, :] - mu_z
+        lp_aff, q_aff = _mvn_logpdf_batch(r_aff, blk.chol_aff, blk.logdet_aff)
+
+        if float(np.max(np.abs(base_z - blk.base_z_ref))) < 1e-9:
+            lp_base = np.full(g_len, blk.ll_base_ref, dtype=np.float64)
+            lp_open = np.full(g_len, blk.ll_open_aff_ref, dtype=np.float64)
+        else:
+            r_base = blk.y_z[None, :] - base_z[:, None]
+            lp_base, _ = _mvn_logpdf_batch(r_base, blk.chol_base, blk.logdet_base)
+            lp_open = _open_world_mix_logpdf_batch(
+                r_base,
+                blk.chol_aff,
+                blk.logdet_aff,
+                blk.v_ones_aff,
+                blk.a_ones_aff,
+                blk.chol_trend,
+                blk.logdet_trend,
+                blk.v_ones_trend,
+                blk.a_ones_trend,
+                blk.sig_aff,
+            )
+
+        p_item = np.clip(np.max(p_aff_mat, axis=1), 0.02, 0.99)
+        ll_core = np.logaddexp(np.log(p_item) + lp_aff, np.log(1.0 - p_item) + lp_base)
+        ll_bounded = np.logaddexp(log_1m_eps + ll_core, log_eps + lp_open)
+        total_ll += w * ll_bounded
+
+        max_dev_sig = np.max(np.abs(mu_z - base_z[:, None]), axis=1) / max(blk.sig_base, 1e-6)
+        is_claimed = (p_item >= 0.50) & (max_dev_sig >= 1.5)
+        u_vec = np.where(~is_claimed, np.clip(blk.ll_unk - ll_core, 0.0, 4.5), 0.0) if blk.is_abnormal else np.zeros(g_len)
+        c_vec = np.where(is_claimed, np.clip(blk.ll_unk - ll_core, 0.0, 3.5), 0.0)
+        unexp_nats += w * u_vec
+        claim_nats += w * c_vec
+        m = len(blk.t_h)
+        gof_chi2 += np.where(is_claimed, np.minimum(q_aff, 16.0 * m), 0.0)
+        gof_df += np.where(is_claimed, m, 0)
+
+        if g_idx is not None:
+            cl_b = float(w * ll_bounded[g_idx])
+            cl_c = float(w * ll_core[g_idx])
+            ul = float(w * blk.ll_unk)
+            ledger_items.append({
+                "item_id": blk.item_id,
+                "kind": "continuous",
+                "weight": round(w, 4),
+                "in_story": bool(is_claimed[g_idx]),
+                "is_abnormal": bool(blk.is_abnormal),
+                "cand_ll_bounded": round(cl_b, 4),
+                "cand_ll_core": round(cl_c, 4),
+                "unk_ll": round(ul, 4),
+                "delta_bf": round(cl_b - ul, 4),
+                "u_contrib": round(float(w * u_vec[g_idx]), 4),
+                "c_contrib": round(float(w * c_vec[g_idx]), 4),
+            })
+
+    for blk in prepared.bin_blocks:
+        t_idx = np.argmin(np.abs(t_h[None, :] - blk.t_h[:, None]), axis=1)
+        p_arr = fw.readout_p.get(blk.item_id)
+        if p_arr is None:
+            p_mat = np.full((g_len, len(blk.t_h)), blk.p0, dtype=np.float64)
+        else:
+            p_mat = np.clip(p_arr[:, t_idx], 0.005, 0.985)
+        y_row = blk.y_bin[None, :]
+        ll_core = np.mean(np.where(y_row >= 0.5, np.log(p_mat), np.log(1.0 - p_mat)), axis=1)
+        p_mix = np.clip((1.0 - EPS_OUTLIER_BIN) * p_mat + EPS_OUTLIER_BIN * blk.q_unk, 1e-6, 1.0 - 1e-6)
+        ll_bounded = np.mean(np.where(y_row >= 0.5, np.log(p_mix), np.log(1.0 - p_mix)), axis=1)
+        total_ll += ll_bounded
+
+        max_p = np.max(p_mat, axis=1)
+        in_story_bin = max_p >= max(0.35, 3.0 * blk.p0)
+        u_vec = np.clip(blk.ll_unk - ll_core, 0.0, 3.5) if blk.is_abnormal_pos else np.zeros(g_len)
+        if float(np.max(blk.y_bin)) < 0.5:
+            claimed_absent = max_p >= 0.55
+            c_vec = np.where(claimed_absent, np.clip(blk.ll_unk - ll_core, 0.0, 3.0), 0.0)
+        else:
+            c_vec = np.zeros(g_len)
+        unexp_nats += u_vec
+        claim_nats += c_vec
+
+        if g_idx is not None:
+            cl_b = float(ll_bounded[g_idx])
+            cl_c = float(ll_core[g_idx])
+            ul = float(blk.ll_unk)
+            ledger_items.append({
+                "item_id": blk.item_id,
+                "kind": "binary",
+                "weight": 1.0,
+                "in_story": bool(in_story_bin[g_idx]),
+                "is_abnormal": bool(blk.is_abnormal_pos),
+                "obs_pos": bool(float(np.max(blk.y_bin)) >= 0.5),
+                "cand_p_max": round(float(max_p[g_idx]), 4),
+                "cand_ll_bounded": round(cl_b, 4),
+                "cand_ll_core": round(cl_c, 4),
+                "unk_ll": round(ul, 4),
+                "delta_bf": round(cl_b - ul, 4),
+                "u_contrib": round(float(u_vec[g_idx]), 4),
+                "c_contrib": round(float(c_vec[g_idx]), 4),
+            })
+
+    return total_ll, unexp_nats, claim_nats, gof_chi2, gof_df, ledger_items
+
+
+def _summarize_score_ledger(
+    *,
+    top_did: str,
+    ledger_items: Sequence[dict[str, Any]],
+    cand_ll_map: float,
+    cand_ll_marginal_raw: float,
+    unk_ll_total: float,
+    u_nats: float,
+    c_nats: float,
+    gof_excess: float,
+    gof_p: float,
+) -> dict[str, Any]:
+    buckets: dict[str, dict[str, Any]] = {
+        k: {"n_items": 0, "cand_ll_bounded": 0.0, "unk_ll": 0.0, "delta_bf": 0.0, "u_nats": 0.0, "c_nats": 0.0}
+        for k in ("cont_in_story", "cont_outside_story", "bin_in_story", "bin_outside_story")
+    }
+    for row in ledger_items:
+        prefix = "cont" if row["kind"] == "continuous" else "bin"
+        suffix = "in_story" if row["in_story"] else "outside_story"
+        b = buckets[f"{prefix}_{suffix}"]
+        b["n_items"] += 1
+        b["cand_ll_bounded"] += row["cand_ll_bounded"]
+        b["unk_ll"] += row["unk_ll"]
+        b["delta_bf"] += row["delta_bf"]
+        b["u_nats"] += row["u_contrib"]
+        b["c_nats"] += row["c_contrib"]
+    for b in buckets.values():
+        for fk in ("cand_ll_bounded", "unk_ll", "delta_bf", "u_nats", "c_nats"):
+            b[fk] = round(float(b[fk]), 4)
+
+    eff_marg = cand_ll_marginal_raw - gof_excess
+    sorted_items = sorted(ledger_items, key=lambda r: r["delta_bf"])
+    return {
+        "top_disease": top_did,
+        "cand_ll_bounded_map": round(float(cand_ll_map), 4),
+        "cand_ll_marginal_raw": round(float(cand_ll_marginal_raw), 4),
+        "gof_allowance_nats": GOF_ALLOWANCE_NATS,
+        "gof_unexplained_nats": round(float(u_nats), 4),
+        "gof_claimed_nats": round(float(c_nats), 4),
+        "gof_excess_nats": round(float(gof_excess), 4),
+        "cand_ll_marginal_eff": round(float(eff_marg), 4),
+        "unk_ll_total": round(float(unk_ll_total), 4),
+        "raw_log_bf": round(float(cand_ll_marginal_raw - unk_ll_total), 4),
+        "eff_log_bf": round(float(eff_marg - unk_ll_total), 4),
+        "gof_p": round(float(gof_p), 4),
+        "subtotals": buckets,
+        "items": sorted_items,
+    }
 
 
 def _score_forward_against_observations(
@@ -753,98 +1331,24 @@ def _score_forward_against_observations(
     patient: V6Patient,
     vocab: Vocab,
 ) -> np.ndarray:
-    """给定前向轨迹输出 fw (G 格点)，计算每个格点的有界混合对数似然 log_lik (G,)。"""
-    g_len = fw.state_history.shape[0]
-    t_h = fw.t_h
-    total_ll = np.zeros(g_len, dtype=np.float64)
-
-    for obs in patient.observations:
-        if obs.value is None or obs.censor_rule is not None:
-            continue
-        it = vocab.items.get(obs.item_id)
-        if it is None:
-            continue
-        val = float(obs.value)
-        if not math.isfinite(val):
-            continue
-        t_idx = int(np.argmin(np.abs(t_h - obs.t_h)))
-
-        if it.kind == "continuous":
-            if obs.item_id not in fw.readout_mu:
-                continue
-            y_z = it.transform(val)
-            mu_orig = fw.readout_mu[obs.item_id][:, t_idx]            # (G,)
-            p_aff = fw.readout_p[obs.item_id][:, t_idx]               # (G,)
-            base_orig = fw.personal_baselines[obs.item_id]            # (G,)
-
-            mu_z = np.log(np.maximum(mu_orig + it.log_offset, 1e-9)) if it.log_scale else mu_orig
-            base_z = np.log(np.maximum(base_orig + it.log_offset, 1e-9)) if it.log_scale else base_orig
-
-            sig_base = _item_sigma(it)
-            sig_aff = 1.6 * sig_base
-            sig_out = 6.0 * sig_base
-
-            lp_aff = -0.5 * (LOG2PI + 2.0 * math.log(sig_aff) + ((y_z - mu_z) / sig_aff) ** 2)
-            lp_base = -0.5 * (LOG2PI + 2.0 * math.log(sig_base) + ((y_z - base_z) / sig_base) ** 2)
-            lp_out = -0.5 * (LOG2PI + 2.0 * math.log(sig_out) + ((y_z - base_z) / sig_out) ** 2)
-
-            # 稳定混合对数似然：(1-eps)[p*N_aff + (1-p)*N_base] + eps*N_out
-            a1 = math.log(1.0 - EPS_OUTLIER) + np.log(np.clip(p_aff, 1e-6, 1.0)) + lp_aff
-            a2 = math.log(1.0 - EPS_OUTLIER) + np.log(np.clip(1.0 - p_aff, 1e-6, 1.0)) + lp_base
-            a3 = math.log(EPS_OUTLIER) + lp_out
-            m = np.maximum(np.maximum(a1, a2), a3)
-            total_ll += m + np.log(np.exp(a1 - m) + np.exp(a2 - m) + np.exp(a3 - m))
-
-        elif it.kind == "binary":
-            p_arr = fw.readout_p.get(obs.item_id)
-            if p_arr is None:
-                p_cur = np.full(g_len, min(max(float(it.healthy_prevalence or 0.01), 0.005), 0.50), dtype=np.float64)
-            else:
-                p_cur = p_arr[:, t_idx]
-            y_bin = 1.0 if val >= 0.5 else 0.0
-            prob_core = y_bin * p_cur + (1.0 - y_bin) * (1.0 - p_cur)
-            prob_mix = (1.0 - EPS_OUTLIER) * np.clip(prob_core, 1e-6, 1.0) + 0.5 * EPS_OUTLIER
-            total_ll += np.log(prob_mix)
-
-    return total_ll
+    """兼容旧调用签名：返回按项分块的有界混合对数似然 log_lik (G,)。"""
+    modeled = frozenset(fw.readout_mu.keys())
+    prepared = _prepare_patient_blocks(patient, vocab, modeled_cont_items=modeled)
+    ll, _, _, _, _, _ = _score_forward_blocks(fw, prepared)
+    return ll
 
 
 def _score_open_world_unknown(
     patient: V6Patient,
     vocab: Vocab,
     explicit_baseline_labs: Mapping[str, float] | None = None,
+    modeled_cont_items: frozenset[str] | None = None,
 ) -> float:
-    """开放世界零模型 __unknown__ 的对称有界宽尾对数似然（零通道写死门槛）。"""
-    total_ll = 0.0
-    for obs in patient.observations:
-        if obs.value is None or obs.censor_rule is not None:
-            continue
-        it = vocab.items.get(obs.item_id)
-        if it is None:
-            continue
-        val = float(obs.value)
-        if not math.isfinite(val):
-            continue
-        if it.kind == "continuous":
-            y_z = it.transform(val)
-            base_z = (
-                it.transform(float(explicit_baseline_labs[obs.item_id]))
-                if (explicit_baseline_labs is not None and obs.item_id in explicit_baseline_labs)
-                else it.healthy_mid_log()
-            )
-            sig_base = _item_sigma(it)
-            sig_unk = 3.5 * sig_base
-            lp_base = -0.5 * (LOG2PI + 2.0 * math.log(sig_base) + ((y_z - base_z) / sig_base) ** 2)
-            lp_unk = -0.5 * (LOG2PI + 2.0 * math.log(sig_unk) + ((y_z - base_z) / sig_unk) ** 2)
-            m = max(lp_base, lp_unk)
-            total_ll += math.log(0.5) + m + math.log(math.exp(lp_base - m) + math.exp(lp_unk - m))
-        elif it.kind == "binary":
-            p0 = min(max(float(it.healthy_prevalence or 0.01), 0.005), 0.50)
-            q_unk = max(p0, 0.22)
-            y_bin = 1.0 if val >= 0.5 else 0.0
-            prob = y_bin * q_unk + (1.0 - y_bin) * (1.0 - q_unk)
-            total_ll += math.log(max(prob, 1e-6))
-    return float(total_ll)
+    """开放世界零模型 __unknown__ 的按项分块对称对数似然（零通道写死门槛）。"""
+    prepared = _prepare_patient_blocks(
+        patient, vocab, modeled_cont_items=modeled_cont_items, explicit_baseline_labs=explicit_baseline_labs
+    )
+    return prepared.ll_unk_total
 
 
 def infer_v7(
@@ -905,6 +1409,31 @@ def infer_v7(
     needed_items = tuple(sorted(obs_item_ids | fc_item_ids))
     obs_only_items = tuple(sorted(obs_item_ids))
 
+    # 预计算按项分块的相关观测协方差、结构共线去重权与开放世界零模型 __unknown__（与候选严格同尺度、同项集）
+    tu0 = time.perf_counter()
+    modeled_cont_items = frozenset(
+        iid for iid, rh in system.readout_block.heads.items() if rh.kind == "continuous"
+    ) | frozenset(
+        iid
+        for db in system.disease_blocks.values()
+        for iid, fh in db.focal_heads.items()
+        if fh.kind == "continuous"
+    )
+    cont_primary_slot = {
+        iid: int(rh.read_slots[0])
+        for iid, rh in system.readout_block.heads.items()
+        if rh.kind == "continuous" and len(rh.read_slots) > 0
+    }
+    prepared_blocks = _prepare_patient_blocks(
+        patient,
+        vocab,
+        modeled_cont_items=modeled_cont_items,
+        explicit_baseline_labs=explicit_baseline_labs,
+        cont_primary_slot=cont_primary_slot,
+    )
+    ll_unk = prepared_blocks.ll_unk_total
+    unknown_ms = (time.perf_counter() - tu0) * 1000.0
+
     # 预编译机制块（在全部 Top-K 候选中共享）；大状态线 (D >= 256) 默认在机制块 MLP 内部走 float32 SIMD 加速，
     # 状态线累加、读数块与似然仍全程保持 float64。
     active_sbs = system.mechanism_block.active_subblocks(enable_feedback=enable_feedback)
@@ -914,6 +1443,7 @@ def infer_v7(
     # 阶段 2：若粗筛候选多于 top_k_fine，先对全部粗筛候选跑紧凑中网格（onset 3 点 × severity 2 点 × host_z=0，G=6），
     # 再对胜出的 top_k_fine 跑全量细网格 (4×3×3=36)，既保证 2,000–20,000 病规模下的毫秒级细算，又保留全部粗筛候选进入后验。
     log_marginals: dict[str, float] = {}
+    cand_gof_info: dict[str, tuple[float, float, float]] = {}  # did -> (gof_p, unexp_nats, claim_nats)
     cand_forecasts: dict[str, dict[tuple[str, float], float]] = {}
     fine_forward_s = 0.0
     likelihood_s = 0.0
@@ -952,8 +1482,13 @@ def infer_v7(
             )
             fine_forward_s += time.perf_counter() - tf0
             tl0 = time.perf_counter()
-            ll_med = _score_forward_against_observations(fw_med, patient, vocab)
-            log_marginals[did] = float(_logsumexp(ll_med) - math.log(g_med))
+            ll_med, u_med, c_med, q_med, df_med, _ = _score_forward_blocks(fw_med, prepared_blocks)
+            g_star_m = int(np.argmax(ll_med))
+            u_m = float(u_med[g_star_m])
+            c_m = float(c_med[g_star_m])
+            gof_ex_m = max(0.0, (u_m + c_m) - GOF_ALLOWANCE_NATS)
+            log_marginals[did] = float(_logsumexp(ll_med) - math.log(g_med) - gof_ex_m)
+            cand_gof_info[did] = (_chi2_sf_approx(float(q_med[g_star_m]), int(df_med[g_star_m])), u_m, c_m)
             likelihood_s += time.perf_counter() - tl0
 
         fine_candidates = [
@@ -961,6 +1496,10 @@ def infer_v7(
         ]
     else:
         fine_candidates = list(top_candidates)
+
+    fine_best_did: str | None = None
+    fine_best_ll: float = -1e30
+    fine_best_fw_and_idx: tuple[str, ForwardOutput, int, float, float, float, float, float] | None = None
 
     for did in fine_candidates:
         db = system.disease_blocks[did]
@@ -987,9 +1526,20 @@ def infer_v7(
         fine_forward_s += time.perf_counter() - tf0
 
         tl0 = time.perf_counter()
-        ll_grid = _score_forward_against_observations(fw, patient, vocab)  # (G,)
-        log_marg = _logsumexp(ll_grid) - math.log(g_len)
+        ll_grid, u_grid, c_grid, q_grid, df_grid, _ = _score_forward_blocks(fw, prepared_blocks)  # (G,)
+        g_star = int(np.argmax(ll_grid))
+        u_star = float(u_grid[g_star])
+        c_star = float(c_grid[g_star])
+        gof_p_star = _chi2_sf_approx(float(q_grid[g_star]), int(df_grid[g_star]))
+        gof_excess = max(0.0, (u_star + c_star) - GOF_ALLOWANCE_NATS)
+        log_marg_raw = float(_logsumexp(ll_grid) - math.log(g_len))
+        log_marg = log_marg_raw - gof_excess
         log_marginals[did] = float(log_marg)
+        cand_gof_info[did] = (gof_p_star, u_star, c_star)
+        if log_marg > fine_best_ll:
+            fine_best_ll = log_marg
+            fine_best_did = did
+            fine_best_fw_and_idx = (did, fw, g_star, float(ll_grid[g_star]), log_marg_raw, u_star, c_star, gof_p_star)
 
         if forecast_targets:
             w = np.exp(ll_grid - float(np.max(ll_grid)))
@@ -1008,10 +1558,22 @@ def infer_v7(
             cand_forecasts[did] = fc_map
         likelihood_s += time.perf_counter() - tl0
 
-    # 开放世界零模型 __unknown__
-    tu0 = time.perf_counter()
-    ll_unk = _score_open_world_unknown(patient, vocab, explicit_baseline_labs=explicit_baseline_labs)
-    unknown_ms = (time.perf_counter() - tu0) * 1000.0
+    # 仅为胜出的第一名候选生成逐项对数似然分账（几乎零开销，便于全透明审计开放世界拒答）
+    top_ledger: dict[str, Any] = {}
+    if fine_best_fw_and_idx is not None:
+        b_did, b_fw, b_gstar, b_ll_map, b_lm_raw, b_u, b_c, b_gof_p = fine_best_fw_and_idx
+        _, _, _, _, _, b_items = _score_forward_blocks(b_fw, prepared_blocks, return_map_ledger_at=b_gstar)
+        top_ledger = _summarize_score_ledger(
+            top_did=b_did,
+            ledger_items=b_items,
+            cand_ll_map=b_ll_map,
+            cand_ll_marginal_raw=b_lm_raw,
+            unk_ll_total=ll_unk,
+            u_nats=b_u,
+            c_nats=b_c,
+            gof_excess=max(0.0, (b_u + b_c) - GOF_ALLOWANCE_NATS),
+            gof_p=b_gof_p,
+        )
 
     # 归一化开放世界后验
     n_cands = max(len(top_candidates), 1)
@@ -1031,15 +1593,17 @@ def infer_v7(
     top_did = max(top_candidates, key=lambda d: posterior[d]) if top_candidates else "__unknown__"
     top_prob = posterior.get(top_did, 0.0)
     log_bf = (log_marginals[top_did] - ll_unk) if top_candidates else -999.0
+    gof_p_top, u_top, c_top = cand_gof_info.get(top_did, (1.0, 0.0, 0.0))
 
-    if p_unk >= 0.50 or log_bf < 1.40:
+    # 通用开放世界判决（与 AGENTS.md 判决几何一致：log BF >= 2.3 + 绝对拟合检验 p >= 0.02 + 无大块未解释残余）
+    if p_unk >= 0.50 or log_bf < 2.30:
         verdict = "expand_list"
-    elif top_prob >= 0.85 and p_unk < 0.20:
+    elif top_prob >= 0.90 and p_unk < 0.10 and gof_p_top >= 0.02 and (u_top + c_top) < 8.0:
         verdict = "identified"
     else:
         verdict = "split"
 
-    # 后验加权未来化验预测
+    # 后验加权未来化验预测（未知成分采用从早期末值按生理半衰期平滑回归的中性先验）
     pred_future: dict[tuple[str, float], float] = {}
     if forecast_targets and cand_forecasts:
         for iid, day in forecast_targets:
@@ -1058,7 +1622,16 @@ def infer_v7(
                 if (explicit_baseline_labs is not None and iid in explicit_baseline_labs)
                 else it.healthy_mid_log()
             )
-            z_mix += p_unk * base_z
+            latest = prepared_blocks.latest_cont_obs.get(iid)
+            if latest is not None:
+                t_last, z_last = latest
+                dt_fc = max(day * 24.0 - t_last, 0.0)
+                hl_item, _ = get_v7_item_kinetics(it)
+                decay_u = 0.5 ** (dt_fc / max(1.5 * hl_item, 24.0))
+                z_unk = base_z + decay_u * (z_last - base_z)
+            else:
+                z_unk = base_z
+            z_mix += p_unk * z_unk
             w_sum += p_unk
             if w_sum > 1e-12:
                 pred_future[(iid, day)] = float(it.untransform(z_mix / w_sum))
@@ -1083,4 +1656,8 @@ def infer_v7(
             "total_ms": round(total_ms, 3),
         },
         predicted_future_labs=pred_future,
+        gof_p=round(gof_p_top, 4),
+        gof_unexplained_nats=round(u_top, 3),
+        gof_claimed_nats=round(c_top, 3),
+        score_ledger=top_ledger,
     )
