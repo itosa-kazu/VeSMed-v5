@@ -7,6 +7,7 @@
   "differentials": [
     "legionella_pneumonia",
     "mycoplasma_pneumonia",
+    "chlamydophila_pneumonia",
     "viral_pneumonia",
     "aspiration_pneumonia",
     "pulmonary_tuberculosis",
@@ -16,14 +17,16 @@
     "acute_decompensated_heart_failure",
     "organizing_pneumonia",
     "acute_bronchitis",
-    "pneumocystis_pneumonia"
+    "pneumocystis_pneumonia",
+    "acute_cholangitis"
   ],
-  "n_params": 218,
+  "n_params": 266,
   "read_global_slots": [],
   "write_drive_slots": [
     0,
     1,
     2,
+    4,
     5,
     8,
     11,
@@ -44,16 +47,16 @@
         [
           0.16,
           0.0,
-          0.86,
-          0.02,
+          0.85,
+          0.0,
           -3.6,
           0.0
         ],
         [
           0.16,
           0.0,
-          0.86,
-          0.02,
+          0.85,
+          0.0,
           -3.6,
           0.0
         ],
@@ -98,6 +101,14 @@
           0.0
         ],
         [
+          0.5,
+          0.5,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
           0.6,
           0.4,
           0.0,
@@ -115,6 +126,7 @@
           0.0,
           0.0,
           0.0,
+          0.0,
           0.0
         ],
         [
@@ -125,67 +137,41 @@
           0.0,
           0.0,
           0.0,
+          0.0,
           0.0
         ],
         [
           0.0,
           0.0,
           0.0,
-          0.86,
-          0.3,
+          0.72,
+          0.34,
           0.0,
           0.0,
-          -0.65
+          0.0,
+          -0.75
         ],
         [
           0.0,
           0.0,
           0.0,
-          0.8,
-          0.3,
-          0.0,
-          0.0,
-          -0.35
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.65,
-          0.3,
-          0.0,
-          0.0,
-          -0.4
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.05,
-          0.03,
+          0.72,
           0.24,
-          0.12,
-          0.0
+          0.0,
+          0.0,
+          0.0,
+          -0.18
         ],
         [
           0.0,
           0.0,
           0.0,
+          0.5,
           0.18,
-          0.6,
-          0.0,
-          0.85,
-          0.0
-        ],
-        [
           0.0,
           0.0,
           0.0,
-          0.35,
-          0.75,
-          0.0,
-          0.0,
-          0.0
+          -0.45
         ],
         [
           0.0,
@@ -193,8 +179,53 @@
           0.0,
           0.0,
           0.0,
-          1.3,
           0.0,
+          0.0,
+          1.05,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.04,
+          0.04,
+          0.0,
+          0.12,
+          0.3,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.22,
+          0.72,
+          0.0,
+          0.58,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.25,
+          0.45,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.05,
+          0.0,
+          -0.5,
           0.0
         ]
       ]
@@ -202,15 +233,17 @@
     "biases": [
       [
         0.0,
-        -1.5,
+        -1.45,
         0.0,
         0.0,
         0.0,
-        -0.62,
-        -0.85,
-        -1.15
+        -0.46,
+        -0.88,
+        -1.18,
+        -1.1
       ],
       [
+        0.0,
         0.0,
         0.0,
         0.0,
@@ -223,39 +256,53 @@
       ]
     ],
     "film_h_indices": [
+      1,
       3,
       4
     ],
     "film_w_gamma": [
       [
+        0.08,
         0.22,
         0.1
       ],
       [
+        0.08,
         0.22,
         0.1
       ],
       [
-        -0.15,
+        0.0,
+        -0.18,
         0.05
       ],
       [
         0.0,
-        0.0
-      ],
-      [
         0.0,
         0.0
       ],
       [
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.12,
+        0.22,
+        0.14
+      ],
+      [
+        0.0,
+        0.0,
+        0.14
+      ],
+      [
+        0.12,
         0.2,
         0.15
       ],
       [
         0.0,
-        0.15
-      ],
-      [
         0.0,
         0.0
       ]
@@ -263,33 +310,46 @@
     "film_w_beta": [
       [
         0.0,
-        0.0
-      ],
-      [
         0.0,
         0.0
       ],
       [
         0.0,
-        0.0
-      ],
-      [
         0.0,
         0.0
       ],
       [
         0.0,
-        0.0
-      ],
-      [
         0.0,
         0.0
       ],
       [
         0.0,
+        0.0,
         0.0
       ],
       [
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
         0.0,
         0.0
       ]
@@ -307,7 +367,7 @@
         "weights": [
           [
             [
-              1.25,
+              1.3,
               0.1,
               0.0,
               0.0
@@ -344,14 +404,14 @@
           [
             [
               0.15,
-              1.15,
+              1.4,
               0.0,
               0.0
             ]
           ],
           [
             [
-              7.2
+              7.6
             ]
           ]
         ],
@@ -380,7 +440,7 @@
           [
             [
               0.1,
-              1.1,
+              1.2,
               0.0,
               0.0
             ]
@@ -408,7 +468,7 @@
       "item_id": "pleural_effusion",
       "kind": "binary",
       "lag_h": 12.0,
-      "half_life_h": 12.0,
+      "half_life_h": 24.0,
       "n_params": 7,
       "net": {
         "activation": "tanh",
@@ -416,14 +476,14 @@
           [
             [
               0.05,
-              0.85,
+              0.9,
               0.0,
               0.0
             ]
           ],
           [
             [
-              5.6
+              5.5
             ]
           ]
         ],
@@ -451,8 +511,8 @@
         "weights": [
           [
             [
-              0.25,
-              0.95,
+              0.3,
+              1.3,
               0.0,
               0.0
             ]
@@ -480,7 +540,7 @@
       "item_id": "pulmonary_consolidation",
       "kind": "binary",
       "lag_h": 4.0,
-      "half_life_h": 12.0,
+      "half_life_h": 24.0,
       "n_params": 7,
       "net": {
         "activation": "tanh",
@@ -488,14 +548,14 @@
           [
             [
               0.15,
-              1.35,
+              1.65,
               0.0,
               0.0
             ]
           ],
           [
             [
-              7.4
+              8.0
             ]
           ]
         ],
@@ -523,15 +583,15 @@
         "weights": [
           [
             [
-              0.55,
-              0.95,
+              0.6,
+              1.05,
               0.0,
               0.0
             ]
           ],
           [
             [
-              7.4
+              7.6
             ]
           ]
         ],
@@ -552,7 +612,7 @@
   "unit_notes": {
     "lesion_states": {
       "z0": "肺胞内細菌増殖負荷 / Alveolar bacterial replication load (tau_z_h[0] = 5.0h; 急性発症の12–24h立ち上がりと抗菌薬開始後24–48h解熱に対応)",
-      "z1": "大葉性実変・好中球性滲出負荷 / Lobar consolidation & neutrophilic exudate burden (tau_z_h[1] = 16.0h; 12–24h浸潤影明確化と48–72h臨床安定化に対応)"
+      "z1": "大葉性実変・好中球性滲出負荷 / Lobar consolidation & neutrophilic exudate burden (tau_z_h[1] = 16.0h; 12–24h浸潤影明確化と48–96h緩徐吸収に対応)"
     },
     "etio_treatment_channels": {
       "a0_ch0": "β-ラクタム系抗菌薬 / Beta-lactam antimicrobial (u0/z0 を 0 に抑え、z1 の緩徐な吸収とともに完全寛解)",
@@ -567,30 +627,31 @@
       "5: a1 (etio ch 1)"
     ],
     "core_net_hidden_units": [
-      "u0: alveolar bacterial replication drive (suppressed to 0 by beta-lactam a0=1.0; unaffected by drainage a1; FiLM h[3] neutropenia +0.22, h[4] frailty +0.10)",
-      "u1: carrying-capacity saturation knee for z0 (bias -1.50)",
-      "u2: lobar consolidation / neutrophilic exudate drive from z0 (FiLM h[3] neutropenia -0.15 blunts alveolar exudate)",
+      "u0: alveolar bacterial replication drive (0.16*z0 + 0.85*sev - 3.6*a0; zero tau_log drift; FiLM h[1] cirrhosis +0.08, h[3] neutropenia +0.22, h[4] frailty +0.10)",
+      "u1: carrying-capacity saturation knee for z0 (bias -1.45; keeps severe z0 ≈ 1.68)",
+      "u2: lobar consolidation / neutrophilic exudate drive from z0 (0.95*z0 + 0.05*z1 - 0.10*a1; FiLM h[3] neutropenia -0.18 blunts alveolar exudate, h[4] +0.05)",
       "u3: active bacterial burden passthrough (z0)",
       "u4: active consolidation burden passthrough (z1)",
-      "u5: high-burden alveolar-capillary spillover knee (z0 > 0.62 -> moderate 15–25% bacteremia & severe septic shock; FiLM h[3] +0.20, h[4] +0.15)",
-      "u6: extensive multilobar consolidation knee (z1 > 0.85 -> severe shunt / ARDS & hypovolemia; FiLM h[4] +0.15)",
-      "u7: systemic inflammatory saturation knee (0.60*z0 + 0.40*z1 > 1.15)"
+      "u5: alveolar-capillary spillover knee (z0 > 0.46 -> moderate ~10–15% and severe ~40–45% bacteremia; FiLM h[1] +0.12, h[3] +0.22, h[4] +0.14)",
+      "u6: extensive multilobar consolidation knee (z1 > 0.88 -> severe multilobar ARDS P/F < 200; FiLM h[4] +0.14)",
+      "u7: severe septic shock / distributive vasodilation threshold (0.50*z0 + 0.50*z1 > 1.18 -> severe CAP du[4] vasodilation & du[5] leak without exaggerating bacteremia; FiLM h[1] +0.12, h[3] +0.20, h[4] +0.15)",
+      "u8: systemic inflammatory saturation brake (0.60*z0 + 0.40*z1 > 1.10; keeps severe CRP, WBC & pyrexia aligned to the 2.0 scale)"
     ],
     "core_net_outputs": [
       "0: z0_target",
       "1: z1_target",
-      "2: du[0] il6_acute_phase (z0 + z1 双方から駆動し、抗菌薬開始後 24–48h の CRP ピークと緩徐低下を再現)",
-      "3: du[1] bacterial_pamp_neutrophil",
-      "4: du[2] hypothalamic_fever",
-      "5: du[5] hypovolemia",
-      "6: du[8] alveolar_consolidation (u6 により重症多葉浸潤・P/F<200 ARDS へ進展)",
-      "7: du[11] airway_pleural_irritation",
-      "8: du[23] bacteremia_load (u5 により重症肺炎球菌菌血症・敗血症性ショックを駆動)"
+      "2: du[0] il6_acute_phase (z0 + z1 双方から駆動し、抗菌薬開始後 24–36h の CRP ピークと緩徐低下を再現)",
+      "3: du[1] bacterial_pamp_neutrophil (定型肺炎らしい好中球優位 WBC 上昇)",
+      "4: du[2] hypothalamic_fever (中等症 ~39.0°C, 重症 ~39.5°C；レジオネラより控えめ)",
+      "5: du[4] vasodilation_leak (重症 u7 のみ：菌血症を過大にせず重症 CAP 敗血症性ショックを駆動)",
+      "6: du[5] hypovolemia",
+      "7: du[8] alveolar_consolidation (u6 により重症多葉浸潤・P/F ~175 ARDS へ進展)",
+      "8: du[11] airway_pleural_irritation (mech_2 の 0.55*s[8] を踏まえ 0/1/2 標尺に整合)",
+      "9: du[23] bacteremia_load (u5 で中等症 ~11%, 重症 ~45% の菌血症；u7 の負重みで重症域を軟飽和)"
     ],
-    "focal_heads_summary": "局所二値ヘッド (7 頭): chills_rigors, crackles, decreased_breath_sounds, pleural_effusion, pleuritic_chest_pain, pulmonary_consolidation, purulent_sputum"
+    "focal_heads_summary": "局所二値ヘッド (7 頭, tanh): chills_rigors, crackles, decreased_breath_sounds, pleural_effusion (t1/2 24h), pleuritic_chest_pain, pulmonary_consolidation (t1/2 24h), purulent_sputum"
   },
   "notes": {
-    "round_tag": "round2_textbook_check",
-    "authoring_mode": "aligned_with_shared_round2_and_cap_textbook"
+    "round_tag": "step4_intuition_refill"
   }
 }
