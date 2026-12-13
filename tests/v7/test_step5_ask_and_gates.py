@@ -11,6 +11,7 @@ import numpy as np
 
 from v6.schema import V6ActionEvent, V6Observation, V6Patient, load_v6_vocab
 from v7 import engine_inference as ei
+from v7.vocab_overlay import load_v7_vocab
 from v7.block_io import DEFAULT_BLOCKS_DIR, load_disease_block, load_state_manual, load_v7_system, parse_treatment_table
 from v7.mechanical_check import run_mechanical_checks
 
@@ -83,7 +84,7 @@ class TestCardOnsetGrid(unittest.TestCase):
                 load_disease_block(self.card)
 
     def test_inference_uses_card_grid(self) -> None:
-        vocab = load_v6_vocab()
+        vocab = load_v7_vocab(DEFAULT_BLOCKS_DIR)
         pat = V6Patient(case_id="t", observations=(V6Observation("body_temperature", 0.0, 38.5),))
         sys0 = load_v7_system(self.bd)
         r0 = ei.infer_v7(sys0, pat, vocab, top_k_coarse=len(sys0.disease_blocks), top_k_fine=len(sys0.disease_blocks))
@@ -101,7 +102,7 @@ class TestMechanicalGate(unittest.TestCase):
         shutil.copytree(DEFAULT_BLOCKS_DIR, self.tmp / "blocks")
         self.bd = self.tmp / "blocks"
         self.card = sorted((self.bd / "diseases").glob("*.json"))[0]
-        self.vocab = load_v6_vocab()
+        self.vocab = load_v7_vocab(DEFAULT_BLOCKS_DIR)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -183,7 +184,7 @@ class TestAskEntry(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_feature_overrides_none_is_identical(self) -> None:
-        vocab = load_v6_vocab()
+        vocab = load_v7_vocab(DEFAULT_BLOCKS_DIR)
         system = load_v7_system(DEFAULT_BLOCKS_DIR)
         pat = V6Patient(case_id="t", observations=(V6Observation("body_temperature", 0.0, 38.5),))
         n = len(system.disease_blocks)

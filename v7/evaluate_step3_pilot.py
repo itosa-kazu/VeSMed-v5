@@ -32,6 +32,7 @@ from typing import Any, Mapping, Sequence
 from v6.schema import V6ActionEvent, V6Patient, load_all_cards, load_patient_from_case_json, load_v6_vocab
 from vocab.vocab import Vocab
 
+from .vocab_overlay import load_v7_vocab
 from .benchmark_progressive import (
     OUT_OF_DECK_LABEL,
     V6_CARDS_DIR,
@@ -291,7 +292,7 @@ def run_step3_pilot_benchmark(
     v7_manifest = json.loads((blocks_dir / "manifest.json").read_text(encoding="utf-8"))
     v6_manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
 
-    vocab = load_v6_vocab()
+    vocab = load_v7_vocab(blocks_dir)
     entries = load_case_entries(manifest_path=manifest_path)
     v7_sys = load_v7_system(blocks_dir)
     v7_scr = CoarseScreener.build(v7_sys, vocab)

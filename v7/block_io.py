@@ -502,6 +502,16 @@ def refresh_v7_blocks_manifest(blocks_dir: Path = DEFAULT_BLOCKS_DIR) -> dict[st
         },
     }
 
+    # 第六步：可选的词表追加（有这个文件才进指纹；没有时总指纹与第五步及以前的算法完全相同）
+    voc_path = blocks_dir / "vocab_additions.json"
+    if voc_path.exists():
+        n_items = len((json.loads(voc_path.read_text(encoding="utf-8")) or {}).get("items") or [])
+        shared_hashes["vocab_additions"] = {
+            "path": _rel_path_str(voc_path, blocks_dir),
+            "n_items": n_items,
+            "sha256": sha256_file(voc_path),
+        }
+
     dis_hashes: dict[str, dict[str, Any]] = {}
     dis_dir = blocks_dir / "diseases"
     if dis_dir.exists():
@@ -519,6 +529,8 @@ def refresh_v7_blocks_manifest(blocks_dir: Path = DEFAULT_BLOCKS_DIR) -> dict[st
     h_all = hashlib.sha256()
     for k in ("state_manual", "patient_block", "mechanism_block", "readout_block"):
         h_all.update(f"{k}:{shared_hashes[k]['sha256']}\n".encode("utf-8"))
+    if "vocab_additions" in shared_hashes:
+        h_all.update(f"vocab_additions:{shared_hashes['vocab_additions']['sha256']}\n".encode("utf-8"))
     for did in sorted(dis_hashes.keys()):
         h_all.update(f"disease:{did}:{dis_hashes[did]['sha256']}\n".encode("utf-8"))
 
@@ -549,6 +561,16 @@ def verify_v7_blocks_manifest(blocks_dir: Path = DEFAULT_BLOCKS_DIR) -> tuple[bo
         if actual != info["sha256"]:
             errs.append(f"{k}: expected {info['sha256']}, got {actual}")
         h_all.update(f"{k}:{actual}\n".encode("utf-8"))
+    voc_info = m["shared_blocks"].get("vocab_additions")
+    voc_disk = blocks_dir / "vocab_additions.json"
+    if voc_info is not None:
+        fp = _resolve_manifest_entry_path(voc_info["path"], blocks_dir)
+        actual = sha256_file(fp) if fp.exists() else "MISSING"
+        if actual != voc_info["sha256"]:
+            errs.append(f"vocab_additions: expected {voc_info['sha256']}, got {actual}")
+        h_all.update(f"vocab_additions:{actual}\n".encode("utf-8"))
+    elif voc_disk.exists():
+        errs.append("vocab_additions.json 在块目录里，但 manifest 没有记它（先 --refresh-manifest）")
     for did in sorted(m["disease_blocks"].keys()):
         info = m["disease_blocks"][did]
         fp = _resolve_manifest_entry_path(info["path"], blocks_dir)
@@ -577,6 +599,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[v7.block_io] manifest refreshed: bundle_sha256={m['bundle_sha256']}")
         for k in ("state_manual", "patient_block", "mechanism_block", "readout_block"):
             print(f"  {k:16s} sha256={m['shared_blocks'][k]['sha256'][:16]}...")
+        if "vocab_additions" in m["shared_blocks"]:
+            print(f"  vocab_additions  sha256={m['shared_blocks']['vocab_additions']['sha256'][:16]}...")
         for did in sorted(m["disease_blocks"].keys()):
             print(f"  disease:{did:24s} sha256={m['disease_blocks'][did]['sha256'][:16]}...")
 

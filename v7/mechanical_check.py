@@ -8,7 +8,9 @@
    宿主向量下标在 h 的维数里）；
 5. 接线：病卡往某格施的推力要有机制子块在 drive_slots 里接（否则那份推力什么也不做）；
 6. 没病的人放着不动保持正常（无病、零特征跑 14 天，状态线和读数一点不动）；
-7. 每张卡在轻 / 中 / 重 × 宿主三档、带全部治疗信号时往前推，状态、病灶和读数都是有限数；整套倒推在一个最小输入上跑得完。
+7. 每张卡在轻 / 中 / 重 × 宿主三档、带全部治疗信号时往前推，状态、病灶和读数都是有限数；整套倒推在一个最小输入上跑得完；
+8. 词表追加（块目录里可选的 vocab_additions.json，第六步）：读得了、只追加不重名、种类是 binary / continuous、
+   continuous 的健康范围是有限数且下限 < 上限、binary 的健康人出现率在 (0, 1)。
 指纹由 `python -m v7.block_io --verify` 另查。
 
 坏了只报「哪个文件、哪一格、报错原话」，不说该改成什么。
@@ -39,6 +41,7 @@ from .block_io import (
 )
 from .engine_blocks import ONSET_GRID_MIN_H, SparseMLPBlock, TreatmentEvent, V7System
 from .engine_forward import forward_simulate
+from .vocab_overlay import VOCAB_ADDITIONS_NAME, additions_path, apply_vocab_additions, check_vocab_additions
 
 
 def _leaves(o: Any, p: str = ""):
@@ -54,12 +57,28 @@ def _leaves(o: Any, p: str = ""):
 
 def run_mechanical_checks(blocks_dir: Path, vocab: Vocab | None = None) -> tuple[list[dict[str, str]], int]:
     """返回 (problems, n_checks)。problems 每条 {file, where, error}；空 = 全过。"""
-    vocab = vocab or load_v6_vocab()
     problems: list[dict[str, str]] = []
     n_checks = 0
 
     def bad(file: str, where: str, error: str) -> None:
         problems.append({"file": file, "where": where, "error": error})
+
+    # 词表：基础词表 + 块目录里可选的 vocab_additions.json（第六步；只查读得进、只追加、种类和健康范围是算得动的数）
+    if vocab is None:
+        vocab = load_v6_vocab()
+        vpath = additions_path(blocks_dir)
+        if vpath.exists():
+            n_checks += 1
+            try:
+                vraw = json.loads(vpath.read_text(encoding="utf-8"))
+            except Exception as e:  # noqa: BLE001
+                bad(VOCAB_ADDITIONS_NAME, "", f"JSON 读不了: {e}")
+                return problems, n_checks
+            for where, err in check_vocab_additions(vraw, vocab):
+                bad(VOCAB_ADDITIONS_NAME, where, err)
+            if problems:
+                return problems, n_checks
+            apply_vocab_additions(vocab, vraw)
 
     files = [blocks_dir / n for n in ("state_manual.json", "patient_block.json", "mechanism_block.json", "readout_block.json")]
     files += sorted((blocks_dir / "diseases").glob("*.json"))

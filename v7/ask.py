@@ -35,6 +35,7 @@ from .benchmark_progressive import load_early_patient_with_result_delay
 from .block_io import DEFAULT_BLOCKS_DIR, load_v7_system, verify_v7_blocks_manifest
 from .engine_blocks import V7System, get_v7_continuous_bounds
 from .engine_forward import ForwardOutput, forward_simulate
+from .vocab_overlay import load_v7_vocab, vocab_splits
 
 ROOT = Path(__file__).resolve().parents[1]
 AGY = Path(os.environ.get("LOCALAPPDATA", r"C:\Users\wangw\AppData\Local")) / "agy" / "bin" / "agy.exe"
@@ -107,6 +108,7 @@ EXTRACT_RULES = """# 抽所见的规矩（只做这一件事）
   - 有无项（binary）：有 = 1，原文明说没有 = 0。没提到的不写。
 - 医生做的处理写进 `actions`：`action_id` 只能用 `动作表.md` 里的名字，写 `day` 和 `source_text_value`。表里没有的处理写进 `unmapped_findings`。
 - 年龄、性别写进 `demographics`（{"age": 数字, "sex": "M" / "F"}）。
+- 既往歴・生活歴・曝露歴：词表里有对应项的（词表 `context` 一节），照有无项写进 `observations`（有 = 1，原文明说没有 = 0）。
 - 背景写进 `host_features`（都可省）：`immunosuppression`（0 = 无，1 = 重度免疫抑制，如 HIV 且 CD4 很低、大剂量免疫抑制剂、移植后）、`neutropenia_severity`（0 = 无，0.9 = 重度粒细胞缺乏）、`cirrhosis_severity`（0 = 无，1 = 失代偿肝硬化）、`ckd_severity`（0 = 无，1 = 透析前后的重度慢性肾病）。
 - 原文里有、但词表里找不到对应项的所见（或说不清是哪天的、没法变成数的），一条一条写进 `unmapped_findings`：{"text": 原文那一句, "reason": 一句话说为什么没抽}。宁可多列，别丢。
 - `case.json` 的整体样子：
@@ -122,8 +124,16 @@ EXTRACT_RULES = """# 抽所见的规矩（只做这一件事）
 
 
 def _render_vocab_md(vocab: Vocab) -> str:
+    """给抽所见那场看的词表：按分类分节；被拆开的旧词不列（只列拆出来的新项）。"""
+    split_away = set(vocab_splits(vocab))
     lines = ["# 词表（引擎认得的所见；axis_id 只能用这里的 id）", "", "每行：id ｜ 日本語 ｜ English ｜ 种类 ｜ 单位", ""]
+    cat = None
     for it in sorted(vocab.items.values(), key=lambda x: (x.category or "", x.id)):
+        if it.id in split_away:
+            continue
+        if (it.category or "") != cat:
+            cat = it.category or ""
+            lines += ["", f"## {cat}", ""]
         lines.append(f"- `{it.id}` ｜ {it.name_ja} ｜ {it.name_en} ｜ {it.kind} ｜ {it.unit or ''}")
     return "\n".join(lines) + "\n"
 
@@ -418,7 +428,7 @@ def _slot_label(hint: str) -> str:
 
 def run(case_file: Path, out_file: Path, blocks_dir: Path, cutoff_day: float | None) -> str:
     t_all0 = time.perf_counter()
-    vocab = load_v6_vocab()
+    vocab = load_v7_vocab(blocks_dir)
     system = load_v7_system(blocks_dir)
     ok_manifest, _msgs, bundle_sha = verify_v7_blocks_manifest(blocks_dir)
     if not system.disease_blocks:
@@ -575,13 +585,15 @@ def run(case_file: Path, out_file: Path, blocks_dir: Path, cutoff_day: float | N
     for iid, obs in by_item.items():
         it = vocab.items[iid]
         vals = "、".join(f"{_day(o.t_h)} {_obs_text(vocab, o)}" for o in obs[:4])
-        mark = "" if iid in modeled else ("*" if it.kind == "continuous" else "°")
+        mark = "†" if (it.category or "") == "context" else ("" if iid in modeled else ("*" if it.kind == "continuous" else "°"))
         unit = f" {it.unit}" if (it.kind == "continuous" and it.unit) else ""
         parts.append(f"{it.name_ja} {vals}{unit}{mark}")
     for i in range(0, len(parts), 4):
         L.append("  " + "；".join(parts[i:i + 4]))
     acts = sorted(patient.actions, key=lambda a: a.t_h)
-    unmodeled = [vocab.items[i].kind for i in by_item if i not in modeled]
+    unmodeled = [vocab.items[i].kind for i in by_item if i not in modeled and (vocab.items[i].category or "") != "context"]
+    if any((vocab.items[i].category or "") == "context" for i in by_item):
+        L.append("  （带 † 的：背景（既往歴・生活歴・曝露歴这类），引擎这一版只当背景，不拿它打分）")
     if "continuous" in unmodeled:
         L.append("  （带 * 的：引擎没有这项的读数，这次没进打分）")
     if any(k != "continuous" for k in unmodeled):

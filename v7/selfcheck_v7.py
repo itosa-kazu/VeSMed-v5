@@ -23,6 +23,7 @@ import numpy as np
 from v6.schema import HostModifiers, V6Observation, V6Patient, load_v6_vocab
 from vocab.vocab import Vocab
 
+from .vocab_overlay import load_v7_vocab
 from .block_io import DEFAULT_BLOCKS_DIR, load_v7_system, verify_v7_blocks_manifest
 from .engine_blocks import V7System
 from .engine_forward import forward_simulate
@@ -387,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {m}", file=sys.stderr)
         return 2
 
-    vocab = load_v6_vocab()
+    vocab = load_v7_vocab(args.blocks_dir)
     system = load_v7_system(args.blocks_dir)
     report = run_synthetic_selfcheck(system, vocab, bundle_sha256=bundle_sha)
 

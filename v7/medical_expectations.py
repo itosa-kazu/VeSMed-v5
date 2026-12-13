@@ -20,6 +20,7 @@ from typing import Any
 from v6.schema import load_v6_vocab
 
 from .block_io import DEFAULT_BLOCKS_DIR, load_v7_system
+from .vocab_overlay import load_v7_vocab
 from .build_and_validate_diseases import run_disease_pharmacology_checks
 from .validate_block import run_four_health_tables
 
@@ -55,7 +56,7 @@ def _old_text(check_id: str) -> str:
 
 
 def build_report(blocks_dir: Path, *, with_selfcheck: bool = True) -> dict[str, Any]:
-    vocab = load_v6_vocab()
+    vocab = load_v7_vocab(blocks_dir)
     system = load_v7_system(blocks_dir)
     rows: list[dict[str, Any]] = []
     rep = run_four_health_tables(system, vocab, tag="medical_expectations", enable_feedback=True)

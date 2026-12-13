@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from v6.schema import HostModifiers, V6ActionEvent, V6Observation, V6Patient, load_v6_vocab
+from v7.vocab_overlay import load_v7_vocab
 from v7.block_io import (
     DEFAULT_BLOCKS_DIR,
     load_disease_block,
@@ -49,7 +50,7 @@ from v7.selfcheck_v7 import _synthesize_patient
 class TestStep3ForecastAlignmentC1C2(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.vocab = load_v6_vocab()
+        cls.vocab = load_v7_vocab(DEFAULT_BLOCKS_DIR)
         cls.system = load_v7_system(DEFAULT_BLOCKS_DIR)
         cls.screener = CoarseScreener.build(cls.system, cls.vocab)
 
@@ -228,7 +229,7 @@ class TestStep3ForecastAlignmentC1C2(unittest.TestCase):
 class TestStep3FillContextAndDifferentials(unittest.TestCase):
     def test_differentials_backward_compat_and_zero_param_impact(self) -> None:
         """D2：旧式卡（无 differentials 字段）读出为空元组；添加 differentials 不改 n_params、不改前向轨迹、读写无损。"""
-        vocab = load_v6_vocab()
+        vocab = load_v7_vocab(DEFAULT_BLOCKS_DIR)
         system = load_v7_system(DEFAULT_BLOCKS_DIR)
         for did, db in system.disease_blocks.items():
             self.assertIsInstance(db.differentials, tuple, f"{did}.differentials must be a tuple")

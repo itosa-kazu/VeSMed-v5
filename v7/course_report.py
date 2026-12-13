@@ -31,6 +31,7 @@ import numpy as np
 from v6.schema import load_v6_vocab
 from vocab.vocab import Vocab
 
+from .vocab_overlay import load_v7_vocab
 from .block_io import DEFAULT_BLOCKS_DIR, load_v7_system
 from .engine_blocks import DiseaseBlock, TreatmentEvent, V7System
 from .engine_forward import forward_simulate
@@ -176,7 +177,7 @@ def build_course_report(
 ) -> dict[str, Any]:
     """为单张病卡生成纯合成教科书核对病程表（不读任何病例）。"""
     blocks_dir = Path(blocks_dir)
-    v = vocab if vocab is not None else load_v6_vocab()
+    v = vocab if vocab is not None else load_v7_vocab(blocks_dir)
     system: V7System = load_v7_system(blocks_dir)
     if card_id not in system.disease_blocks:
         raise KeyError(f"Card {card_id!r} not found in {blocks_dir / 'diseases'}")

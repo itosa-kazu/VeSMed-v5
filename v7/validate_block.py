@@ -24,6 +24,7 @@ import numpy as np
 from v6.schema import load_v6_vocab
 from vocab.vocab import Vocab
 
+from .vocab_overlay import load_v7_vocab
 from .block_io import DEFAULT_BLOCKS_DIR, load_v7_system
 from .engine_blocks import (
     DiseaseBlock,
@@ -532,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--disable-feedback", action="store_true")
     args = ap.parse_args(argv)
 
-    vocab = load_v6_vocab()
+    vocab = load_v7_vocab(args.blocks_dir)
     system = load_v7_system(args.blocks_dir)
     rep = run_four_health_tables(system, vocab, enable_feedback=(not args.disable_feedback), tag=args.tag)
     save_health_tables(rep, args.out_dir, f"health_tables_{args.tag}")

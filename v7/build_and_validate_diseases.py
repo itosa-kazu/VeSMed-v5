@@ -26,6 +26,7 @@ import numpy as np
 
 from v6.schema import load_v6_vocab
 
+from .vocab_overlay import load_v7_vocab
 from .block_io import (
     DEFAULT_BLOCKS_DIR,
     load_v7_system,
@@ -163,8 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--validate-only", action="store_true", help="不跑 builder、不改写块 JSON 与 manifest，直接从 --blocks-dir 读块跑体检与药理核查")
     args = ap.parse_args(argv)
 
-    vocab = load_v6_vocab()
     blocks_dir = args.blocks_dir.resolve()
+    vocab = load_v7_vocab(blocks_dir)
 
     if args.validate_only:
         full_sys = load_v7_system(blocks_dir)
