@@ -20,10 +20,26 @@ from v7.block_io import (
     load_v7_system,
     refresh_v7_blocks_manifest,
     save_disease_block,
+    save_mechanism_block,
+    save_patient_block,
+    save_readout_block,
+    save_state_manual,
     verify_v7_blocks_manifest,
 )
 from v7.course_report import REPORT_DAYS, build_course_report, render_course_report_markdown
-from v7.engine_blocks import DiseaseBlock, make_random_mlp
+from v7.engine_blocks import (
+    DiseaseBlock,
+    MechanismBlock,
+    MechanismSubblock,
+    PatientBlock,
+    ReadoutBlock,
+    ReadoutHead,
+    SlotSpec,
+    SparseMLPBlock,
+    StateManual,
+    make_random_mlp,
+    make_zero_mlp,
+)
 from v7.engine_forward import forward_simulate
 from v7.engine_inference import CoarseScreener, infer_v7
 from v7.fill_context import build_fill_context
@@ -201,36 +217,82 @@ class TestStep3ForecastAlignmentC1C2(unittest.TestCase):
 
 class TestStep3FillContextAndDifferentials(unittest.TestCase):
     def test_differentials_backward_compat_and_zero_param_impact(self) -> None:
-        """D2：三张现存卡读出 differentials 为空；添加 differentials 不改变 n_params，且读写无损。"""
-        for did in ("acute_cholangitis", "bacterial_pneumonia", "legionella_pneumonia"):
-            db = load_disease_block(DEFAULT_BLOCKS_DIR / "diseases" / f"{did}.json")
-            self.assertEqual(db.differentials, ())
+        """D2：旧式卡（无 differentials 字段）读出为空元组；添加 differentials 不改 n_params、不改前向轨迹、读写无损。"""
+        vocab = load_v6_vocab()
+        system = load_v7_system(DEFAULT_BLOCKS_DIR)
+        for did, db in system.disease_blocks.items():
+            self.assertIsInstance(db.differentials, tuple, f"{did}.differentials must be a tuple")
+            for item in db.differentials:
+                self.assertIsInstance(item, str)
 
-        db_orig = load_disease_block(DEFAULT_BLOCKS_DIR / "diseases" / "bacterial_pneumonia.json")
-        db_with_diff = DiseaseBlock(
-            disease_id=db_orig.disease_id,
-            parent_group=db_orig.parent_group,
-            name_ja=db_orig.name_ja,
-            name_en=db_orig.name_en,
-            read_global_slots=db_orig.read_global_slots,
-            write_drive_slots=db_orig.write_drive_slots,
-            core_net=db_orig.core_net,
-            tau_z_h=db_orig.tau_z_h,
-            etio_treatment_channels=db_orig.etio_treatment_channels,
-            focal_heads=db_orig.focal_heads,
-            differentials=("legionella_pneumonia", "viral_pneumonia"),
-        )
-        self.assertEqual(db_with_diff.n_params(), db_orig.n_params())
+        src_path = DEFAULT_BLOCKS_DIR / "diseases" / "bacterial_pneumonia.json"
+        raw_legacy = json.loads(src_path.read_text(encoding="utf-8"))
+        raw_legacy.pop("differentials", None)
+
         with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "bp.json"
-            save_disease_block(db_with_diff, p)
-            loaded = load_disease_block(p)
+            legacy_path = Path(td) / "legacy_no_diff.json"
+            legacy_path.write_text(json.dumps(raw_legacy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            db_legacy = load_disease_block(legacy_path)
+            self.assertEqual(db_legacy.differentials, ())
+
+            db_with_diff = DiseaseBlock(
+                disease_id=db_legacy.disease_id,
+                parent_group=db_legacy.parent_group,
+                name_ja=db_legacy.name_ja,
+                name_en=db_legacy.name_en,
+                read_global_slots=db_legacy.read_global_slots,
+                write_drive_slots=db_legacy.write_drive_slots,
+                core_net=db_legacy.core_net,
+                tau_z_h=db_legacy.tau_z_h,
+                etio_treatment_channels=db_legacy.etio_treatment_channels,
+                focal_heads=db_legacy.focal_heads,
+                differentials=("legionella_pneumonia", "viral_pneumonia"),
+            )
+            self.assertEqual(db_with_diff.n_params(), db_legacy.n_params())
+
+            # differentials 不进前向计算：有无 differentials 前向状态与读数逐比特一致
+            t_h = np.arange(0.0, 48.0 + 1e-6, system.manual.dt_h, dtype=np.float64)
+            pat_feat = np.zeros((1, system.patient_block.s0_net.n_in), dtype=np.float64)
+            fw_no = forward_simulate(
+                manual=system.manual,
+                patient_block=system.patient_block,
+                mechanism_block=system.mechanism_block,
+                readout_block=system.readout_block,
+                diseases=(db_legacy,),
+                vocab=vocab,
+                t_h=t_h,
+                patient_features=pat_feat,
+                onset_h_per_disease=(np.asarray([0.0]),),
+                severity_per_disease=(np.asarray([1.0]),),
+                only_readout_items=("serum_crp",),
+            )
+            fw_yes = forward_simulate(
+                manual=system.manual,
+                patient_block=system.patient_block,
+                mechanism_block=system.mechanism_block,
+                readout_block=system.readout_block,
+                diseases=(db_with_diff,),
+                vocab=vocab,
+                t_h=t_h,
+                patient_features=pat_feat,
+                onset_h_per_disease=(np.asarray([0.0]),),
+                severity_per_disease=(np.asarray([1.0]),),
+                only_readout_items=("serum_crp",),
+            )
+            np.testing.assert_allclose(fw_yes.state_history, fw_no.state_history, rtol=0.0, atol=0.0)
+            np.testing.assert_allclose(fw_yes.readout_mu["serum_crp"], fw_no.readout_mu["serum_crp"], rtol=0.0, atol=0.0)
+
+            p_saved = Path(td) / "bp_with_diff.json"
+            save_disease_block(db_with_diff, p_saved)
+            loaded = load_disease_block(p_saved)
             self.assertEqual(loaded.differentials, ("legionella_pneumonia", "viral_pneumonia"))
-            self.assertEqual(loaded.n_params(), db_orig.n_params())
+            self.assertEqual(loaded.n_params(), db_legacy.n_params())
 
     def test_fill_context_order_determinism_and_truncation_on_real_3cards(self) -> None:
-        """D1/D4/D5/D6：三张真卡次序 0->1->2->3->4、第 4 段写「无」、逐字节确定性、截断显式报告。"""
-        for did in ("acute_cholangitis", "bacterial_pneumonia", "legionella_pneumonia"):
+        """D1/D4/D5/D6：真卡结构次序 0->1->2->3->4、逐字节确定性、截断显式报告；临时目录分别验证空与非空 differentials。"""
+        all_real_cards = sorted(p.stem for p in (DEFAULT_BLOCKS_DIR / "diseases").glob("*.json"))
+        self.assertGreaterEqual(len(all_real_cards), 3)
+        for did in all_real_cards:
             ctx1 = build_fill_context(did, blocks_dir=DEFAULT_BLOCKS_DIR)
             ctx2 = build_fill_context(did, blocks_dir=DEFAULT_BLOCKS_DIR)
             self.assertEqual(ctx1.text, ctx2.text)
@@ -240,9 +302,22 @@ class TestStep3FillContextAndDifferentials(unittest.TestCase):
 
             pos = [ctx1.text.index(f"## 第 {i} 段：") for i in (0, 1, 2, 3, 4)]
             self.assertEqual(pos, sorted(pos), f"Sections out of order for {did}: {pos}")
-            self.assertIn("无（当前病卡未声明 differentials）", ctx1.text)
             self.assertIn("disease_block_interface", ctx1.text)
-            self.assertIn("unit_notes", ctx1.text)
+
+            # 第 4 段与当前卡实际声明的 differentials 严格一致（不假设卡当前为空或非空）
+            card_raw = json.loads((DEFAULT_BLOCKS_DIR / "diseases" / f"{did}.json").read_text(encoding="utf-8"))
+            declared = sorted({str(x) for x in (card_raw.get("differentials") or ()) if str(x) and str(x) != did})
+            sec4 = ctx1.sections[4]
+            if not declared:
+                self.assertEqual(sec4.included_units, ("differentials_none",))
+                self.assertIn("无（当前病卡未声明 differentials）", ctx1.text)
+            else:
+                self.assertEqual(sec4.included_units, tuple(f"differential:{x}" for x in declared))
+                for d_id in declared:
+                    if d_id in all_real_cards:
+                        self.assertIn(f"### differential:{d_id}\n```json", ctx1.text)
+                    else:
+                        self.assertIn(f"### differential:{d_id} — 尚未成卡", ctx1.text)
 
         # 截断测试
         full_ctx = build_fill_context("acute_cholangitis", blocks_dir=DEFAULT_BLOCKS_DIR)
@@ -254,6 +329,38 @@ class TestStep3FillContextAndDifferentials(unittest.TestCase):
         self.assertIn("因字数上限", tr_ctx.text)
         for uid in tr_ctx.truncated_units:
             self.assertIn(uid, tr_ctx.text)
+
+        # 临时目录可控样本：显式验证 (a) differentials 清空时第 4 段写「无」；(b) 有已成卡+未成卡 differentials 时排序与去重
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td)
+            shutil.copytree(DEFAULT_BLOCKS_DIR, bdir, dirs_exist_ok=True)
+            cho_path = bdir / "diseases" / "acute_cholangitis.json"
+            cho_raw = json.loads(cho_path.read_text(encoding="utf-8"))
+
+            # (a) 清空 differentials
+            cho_raw["differentials"] = []
+            cho_path.write_text(json.dumps(cho_raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            ctx_empty = build_fill_context("acute_cholangitis", blocks_dir=bdir)
+            self.assertEqual(ctx_empty.sections[4].included_units, ("differentials_none",))
+            self.assertIn("无（当前病卡未声明 differentials）", ctx_empty.text)
+
+            # (b) 放入未排序的已成卡 + 尚未成卡 differentials
+            cho_raw["differentials"] = ["zeta_unauthored_mimic", "bacterial_pneumonia", "alpha_unauthored_mimic"]
+            cho_path.write_text(json.dumps(cho_raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            ctx_filled = build_fill_context("acute_cholangitis", blocks_dir=bdir)
+            self.assertEqual(
+                ctx_filled.sections[4].included_units,
+                (
+                    "differential:alpha_unauthored_mimic",
+                    "differential:bacterial_pneumonia",
+                    "differential:zeta_unauthored_mimic",
+                ),
+            )
+            self.assertIn("### differential:alpha_unauthored_mimic — 尚未成卡", ctx_filled.text)
+            self.assertIn("### differential:zeta_unauthored_mimic — 尚未成卡", ctx_filled.text)
+            self.assertIn("### differential:bacterial_pneumonia\n```json", ctx_filled.text)
+            if "disease_card:bacterial_pneumonia" in ctx_filled.sections[3].included_units:
+                self.assertIn("— 见第 4 段", ctx_filled.text)
 
     def test_fill_context_with_100_synthetic_cards_overlap_sort_dedup_and_truncation(self) -> None:
         """D6：100 张随机假卡时，第 3 段仅收重合 > 0、排序严格 (-overlap, unit_id)、与第 4 段不重复、截断不超限且有报、两次逐字节一致。"""
@@ -353,32 +460,201 @@ class TestStep3FillContextAndDifferentials(unittest.TestCase):
 
 class TestStep3CourseReportAndManifestRefresh(unittest.TestCase):
     def test_course_report_scenarios_and_metrics(self) -> None:
-        """E：合成病程表自动推导响应治疗通道，输出 11 个时间点与起升/半程/峰值/半降指标。"""
-        rep_cho = build_course_report("acute_cholangitis", blocks_dir=DEFAULT_BLOCKS_DIR)
-        self.assertEqual(rep_cho["report_days"], list(REPORT_DAYS))
-        # 急性胆管炎响应 ch 0 (抗菌薬) 与 ch 1 (ERCP) -> 4 种情形（无治疗 + ch0 + ch1 + 联合）
-        self.assertEqual(len(rep_cho["scenarios"]), 4)
-        self.assertIn("serum_crp", rep_cho["moved_continuous_items"])
-        self.assertIn("serum_bilirubin_total", rep_cho["moved_continuous_items"])
-        self.assertNotIn("oxygen_saturation", rep_cho["moved_continuous_items"])
+        """E：对真卡做内容无关的结构性验证，并在独立临时目录用固定形状合成块验证精确筛项、治疗情形推导与半降指标。"""
+        # Part 1：对仓库现存每张真卡做与具体填数无关的结构性校验
+        real_sys = load_v7_system(DEFAULT_BLOCKS_DIR)
+        for did, db in sorted(real_sys.disease_blocks.items()):
+            rep = build_course_report(did, blocks_dir=DEFAULT_BLOCKS_DIR)
+            self.assertEqual(rep["report_days"], list(REPORT_DAYS))
+            self.assertGreaterEqual(len(rep["scenarios"]), 1)
+            self.assertEqual(rep["scenarios"][0]["scenario_id"], "no_tx")
+            self.assertGreater(len(rep["moved_continuous_items"]), 0)
+            first_iid = rep["moved_continuous_items"][0]
+            row_notx = rep["scenarios"][0]["by_severity"]["moderate"]["continuous"][first_iid]
+            self.assertEqual(set(row_notx["values_by_day"].keys()), {f"d{d:g}" for d in REPORT_DAYS})
+            self.assertIsNone(row_notx["tx_half_decline_h"])
+            self.assertTrue(math.isfinite(float(row_notx["peak_val"])))
 
-        crp_mod_notx = rep_cho["scenarios"][0]["by_severity"]["moderate"]["continuous"]["serum_crp"]
-        self.assertIsNotNone(crp_mod_notx["onset_10pct_h"])
-        self.assertIsNotNone(crp_mod_notx["t50_rise_h"])
-        self.assertGreater(crp_mod_notx["peak_val"], 100.0)
-        self.assertIsNone(crp_mod_notx["tx_half_decline_h"])
+            md = render_course_report_markdown(rep)
+            self.assertIn(db.name_ja, md)
+            self.assertIn(db.name_en, md)
+            self.assertIn("d14", md)
 
-        crp_mod_both = rep_cho["scenarios"][-1]["by_severity"]["moderate"]["continuous"]["serum_crp"]
-        self.assertIsNotNone(crp_mod_both["tx_half_decline_h"])
+        # Part 2：独立临时目录里构造 2 格解耦合成系统（slot 0 -> serum_crp, slot 1 -> oxygen_saturation），
+        # 精确验证：(a) 仅动 slot 0 时 serum_crp 入选而 oxygen_saturation 绝不入选；
+        # (b) 双通道响应卡推导 4 种情形，单通道响应卡（a1 全零）推导 2 种情形；(c) 治疗后半降小时数非空。
+        manual = StateManual(
+            slots=(
+                SlotSpec(slot_id=0, hint="syn_il6", added_on="2026-12-13", default_tau_h=4.0),
+                SlotSpec(slot_id=1, hint="syn_vq", added_on="2026-12-13", default_tau_h=4.0),
+            ),
+            dt_h=2.0,
+            max_lag_h=24.0,
+            h_dim=8,
+        )
+        pb = PatientBlock(
+            write_s0_slots=(0,),
+            h_dim=8,
+            s0_net=make_zero_mlp(7, (2,), 1),
+            h_net=make_zero_mlp(7, (2,), 8, activation="tanh"),
+        )
+        # 两个完全解耦的恒等传递子块：slot 0 仅收 du[0]，slot 1 仅收 du[1]
+        mb = MechanismBlock(
+            subblocks=(
+                MechanismSubblock(
+                    subblock_id="syn_mech_0",
+                    read_slots=(),
+                    read_lags_h=(),
+                    drive_slots=(0,),
+                    phys_treatment_channels=(),
+                    write_slots=(0,),
+                    net=SparseMLPBlock(
+                        weights=(np.asarray([[1.0]], dtype=np.float64),),
+                        biases=(np.asarray([0.0], dtype=np.float64),),
+                    ),
+                ),
+                MechanismSubblock(
+                    subblock_id="syn_mech_1",
+                    read_slots=(),
+                    read_lags_h=(),
+                    drive_slots=(1,),
+                    phys_treatment_channels=(),
+                    write_slots=(1,),
+                    net=SparseMLPBlock(
+                        weights=(np.asarray([[1.0]], dtype=np.float64),),
+                        biases=(np.asarray([0.0], dtype=np.float64),),
+                    ),
+                ),
+            )
+        )
+        rb = ReadoutBlock(
+            heads={
+                "serum_crp": ReadoutHead(
+                    item_id="serum_crp",
+                    kind="continuous",
+                    read_slots=(0,),
+                    read_lags_h=(0.0,),
+                    readout_treatment_channels=(),
+                    net=SparseMLPBlock(
+                        weights=(
+                            np.asarray([[1.0]], dtype=np.float64),
+                            np.asarray([[4.5], [10.0]], dtype=np.float64),
+                        ),
+                        biases=(np.asarray([0.0], dtype=np.float64), np.asarray([0.0, -2.0], dtype=np.float64)),
+                    ),
+                    half_life_h=19.0,
+                    lag_h=6.0,
+                ),
+                "oxygen_saturation": ReadoutHead(
+                    item_id="oxygen_saturation",
+                    kind="continuous",
+                    read_slots=(1,),
+                    read_lags_h=(0.0,),
+                    readout_treatment_channels=(),
+                    net=SparseMLPBlock(
+                        weights=(
+                            np.asarray([[1.0]], dtype=np.float64),
+                            np.asarray([[-8.0], [10.0]], dtype=np.float64),
+                        ),
+                        biases=(np.asarray([0.0], dtype=np.float64), np.asarray([0.0, -2.0], dtype=np.float64)),
+                    ),
+                    half_life_h=4.0,
+                    lag_h=0.0,
+                ),
+            }
+        )
 
-        md = render_course_report_markdown(rep_cho)
-        self.assertIn("急性胆管炎", md)
-        self.assertIn("Acute cholangitis", md)
-        self.assertIn("d14", md)
+        # 卡 1：响应 etio ch 0 & ch 1（a0、a1 权重均非零），只推 slot 0
+        w0_dual = np.asarray(
+            [
+                [0.0, 0.0, 1.0, 0.0, -3.0, -3.0],  # u0: sev suppressed by a0 or a1
+                [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],    # u1: z0 passthrough
+            ],
+            dtype=np.float64,
+        )
+        w1_dual = np.asarray(
+            [
+                [1.0, 0.0],  # z0_target
+                [0.0, 0.0],  # z1_target
+                [0.0, 1.0],  # du[0]
+            ],
+            dtype=np.float64,
+        )
+        db_dual = DiseaseBlock(
+            disease_id="syn_dual_etio",
+            parent_group="syn_group",
+            name_ja="合成二剤反応疾患",
+            name_en="Synthetic dual-channel disease",
+            read_global_slots=(),
+            write_drive_slots=(0,),
+            core_net=SparseMLPBlock(
+                weights=(w0_dual, w1_dual),
+                biases=(np.zeros(2, dtype=np.float64), np.zeros(3, dtype=np.float64)),
+                activation="relu",
+            ),
+            tau_z_h=(4.0, 12.0),
+            etio_treatment_channels=(0, 1),
+        )
 
-        # レジオネラ肺炎仅响应 ch 2（a1 重み 0）-> 2 种情形（无治疗 + 非定型抗菌薬）
-        rep_leg = build_course_report("legionella_pneumonia", blocks_dir=DEFAULT_BLOCKS_DIR)
-        self.assertEqual(len(rep_leg["scenarios"]), 2)
+        # 卡 2：仅响应 etio ch 2（a1 列全零），只推 slot 0
+        w0_single = np.asarray(
+            [
+                [0.0, 0.0, 1.0, 0.0, -3.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+        db_single = DiseaseBlock(
+            disease_id="syn_single_etio",
+            parent_group="syn_group",
+            name_ja="合成単剤反応疾患",
+            name_en="Synthetic single-channel disease",
+            read_global_slots=(),
+            write_drive_slots=(0,),
+            core_net=SparseMLPBlock(
+                weights=(w0_single, w1_dual),
+                biases=(np.zeros(2, dtype=np.float64), np.zeros(3, dtype=np.float64)),
+                activation="relu",
+            ),
+            tau_z_h=(4.0, 12.0),
+            etio_treatment_channels=(2, 1),
+        )
+
+        extra_docs = {
+            "treatments": [
+                {"id": "tx_ch0", "waveform": "step", "target": "etio", "channel_idx": 0, "effect": "ch0"},
+                {"id": "tx_ch1", "waveform": "step", "target": "etio", "channel_idx": 1, "effect": "ch1"},
+                {"id": "tx_ch2", "waveform": "step", "target": "etio", "channel_idx": 2, "effect": "ch2"},
+            ]
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td)
+            save_state_manual(manual, bdir / "state_manual.json", extra_docs=extra_docs)
+            save_patient_block(pb, bdir / "patient_block.json")
+            save_mechanism_block(mb, bdir / "mechanism_block.json")
+            save_readout_block(rb, bdir / "readout_block.json")
+            save_disease_block(db_dual, bdir / "diseases" / f"{db_dual.disease_id}.json")
+            save_disease_block(db_single, bdir / "diseases" / f"{db_single.disease_id}.json")
+            refresh_v7_blocks_manifest(bdir)
+
+            rep_dual = build_course_report("syn_dual_etio", blocks_dir=bdir)
+            self.assertEqual(rep_dual["report_days"], list(REPORT_DAYS))
+            self.assertEqual(len(rep_dual["scenarios"]), 4)
+            self.assertIn("serum_crp", rep_dual["moved_continuous_items"])
+            self.assertNotIn("oxygen_saturation", rep_dual["moved_continuous_items"])
+
+            crp_notx = rep_dual["scenarios"][0]["by_severity"]["moderate"]["continuous"]["serum_crp"]
+            self.assertIsNotNone(crp_notx["onset_10pct_h"])
+            self.assertIsNotNone(crp_notx["t50_rise_h"])
+            self.assertGreater(crp_notx["peak_val"], 50.0)
+            self.assertIsNone(crp_notx["tx_half_decline_h"])
+
+            crp_both = rep_dual["scenarios"][-1]["by_severity"]["moderate"]["continuous"]["serum_crp"]
+            self.assertIsNotNone(crp_both["tx_half_decline_h"])
+
+            rep_single = build_course_report("syn_single_etio", blocks_dir=bdir)
+            self.assertEqual(len(rep_single["scenarios"]), 2)
 
     def test_refresh_manifest_roundtrip_in_temp_dir(self) -> None:
         """E：refresh_v7_blocks_manifest 在独立目录可重算并过 verify_v7_blocks_manifest。"""
