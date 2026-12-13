@@ -1103,9 +1103,9 @@ class AgyCLIBackend(LLMBackend):
 
     @staticmethod
     def _build_stream_json_stdin(prompt: str) -> str:
-        """超长提示词走 agy --input-format stream-json（NDJSON），完整传字、不截断。"""
+        """超长提示词走 agy --input-format stream-json（NDJSON，须带 event="user"），完整传字、不截断。"""
         msg = {
-            "type": "user",
+            "event": "user",
             "message": {
                 "role": "user",
                 "content": [{"type": "text", "text": prompt}],
@@ -1136,11 +1136,13 @@ class AgyCLIBackend(LLMBackend):
 
     @staticmethod
     def _parse_stream_json_stdout(stdout: str) -> tuple[str, bool, str | None]:
-        """解析 agy --output-format stream-json 的 NDJSON 流，提取最终 response 并审计工具调用。"""
-        raw_text = ""
+        """解析 agy --output-format stream-json 的 NDJSON 事件流：
+        期望 init -> 若干 step_update -> 最终 {"event":"result","result":{"status":"SUCCESS","response":"...",...}}。
+        严格规则：回答取 result.response；没有 result 事件或 result.status != "SUCCESS" 一律记失败。
+        """
         tool_detected = False
-        final_status: str | None = None
         parsed_any = False
+        result_obj: dict[str, Any] | None = None
 
         for line in stdout.splitlines():
             s = line.strip()
@@ -1153,28 +1155,36 @@ class AgyCLIBackend(LLMBackend):
             if not isinstance(ev, dict):
                 continue
             parsed_any = True
+
+            # 顶层与 step_update 工具调用审计
             if ev.get("tool_calls") or ev.get("tool_uses") or ev.get("denied_actions"):
                 tool_detected = True
-            if str(ev.get("type", "")).lower() in ("tool_use", "tool_call", "function_call"):
-                tool_detected = True
-            if ev.get("response") is not None:
-                raw_text = str(ev["response"])
-            elif ev.get("result") is not None:
-                raw_text = str(ev["result"])
-            elif ev.get("type") == "assistant":
-                msg = ev.get("message")
-                if isinstance(msg, dict) and isinstance(msg.get("content"), list):
-                    chunks = [str(c.get("text", "")) for c in msg["content"] if isinstance(c, dict) and c.get("type") == "text"]
-                    if chunks:
-                        raw_text = "".join(chunks)
-            status = ev.get("status")
-            if status is not None:
-                final_status = str(status)
+            ev_name = str(ev.get("event", "")).lower()
+            if ev_name == "step_update":
+                su = ev.get("step_update")
+                if isinstance(su, dict):
+                    st = str(su.get("step_type", "")).lower()
+                    if any(tok in st for tok in ("tool", "command", "function", "browser", "mcp")):
+                        tool_detected = True
+                    if su.get("tool_calls") or su.get("tool_uses") or su.get("denied_actions"):
+                        tool_detected = True
+            elif ev_name == "result":
+                res = ev.get("result")
+                if isinstance(res, dict):
+                    result_obj = res
+                    if res.get("tool_calls") or res.get("tool_uses") or res.get("denied_actions"):
+                        tool_detected = True
 
         if not parsed_any:
             return stdout, tool_detected, "AGY_STREAM_NO_JSON"
-        if final_status is not None and final_status.lower() not in ("ok", "success", "completed", "done"):
-            return raw_text, tool_detected, f"AGY_STREAM_STATUS_{final_status}"
+        if result_obj is None:
+            return stdout, tool_detected, "AGY_STREAM_MISSING_RESULT"
+        status = str(result_obj.get("status", ""))
+        raw_text = str(result_obj.get("response") or "")
+        if status.upper() != "SUCCESS":
+            err_detail = str(result_obj.get("error") or "").strip()
+            suffix = f":{err_detail[:200]}" if err_detail else ""
+            return raw_text, tool_detected, f"AGY_STREAM_STATUS_{status or 'EMPTY'}{suffix}"
         if not raw_text.strip():
             return raw_text, tool_detected, "AGY_STREAM_EMPTY_RESPONSE"
         return raw_text, tool_detected, None

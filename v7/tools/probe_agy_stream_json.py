@@ -88,9 +88,16 @@ def run_probe(
             and echoed == TAIL_TOKEN
         )
     else:
+        stdin_obj = json.loads(stdin_payload.strip()) if stdin_payload else {}
+        result["stdin_event_field"] = stdin_obj.get("event")
         result["record"] = None
         result["tail_token_matched"] = None
-        result["success"] = bool(use_stream_json and stdin_payload is not None and TAIL_TOKEN in stdin_payload)
+        result["success"] = bool(
+            use_stream_json
+            and stdin_payload is not None
+            and stdin_obj.get("event") == "user"
+            and TAIL_TOKEN in stdin_payload
+        )
 
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)

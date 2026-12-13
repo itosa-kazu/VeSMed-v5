@@ -271,12 +271,19 @@ class TestV7Step1FreezeAndBenchmark(unittest.TestCase):
                 target_keys=("serum_crp@day3",),
             )
             stream_stdout = "\n".join([
-                json.dumps({"type": "status", "status": "running"}),
+                json.dumps({"event": "init", "conversation_id": "conv-stream-1", "init": {"model": "gemini-4-neon-high"}}),
                 json.dumps({
-                    "type": "result",
-                    "status": "completed",
-                    "response": json.dumps({"decision": "viral_pneumonia", "predicted_labs": {"serum_crp@day3": 18.0}}),
-                    "denied_actions": [],
+                    "event": "step_update",
+                    "step_update": {"step_type": "agent_response", "text_delta": "{\"decision\":"},
+                }),
+                json.dumps({
+                    "event": "result",
+                    "result": {
+                        "conversation_id": "conv-stream-1",
+                        "status": "SUCCESS",
+                        "response": json.dumps({"decision": "viral_pneumonia", "predicted_labs": {"serum_crp@day3": 18.0}}),
+                        "denied_actions": [],
+                    },
                 }),
             ])
             fake_proc = subprocess.CompletedProcess(args=["agy"], returncode=0, stdout=stream_stdout, stderr="")
@@ -296,9 +303,34 @@ class TestV7Step1FreezeAndBenchmark(unittest.TestCase):
             self.assertEqual(called_cmd[called_cmd.index("--output-format") + 1], "stream-json")
             self.assertEqual(called_kw["encoding"], "utf-8")
             sent_obj = json.loads(called_kw["input"].strip())
+            self.assertEqual(sent_obj.get("event"), "user")
+            self.assertNotIn("type", sent_obj)
             sent_text = sent_obj["message"]["content"][0]["text"]
             self.assertEqual(sent_text, long_prompt)
             self.assertTrue(sent_text.endswith(marker_tail))
+
+            # 缺 result 事件必须记失败
+            no_res_stdout = json.dumps({"event": "init", "conversation_id": "c2"}) + "\n"
+            with mock.patch(
+                "v7.benchmark_progressive.subprocess.run",
+                return_value=subprocess.CompletedProcess(args=["agy"], returncode=0, stdout=no_res_stdout, stderr=""),
+            ):
+                rec_no_res = backend.invoke(req)
+            self.assertIsNotNone(rec_no_res.parse_error)
+            self.assertIn("MISSING_RESULT", rec_no_res.parse_error)
+
+            # result.status 不是 SUCCESS 必须记失败
+            err_res_stdout = json.dumps({
+                "event": "result",
+                "result": {"status": "ERROR", "response": "", "error": "bad input"},
+            }) + "\n"
+            with mock.patch(
+                "v7.benchmark_progressive.subprocess.run",
+                return_value=subprocess.CompletedProcess(args=["agy"], returncode=0, stdout=err_res_stdout, stderr=""),
+            ):
+                rec_err = backend.invoke(req)
+            self.assertIsNotNone(rec_err.parse_error)
+            self.assertIn("STATUS_ERROR", rec_err.parse_error)
 
     def test_09_agy_backend_rejects_non_empty_work_dir(self) -> None:
         """固定工作目录非空时必须报错，防止悄悄读取残留文件或 AGENTS.md。"""
