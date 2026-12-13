@@ -1,0 +1,2333 @@
+{
+  "generated_at_utc": "2026-12-13T04:52:21Z",
+  "total_elapsed_s": 3143.84,
+  "optimizer": "Exact_BPTT_Adam_NumPy (pure NumPy analytic backprop through time + Adam + discrete onset refresh)",
+  "bptt_finite_diff_verification": {
+    "forward_ste_diff_vs_engine": 4.491518268423533e-12,
+    "n_params_checked": 26,
+    "max_rel_grad_err": 0.00012403103815431316,
+    "sev_rel_err": 1.0025316803923887e-05,
+    "host_z_rel_err": 3.792317150748995e-06
+  },
+  "convergence_rule": "Stop once step >= 80 and relative best-STE drop over last 20% of steps < 1% (0.01); else stop at max_steps.",
+  "precommitted_decision_rule": "D_next is BETTER than D_prev iff mean(D_prev) - mean(D_next) > max(0.05, seed_spread(D_prev), seed_spread(D_next)); otherwise TIE_不分高下 (or WORSE if reversed).",
+  "dims": [
+    16,
+    24,
+    48
+  ],
+  "seeds": [
+    101,
+    202
+  ],
+  "max_train_steps": 400,
+  "max_val_steps": 200,
+  "quarantine_dir": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2",
+  "production_untouched_verified": true,
+  "splits": {
+    "split_A_holdout_covid_pyelo": {
+      "description": "原划分：Train=細菌性肺炎(CAP)+急性胆管炎+肝細胞障害型DILI；Val留出=ウイルス性肺炎(COVID-19)+急性腎盂腎炎",
+      "train_ids": [
+        "PNEUMONIA_BACTERIAL_CAP_PMC13402538",
+        "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482",
+        "DILI_AZITHROMYCIN_PMC13578465"
+      ],
+      "val_ids": [
+        "PNEUMONIA_VIRAL_COVID19_PMC7008073",
+        "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164"
+      ],
+      "naive_carry_forward_per_val": {
+        "PNEUMONIA_VIRAL_COVID19_PMC7008073": 1.9363,
+        "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": 3.1799
+      },
+      "naive_carry_forward_mean": 2.5581,
+      "dim_summaries": {
+        "16": {
+          "state_dim": 16,
+          "n_seeds": 2,
+          "train_final_all_ste_mean": 0.5226,
+          "train_converged_count": 0,
+          "val_tuned_future_mean": 3.0743,
+          "val_tuned_future_min": 2.8104,
+          "val_tuned_future_max": 3.3381,
+          "val_tuned_seed_spread": 0.5277,
+          "val_untuned_future_mean": 2.872,
+          "val_untuned_seed_spread": 0.0049,
+          "shared_tuning_gain_mean": -0.2023,
+          "naive_carry_forward_future_mean": 2.5581,
+          "seed_runs": [
+            {
+              "entry_id": "DIAG-V2-split_A_holdout_covid_pyelo-D16-S101",
+              "split_name": "split_A_holdout_covid_pyelo",
+              "state_dim": 16,
+              "seed": 101,
+              "n_mech_subblocks": 3,
+              "n_shared_plus_train_params": 3690,
+              "elapsed_s": {
+                "train_s": 130.49,
+                "val_tuned_s": 16.05,
+                "val_untuned_s": 12.21,
+                "total_s": 159.06
+              },
+              "train": {
+                "init_all_ste": 4.8765,
+                "final_all_ste": 0.5927,
+                "future_ste_mean": 2.0634,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.02475,
+                "trace": [
+                  4.8765,
+                  1.8553,
+                  1.3537,
+                  0.9434,
+                  0.8137,
+                  0.7308,
+                  0.699,
+                  0.6751,
+                  0.6482,
+                  0.6188,
+                  0.604,
+                  0.5961,
+                  0.5928,
+                  0.5927
+                ],
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_ste": 1.7136,
+                    "future_ste": 3.2663
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_ste": 0.2834,
+                    "future_ste": 1.0413
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 2.2283,
+                    "future_ste": 1.8826
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 2.0192,
+                "future_ste_mean": 3.3381,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.9865,
+                    "early_fit_ste_day_le_1": 2.1736,
+                    "holdout_future_ste_day_gt_1": 2.8723,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00135,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.843,
+                      "host_z": 0.953
+                    },
+                    "early_trace": [
+                      2.9865,
+                      2.891,
+                      2.8691,
+                      2.838,
+                      2.801,
+                      2.7632,
+                      2.7216,
+                      2.6782,
+                      2.1873,
+                      2.1766,
+                      2.1754,
+                      2.1751,
+                      2.1736
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 3.6456,
+                    "early_fit_ste_day_le_1": 1.8649,
+                    "holdout_future_ste_day_gt_1": 3.8039,
+                    "steps_run": 120,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00316,
+                    "fitted_latents": {
+                      "onset_h": -48.0,
+                      "severity": 1.074,
+                      "host_z": -1.17
+                    },
+                    "early_trace": [
+                      3.6456,
+                      3.2454,
+                      3.0752,
+                      2.7477,
+                      2.2874,
+                      2.2327,
+                      2.1102,
+                      2.0549,
+                      1.9735,
+                      1.9003,
+                      1.8649,
+                      1.8649
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 4.5922,
+                "future_ste_mean": 2.8695,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.5274,
+                    "early_fit_ste_day_le_1": 2.5272,
+                    "holdout_future_ste_day_gt_1": 3.1703,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.168,
+                      "host_z": -1.097
+                    },
+                    "early_trace": [
+                      2.5274,
+                      2.5273,
+                      2.5273,
+                      2.5273,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 6.6572,
+                    "early_fit_ste_day_le_1": 6.6571,
+                    "holdout_future_ste_day_gt_1": 2.5687,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.966,
+                      "host_z": 1.12
+                    },
+                    "early_trace": [
+                      6.6572,
+                      6.6572,
+                      6.6572,
+                      6.6572,
+                      6.6572,
+                      6.6571,
+                      6.6571,
+                      6.6571,
+                      6.6571,
+                      6.6571,
+                      6.6571,
+                      6.6571
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": -0.4686,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_A_holdout_covid_pyelo-D16-S101.npz"
+            },
+            {
+              "entry_id": "DIAG-V2-split_A_holdout_covid_pyelo-D16-S202",
+              "split_name": "split_A_holdout_covid_pyelo",
+              "state_dim": 16,
+              "seed": 202,
+              "n_mech_subblocks": 3,
+              "n_shared_plus_train_params": 3690,
+              "elapsed_s": {
+                "train_s": 159.59,
+                "val_tuned_s": 30.51,
+                "val_untuned_s": 10.39,
+                "total_s": 201.0
+              },
+              "train": {
+                "init_all_ste": 4.8881,
+                "final_all_ste": 0.4525,
+                "future_ste_mean": 2.3101,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.03995,
+                "trace": [
+                  4.8881,
+                  2.1306,
+                  1.4857,
+                  1.2286,
+                  1.0608,
+                  0.7044,
+                  0.6234,
+                  0.5611,
+                  0.5219,
+                  0.4828,
+                  0.463,
+                  0.4563,
+                  0.4527,
+                  0.4525
+                ],
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_ste": 2.1678,
+                    "future_ste": 3.5204
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_ste": 1.4181,
+                    "future_ste": 0.9169
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 3.2315,
+                    "future_ste": 2.4931
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 2.0843,
+                "future_ste_mean": 2.8104,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 3.5139,
+                    "early_fit_ste_day_le_1": 2.4635,
+                    "holdout_future_ste_day_gt_1": 2.6143,
+                    "steps_run": 100,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00504,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.575,
+                      "host_z": 1.042
+                    },
+                    "early_trace": [
+                      3.5139,
+                      3.4208,
+                      3.3191,
+                      3.1972,
+                      3.0738,
+                      2.9448,
+                      2.7133,
+                      2.6855,
+                      2.6242,
+                      2.533,
+                      2.4744,
+                      2.4674,
+                      2.4643,
+                      2.4635
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 2.6019,
+                    "early_fit_ste_day_le_1": 1.7052,
+                    "holdout_future_ste_day_gt_1": 3.0065,
+                    "steps_run": 70,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00648,
+                    "fitted_latents": {
+                      "onset_h": -24.0,
+                      "severity": 0.857,
+                      "host_z": -0.531
+                    },
+                    "early_trace": [
+                      2.6019,
+                      2.5001,
+                      2.2482,
+                      1.8647,
+                      1.8386,
+                      1.8215,
+                      1.7344,
+                      1.7344,
+                      1.7344,
+                      1.7344,
+                      1.7344,
+                      1.7163,
+                      1.7113,
+                      1.7052
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 4.6009,
+                "future_ste_mean": 2.8744,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.5302,
+                    "early_fit_ste_day_le_1": 2.5302,
+                    "holdout_future_ste_day_gt_1": 3.1682,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -48.0,
+                      "severity": 1.066,
+                      "host_z": -0.018
+                    },
+                    "early_trace": [
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302,
+                      2.5302
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 6.6716,
+                    "early_fit_ste_day_le_1": 6.6716,
+                    "holdout_future_ste_day_gt_1": 2.5806,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.974,
+                      "host_z": 1.041
+                    },
+                    "early_trace": [
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716,
+                      6.6716
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": 0.064,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_A_holdout_covid_pyelo-D16-S202.npz"
+            }
+          ]
+        },
+        "24": {
+          "state_dim": 24,
+          "n_seeds": 2,
+          "train_final_all_ste_mean": 1.0084,
+          "train_converged_count": 0,
+          "val_tuned_future_mean": 3.1056,
+          "val_tuned_future_min": 2.8545,
+          "val_tuned_future_max": 3.3566,
+          "val_tuned_seed_spread": 0.5021,
+          "val_untuned_future_mean": 2.8737,
+          "val_untuned_seed_spread": 0.0038,
+          "shared_tuning_gain_mean": -0.2319,
+          "naive_carry_forward_future_mean": 2.5581,
+          "seed_runs": [
+            {
+              "entry_id": "DIAG-V2-split_A_holdout_covid_pyelo-D24-S101",
+              "split_name": "split_A_holdout_covid_pyelo",
+              "state_dim": 24,
+              "seed": 101,
+              "n_mech_subblocks": 4,
+              "n_shared_plus_train_params": 3950,
+              "elapsed_s": {
+                "train_s": 297.02,
+                "val_tuned_s": 34.33,
+                "val_untuned_s": 25.7,
+                "total_s": 357.45
+              },
+              "train": {
+                "init_all_ste": 4.8725,
+                "final_all_ste": 0.8472,
+                "future_ste_mean": 2.4277,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.04044,
+                "trace": [
+                  4.8725,
+                  1.9105,
+                  1.5525,
+                  1.3665,
+                  1.1744,
+                  1.068,
+                  1.0401,
+                  0.9867,
+                  0.9243,
+                  0.8971,
+                  0.8707,
+                  0.8518,
+                  0.8478,
+                  0.8472
+                ],
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_ste": 2.4055,
+                    "future_ste": 4.2347
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_ste": 1.5231,
+                    "future_ste": 1.1585
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 1.8969,
+                    "future_ste": 1.8899
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 2.6425,
+                "future_ste_mean": 2.8545,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.9366,
+                    "early_fit_ste_day_le_1": 2.528,
+                    "holdout_future_ste_day_gt_1": 2.7546,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 1.0,
+                      "host_z": -0.732
+                    },
+                    "early_trace": [
+                      2.9366,
+                      2.8843,
+                      2.8306,
+                      2.7757,
+                      2.7196,
+                      2.6625,
+                      2.6047,
+                      2.5464,
+                      2.528,
+                      2.528,
+                      2.528,
+                      2.528
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 3.4692,
+                    "early_fit_ste_day_le_1": 2.757,
+                    "holdout_future_ste_day_gt_1": 2.9545,
+                    "steps_run": 110,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00734,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 1.5
+                    },
+                    "early_trace": [
+                      3.4692,
+                      3.3729,
+                      3.28,
+                      3.1919,
+                      3.1097,
+                      3.0338,
+                      2.9645,
+                      2.9018,
+                      2.8458,
+                      2.7993,
+                      2.7674,
+                      2.757,
+                      2.757
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 4.6024,
+                "future_ste_mean": 2.8756,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.5272,
+                    "early_fit_ste_day_le_1": 2.5272,
+                    "holdout_future_ste_day_gt_1": 3.1659,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.998,
+                      "host_z": 1.105
+                    },
+                    "early_trace": [
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272,
+                      2.5272
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 6.6775,
+                    "early_fit_ste_day_le_1": 6.6775,
+                    "holdout_future_ste_day_gt_1": 2.5853,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": -1.134
+                    },
+                    "early_trace": [
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775,
+                      6.6775
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": 0.0211,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_A_holdout_covid_pyelo-D24-S101.npz"
+            },
+            {
+              "entry_id": "DIAG-V2-split_A_holdout_covid_pyelo-D24-S202",
+              "split_name": "split_A_holdout_covid_pyelo",
+              "state_dim": 24,
+              "seed": 202,
+              "n_mech_subblocks": 4,
+              "n_shared_plus_train_params": 3950,
+              "elapsed_s": {
+                "train_s": 328.11,
+                "val_tuned_s": 31.32,
+                "val_untuned_s": 30.01,
+                "total_s": 389.87
+              },
+              "train": {
+                "init_all_ste": 4.8793,
+                "final_all_ste": 1.1695,
+                "future_ste_mean": 2.503,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.01519,
+                "trace": [
+                  4.8793,
+                  1.8741,
+                  1.5867,
+                  1.4756,
+                  1.3984,
+                  1.3094,
+                  1.2736,
+                  1.2346,
+                  1.2149,
+                  1.1996,
+                  1.1846,
+                  1.1742,
+                  1.17,
+                  1.1695
+                ],
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_ste": 2.8099,
+                    "future_ste": 4.358
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_ste": 2.5454,
+                    "future_ste": 1.5311
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 2.5205,
+                    "future_ste": 1.6199
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 2.074,
+                "future_ste_mean": 3.3566,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.2138,
+                    "early_fit_ste_day_le_1": 2.0515,
+                    "holdout_future_ste_day_gt_1": 2.8938,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00822,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 1.0,
+                      "host_z": 1.039
+                    },
+                    "early_trace": [
+                      2.2138,
+                      2.1962,
+                      2.1784,
+                      2.1607,
+                      2.1429,
+                      2.1253,
+                      2.1086,
+                      2.0932,
+                      2.081,
+                      2.0719,
+                      2.0638,
+                      2.0567,
+                      2.0515
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 2.2275,
+                    "early_fit_ste_day_le_1": 2.0965,
+                    "holdout_future_ste_day_gt_1": 3.8193,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00011,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 0.24
+                    },
+                    "early_trace": [
+                      2.2275,
+                      2.1435,
+                      2.1251,
+                      2.0993,
+                      2.0993,
+                      2.0993,
+                      2.0993,
+                      2.0979,
+                      2.0968,
+                      2.0968,
+                      2.0968,
+                      2.0968,
+                      2.0965
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 4.5988,
+                "future_ste_mean": 2.8718,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.5327,
+                    "early_fit_ste_day_le_1": 2.5327,
+                    "holdout_future_ste_day_gt_1": 3.1687,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.908,
+                      "host_z": 0.876
+                    },
+                    "early_trace": [
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327,
+                      2.5327
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 6.665,
+                    "early_fit_ste_day_le_1": 6.6649,
+                    "holdout_future_ste_day_gt_1": 2.5749,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": -1.112
+                    },
+                    "early_trace": [
+                      6.665,
+                      6.665,
+                      6.665,
+                      6.665,
+                      6.665,
+                      6.665,
+                      6.665,
+                      6.6649,
+                      6.6649,
+                      6.6649,
+                      6.6649,
+                      6.6649
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": -0.4848,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_A_holdout_covid_pyelo-D24-S202.npz"
+            }
+          ]
+        },
+        "48": {
+          "state_dim": 48,
+          "n_seeds": 2,
+          "train_final_all_ste_mean": 0.875,
+          "train_converged_count": 0,
+          "val_tuned_future_mean": 3.4622,
+          "val_tuned_future_min": 3.2359,
+          "val_tuned_future_max": 3.6884,
+          "val_tuned_seed_spread": 0.4525,
+          "val_untuned_future_mean": 2.8691,
+          "val_untuned_seed_spread": 0.0016,
+          "shared_tuning_gain_mean": -0.5931,
+          "naive_carry_forward_future_mean": 2.5581,
+          "seed_runs": [
+            {
+              "entry_id": "DIAG-V2-split_A_holdout_covid_pyelo-D48-S101",
+              "split_name": "split_A_holdout_covid_pyelo",
+              "state_dim": 48,
+              "seed": 101,
+              "n_mech_subblocks": 8,
+              "n_shared_plus_train_params": 4886,
+              "elapsed_s": {
+                "train_s": 404.86,
+                "val_tuned_s": 28.67,
+                "val_untuned_s": 52.66,
+                "total_s": 486.45
+              },
+              "train": {
+                "init_all_ste": 4.8808,
+                "final_all_ste": 0.8278,
+                "future_ste_mean": 2.0418,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.03171,
+                "trace": [
+                  4.8808,
+                  1.8787,
+                  1.3447,
+                  1.1452,
+                  1.0817,
+                  0.9827,
+                  0.9547,
+                  0.9157,
+                  0.8903,
+                  0.871,
+                  0.8534,
+                  0.8373,
+                  0.8282,
+                  0.8278
+                ],
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_ste": 1.91,
+                    "future_ste": 3.0293
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_ste": 2.557,
+                    "future_ste": 1.3353
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 2.7026,
+                    "future_ste": 1.7607
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 2.4894,
+                "future_ste_mean": 3.2359,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.3331,
+                    "early_fit_ste_day_le_1": 2.1688,
+                    "holdout_future_ste_day_gt_1": 3.4109,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00042,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 0.385
+                    },
+                    "early_trace": [
+                      2.3331,
+                      2.2927,
+                      2.2505,
+                      2.2067,
+                      2.1708,
+                      2.1708,
+                      2.1708,
+                      2.1708,
+                      2.1708,
+                      2.1708,
+                      2.1688,
+                      2.1688
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 3.7774,
+                    "early_fit_ste_day_le_1": 2.81,
+                    "holdout_future_ste_day_gt_1": 3.0608,
+                    "steps_run": 90,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00983,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": -1.294
+                    },
+                    "early_trace": [
+                      3.7774,
+                      3.655,
+                      3.5304,
+                      3.4058,
+                      3.2834,
+                      3.1654,
+                      3.0539,
+                      2.9506,
+                      2.8747,
+                      2.8544,
+                      2.8397,
+                      2.8277,
+                      2.8171,
+                      2.81
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 4.5971,
+                "future_ste_mean": 2.8699,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.535,
+                    "early_fit_ste_day_le_1": 2.535,
+                    "holdout_future_ste_day_gt_1": 3.171,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.133,
+                      "host_z": 1.118
+                    },
+                    "early_trace": [
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 6.6593,
+                    "early_fit_ste_day_le_1": 6.6592,
+                    "holdout_future_ste_day_gt_1": 2.5687,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 1.137
+                    },
+                    "early_trace": [
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6592,
+                      6.6592,
+                      6.6592,
+                      6.6592,
+                      6.6592,
+                      6.6592,
+                      6.6592
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": -0.366,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_A_holdout_covid_pyelo-D48-S101.npz"
+            },
+            {
+              "entry_id": "DIAG-V2-split_A_holdout_covid_pyelo-D48-S202",
+              "split_name": "split_A_holdout_covid_pyelo",
+              "state_dim": 48,
+              "seed": 202,
+              "n_mech_subblocks": 8,
+              "n_shared_plus_train_params": 4886,
+              "elapsed_s": {
+                "train_s": 274.37,
+                "val_tuned_s": 28.45,
+                "val_untuned_s": 23.24,
+                "total_s": 326.26
+              },
+              "train": {
+                "init_all_ste": 4.8883,
+                "final_all_ste": 0.9221,
+                "future_ste_mean": 1.8508,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.01401,
+                "trace": [
+                  4.8883,
+                  2.0763,
+                  1.4205,
+                  1.1895,
+                  1.1355,
+                  1.0176,
+                  1.0028,
+                  0.9823,
+                  0.9579,
+                  0.9422,
+                  0.9299,
+                  0.9245,
+                  0.9224,
+                  0.9221
+                ],
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_ste": 1.8528,
+                    "future_ste": 2.7057
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_ste": 2.4227,
+                    "future_ste": 1.2841
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 2.6914,
+                    "future_ste": 1.5625
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 3.0684,
+                "future_ste_mean": 3.6884,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.5901,
+                    "early_fit_ste_day_le_1": 1.9459,
+                    "holdout_future_ste_day_gt_1": 3.1504,
+                    "steps_run": 100,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 1.401
+                    },
+                    "early_trace": [
+                      2.5901,
+                      2.5222,
+                      2.4522,
+                      2.3804,
+                      2.3074,
+                      2.234,
+                      2.1612,
+                      2.0902,
+                      2.0243,
+                      1.9742,
+                      1.9459,
+                      1.9459,
+                      1.9459
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 4.2715,
+                    "early_fit_ste_day_le_1": 4.191,
+                    "holdout_future_ste_day_gt_1": 4.2264,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00342,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": -1.101
+                    },
+                    "early_trace": [
+                      4.2715,
+                      4.2643,
+                      4.2568,
+                      4.2494,
+                      4.2421,
+                      4.235,
+                      4.2279,
+                      4.2211,
+                      4.2144,
+                      4.2079,
+                      4.2017,
+                      4.1957,
+                      4.191
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 4.5972,
+                "future_ste_mean": 2.8683,
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_init_ste": 2.535,
+                    "early_fit_ste_day_le_1": 2.535,
+                    "holdout_future_ste_day_gt_1": 3.1678,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.962,
+                      "host_z": -1.109
+                    },
+                    "early_trace": [
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535,
+                      2.535
+                    ]
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_init_ste": 6.6593,
+                    "early_fit_ste_day_le_1": 6.6593,
+                    "holdout_future_ste_day_gt_1": 2.5687,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 1.102
+                    },
+                    "early_trace": [
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593,
+                      6.6593
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": -0.8201,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_A_holdout_covid_pyelo-D48-S202.npz"
+            }
+          ]
+        }
+      },
+      "decision": {
+        "rule": "D_next is BETTER than D_prev iff mean(D_prev) - mean(D_next) > max(0.05, seed_spread(D_prev), seed_spread(D_next)); else WORSE if reversed, else TIE_不分高下.",
+        "comparisons": [
+          {
+            "pair": "16 -> 24",
+            "mean_prev": 3.0743,
+            "mean_next": 3.1056,
+            "improvement_prev_minus_next": -0.0313,
+            "seed_spread_prev": 0.5277,
+            "seed_spread_next": 0.5021,
+            "threshold_max_0.05_or_spread": 0.5277,
+            "verdict": "TIE_不分高下"
+          },
+          {
+            "pair": "24 -> 48",
+            "mean_prev": 3.1056,
+            "mean_next": 3.4622,
+            "improvement_prev_minus_next": -0.3566,
+            "seed_spread_prev": 0.5021,
+            "seed_spread_next": 0.4525,
+            "threshold_max_0.05_or_spread": 0.5021,
+            "verdict": "TIE_不分高下"
+          }
+        ],
+        "plateau_dim_under_rule": 16,
+        "any_clear_improvement": false
+      }
+    },
+    "split_B_holdout_cap_cholangitis": {
+      "description": "换留出划分：Train=ウイルス性肺炎(COVID-19)+急性腎盂腎炎+肝細胞障害型DILI；Val留出=細菌性肺炎(CAP)+急性胆管炎",
+      "train_ids": [
+        "PNEUMONIA_VIRAL_COVID19_PMC7008073",
+        "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164",
+        "DILI_AZITHROMYCIN_PMC13578465"
+      ],
+      "val_ids": [
+        "PNEUMONIA_BACTERIAL_CAP_PMC13402538",
+        "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482"
+      ],
+      "naive_carry_forward_per_val": {
+        "PNEUMONIA_BACTERIAL_CAP_PMC13402538": 2.6951,
+        "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": 3.8774
+      },
+      "naive_carry_forward_mean": 3.2862,
+      "dim_summaries": {
+        "16": {
+          "state_dim": 16,
+          "n_seeds": 2,
+          "train_final_all_ste_mean": 0.2861,
+          "train_converged_count": 1,
+          "val_tuned_future_mean": 4.3122,
+          "val_tuned_future_min": 4.1923,
+          "val_tuned_future_max": 4.4321,
+          "val_tuned_seed_spread": 0.2398,
+          "val_untuned_future_mean": 4.2095,
+          "val_untuned_seed_spread": 0.0028,
+          "shared_tuning_gain_mean": -0.1027,
+          "naive_carry_forward_future_mean": 3.2862,
+          "seed_runs": [
+            {
+              "entry_id": "DIAG-V2-split_B_holdout_cap_cholangitis-D16-S101",
+              "split_name": "split_B_holdout_cap_cholangitis",
+              "state_dim": 16,
+              "seed": 101,
+              "n_mech_subblocks": 3,
+              "n_shared_plus_train_params": 3690,
+              "elapsed_s": {
+                "train_s": 102.12,
+                "val_tuned_s": 15.97,
+                "val_untuned_s": 13.64,
+                "total_s": 131.99
+              },
+              "train": {
+                "init_all_ste": 4.0827,
+                "final_all_ste": 0.3825,
+                "future_ste_mean": 0.8048,
+                "steps_run": 390,
+                "max_steps": 400,
+                "converged": true,
+                "last_20pct_rel_drop": 0.00889,
+                "trace": [
+                  4.0827,
+                  1.5896,
+                  0.8579,
+                  0.6837,
+                  0.6125,
+                  0.4685,
+                  0.4388,
+                  0.4181,
+                  0.4062,
+                  0.3879,
+                  0.386,
+                  0.3835,
+                  0.3828,
+                  0.3825
+                ],
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_ste": 0.3049,
+                    "future_ste": 0.4007
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_ste": 2.9794,
+                    "future_ste": 1.6535
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 0.7346,
+                    "future_ste": 0.3602
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 2.9118,
+                "future_ste_mean": 4.1923,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 4.1808,
+                    "early_fit_ste_day_le_1": 3.5318,
+                    "holdout_future_ste_day_gt_1": 5.4163,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0003,
+                    "fitted_latents": {
+                      "onset_h": -48.0,
+                      "severity": 1.198,
+                      "host_z": 0.008
+                    },
+                    "early_trace": [
+                      4.1808,
+                      4.0401,
+                      3.7383,
+                      3.5679,
+                      3.5615,
+                      3.5611,
+                      3.5611,
+                      3.5611,
+                      3.5333,
+                      3.5329,
+                      3.5329,
+                      3.5326,
+                      3.5318
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 2.3046,
+                    "early_fit_ste_day_le_1": 2.2917,
+                    "holdout_future_ste_day_gt_1": 2.9684,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.134,
+                      "host_z": 0.111
+                    },
+                    "early_trace": [
+                      2.3046,
+                      2.2928,
+                      2.2926,
+                      2.2918,
+                      2.2918,
+                      2.2918,
+                      2.2918,
+                      2.2918,
+                      2.2917,
+                      2.2917,
+                      2.2917,
+                      2.2917
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 5.7227,
+                "future_ste_mean": 4.2081,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 6.7801,
+                    "early_fit_ste_day_le_1": 6.7801,
+                    "holdout_future_ste_day_gt_1": 5.7873,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.969,
+                      "host_z": -1.09
+                    },
+                    "early_trace": [
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801,
+                      6.7801
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 4.6654,
+                    "early_fit_ste_day_le_1": 4.6654,
+                    "holdout_future_ste_day_gt_1": 2.6289,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 0.896,
+                      "host_z": -1.11
+                    },
+                    "early_trace": [
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654,
+                      4.6654
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": 0.0158,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_B_holdout_cap_cholangitis-D16-S101.npz"
+            },
+            {
+              "entry_id": "DIAG-V2-split_B_holdout_cap_cholangitis-D16-S202",
+              "split_name": "split_B_holdout_cap_cholangitis",
+              "state_dim": 16,
+              "seed": 202,
+              "n_mech_subblocks": 3,
+              "n_shared_plus_train_params": 3690,
+              "elapsed_s": {
+                "train_s": 107.71,
+                "val_tuned_s": 14.29,
+                "val_untuned_s": 13.89,
+                "total_s": 136.13
+              },
+              "train": {
+                "init_all_ste": 4.0928,
+                "final_all_ste": 0.1896,
+                "future_ste_mean": 0.5482,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.0203,
+                "trace": [
+                  4.0928,
+                  1.5522,
+                  0.5228,
+                  0.3914,
+                  0.3344,
+                  0.2898,
+                  0.2625,
+                  0.2078,
+                  0.1974,
+                  0.1954,
+                  0.1918,
+                  0.1903,
+                  0.1896
+                ],
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_ste": 0.4526,
+                    "future_ste": 0.3965
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_ste": 2.1597,
+                    "future_ste": 0.9171
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 0.7149,
+                    "future_ste": 0.331
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 3.5126,
+                "future_ste_mean": 4.4321,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 5.0693,
+                    "early_fit_ste_day_le_1": 4.9894,
+                    "holdout_future_ste_day_gt_1": 5.8879,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 2e-05,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.003,
+                      "host_z": -0.417
+                    },
+                    "early_trace": [
+                      5.0693,
+                      5.0519,
+                      5.0366,
+                      5.0269,
+                      5.0144,
+                      5.0014,
+                      4.9894,
+                      4.9894,
+                      4.9894,
+                      4.9894,
+                      4.9894,
+                      4.9894
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 2.7311,
+                    "early_fit_ste_day_le_1": 2.0357,
+                    "holdout_future_ste_day_gt_1": 2.9762,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00642,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.074,
+                      "host_z": 0.157
+                    },
+                    "early_trace": [
+                      2.7311,
+                      2.4161,
+                      2.1754,
+                      2.1065,
+                      2.1065,
+                      2.1065,
+                      2.0867,
+                      2.0819,
+                      2.0819,
+                      2.0488,
+                      2.0488,
+                      2.0425,
+                      2.0357
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 5.7323,
+                "future_ste_mean": 4.2109,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 6.7883,
+                    "early_fit_ste_day_le_1": 6.7883,
+                    "holdout_future_ste_day_gt_1": 5.7824,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -72.0,
+                      "severity": 1.095,
+                      "host_z": -1.094
+                    },
+                    "early_trace": [
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883,
+                      6.7883
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 4.6763,
+                    "early_fit_ste_day_le_1": 4.6763,
+                    "holdout_future_ste_day_gt_1": 2.6394,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.061,
+                      "host_z": -1.068
+                    },
+                    "early_trace": [
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763,
+                      4.6763
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": -0.2212,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_B_holdout_cap_cholangitis-D16-S202.npz"
+            }
+          ]
+        },
+        "24": {
+          "state_dim": 24,
+          "n_seeds": 2,
+          "train_final_all_ste_mean": 1.0179,
+          "train_converged_count": 2,
+          "val_tuned_future_mean": 4.0528,
+          "val_tuned_future_min": 3.9967,
+          "val_tuned_future_max": 4.1089,
+          "val_tuned_seed_spread": 0.1122,
+          "val_untuned_future_mean": 4.2039,
+          "val_untuned_seed_spread": 0.0051,
+          "shared_tuning_gain_mean": 0.1511,
+          "naive_carry_forward_future_mean": 3.2862,
+          "seed_runs": [
+            {
+              "entry_id": "DIAG-V2-split_B_holdout_cap_cholangitis-D24-S101",
+              "split_name": "split_B_holdout_cap_cholangitis",
+              "state_dim": 24,
+              "seed": 101,
+              "n_mech_subblocks": 4,
+              "n_shared_plus_train_params": 3950,
+              "elapsed_s": {
+                "train_s": 42.6,
+                "val_tuned_s": 16.45,
+                "val_untuned_s": 17.08,
+                "total_s": 76.33
+              },
+              "train": {
+                "init_all_ste": 4.0842,
+                "final_all_ste": 1.0664,
+                "future_ste_mean": 1.0323,
+                "steps_run": 120,
+                "max_steps": 400,
+                "converged": true,
+                "last_20pct_rel_drop": 0.00791,
+                "trace": [
+                  4.0842,
+                  3.4126,
+                  1.9604,
+                  1.726,
+                  1.4951,
+                  1.289,
+                  1.2427,
+                  1.1509,
+                  1.1141,
+                  1.0888,
+                  1.0716,
+                  1.0667,
+                  1.0664
+                ],
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_ste": 0.5954,
+                    "future_ste": 0.4456
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_ste": 4.4556,
+                    "future_ste": 1.8604
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 1.4303,
+                    "future_ste": 0.791
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 3.2854,
+                "future_ste_mean": 4.1089,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 4.2793,
+                    "early_fit_ste_day_le_1": 4.1521,
+                    "holdout_future_ste_day_gt_1": 5.4358,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 9e-05,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 0.994,
+                      "host_z": -0.327
+                    },
+                    "early_trace": [
+                      4.2793,
+                      4.2209,
+                      4.1654,
+                      4.1561,
+                      4.1525,
+                      4.1525,
+                      4.1525,
+                      4.1525,
+                      4.1525,
+                      4.1525,
+                      4.1525,
+                      4.1522,
+                      4.1521
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 2.5822,
+                    "early_fit_ste_day_le_1": 2.4188,
+                    "holdout_future_ste_day_gt_1": 2.7819,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00018,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 0.937,
+                      "host_z": -0.311
+                    },
+                    "early_trace": [
+                      2.5822,
+                      2.5036,
+                      2.4558,
+                      2.4299,
+                      2.4205,
+                      2.4205,
+                      2.4205,
+                      2.4205,
+                      2.4193,
+                      2.4193,
+                      2.4188,
+                      2.4188
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 5.7257,
+                "future_ste_mean": 4.2014,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 6.7856,
+                    "early_fit_ste_day_le_1": 6.7856,
+                    "holdout_future_ste_day_gt_1": 5.7829,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 1.034
+                    },
+                    "early_trace": [
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856,
+                      6.7856
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 4.6659,
+                    "early_fit_ste_day_le_1": 4.6659,
+                    "holdout_future_ste_day_gt_1": 2.62,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -72.0,
+                      "severity": 0.901,
+                      "host_z": 1.069
+                    },
+                    "early_trace": [
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659,
+                      4.6659
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": 0.0925,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_B_holdout_cap_cholangitis-D24-S101.npz"
+            },
+            {
+              "entry_id": "DIAG-V2-split_B_holdout_cap_cholangitis-D24-S202",
+              "split_name": "split_B_holdout_cap_cholangitis",
+              "state_dim": 24,
+              "seed": 202,
+              "n_mech_subblocks": 4,
+              "n_shared_plus_train_params": 3950,
+              "elapsed_s": {
+                "train_s": 127.08,
+                "val_tuned_s": 28.96,
+                "val_untuned_s": 14.69,
+                "total_s": 171.21
+              },
+              "train": {
+                "init_all_ste": 4.0852,
+                "final_all_ste": 0.9694,
+                "future_ste_mean": 0.9136,
+                "steps_run": 300,
+                "max_steps": 400,
+                "converged": true,
+                "last_20pct_rel_drop": 0.00786,
+                "trace": [
+                  4.0852,
+                  1.8925,
+                  1.3005,
+                  1.216,
+                  1.1093,
+                  1.067,
+                  1.0347,
+                  1.0142,
+                  0.996,
+                  0.9842,
+                  0.9754,
+                  0.9714,
+                  0.9694
+                ],
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_ste": 0.6247,
+                    "future_ste": 0.5121
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_ste": 5.0786,
+                    "future_ste": 1.2004
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 1.627,
+                    "future_ste": 1.0284
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 3.5976,
+                "future_ste_mean": 3.9967,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 4.8171,
+                    "early_fit_ste_day_le_1": 4.7311,
+                    "holdout_future_ste_day_gt_1": 5.4039,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 1e-05,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 1.0,
+                      "host_z": -0.172
+                    },
+                    "early_trace": [
+                      4.8171,
+                      4.7665,
+                      4.7329,
+                      4.7329,
+                      4.7329,
+                      4.7322,
+                      4.7322,
+                      4.7319,
+                      4.7319,
+                      4.7311,
+                      4.7311,
+                      4.7311
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 2.5306,
+                    "early_fit_ste_day_le_1": 2.4642,
+                    "holdout_future_ste_day_gt_1": 2.5895,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.00064,
+                    "fitted_latents": {
+                      "onset_h": -72.0,
+                      "severity": 1.0,
+                      "host_z": -0.408
+                    },
+                    "early_trace": [
+                      2.5306,
+                      2.4745,
+                      2.4711,
+                      2.47,
+                      2.4691,
+                      2.4684,
+                      2.4678,
+                      2.4672,
+                      2.4666,
+                      2.466,
+                      2.4654,
+                      2.4647,
+                      2.4642
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 5.7282,
+                "future_ste_mean": 4.2065,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 6.7841,
+                    "early_fit_ste_day_le_1": 6.7841,
+                    "holdout_future_ste_day_gt_1": 5.7823,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 1.004,
+                      "host_z": -0.995
+                    },
+                    "early_trace": [
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841,
+                      6.7841
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 4.6724,
+                    "early_fit_ste_day_le_1": 4.6724,
+                    "holdout_future_ste_day_gt_1": 2.6307,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 0.996,
+                      "host_z": -0.195
+                    },
+                    "early_trace": [
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724,
+                      4.6724
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": 0.2098,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_B_holdout_cap_cholangitis-D24-S202.npz"
+            }
+          ]
+        },
+        "48": {
+          "state_dim": 48,
+          "n_seeds": 2,
+          "train_final_all_ste_mean": 0.6718,
+          "train_converged_count": 1,
+          "val_tuned_future_mean": 4.0674,
+          "val_tuned_future_min": 3.9633,
+          "val_tuned_future_max": 4.1714,
+          "val_tuned_seed_spread": 0.2081,
+          "val_untuned_future_mean": 4.2103,
+          "val_untuned_seed_spread": 0.0007,
+          "shared_tuning_gain_mean": 0.1429,
+          "naive_carry_forward_future_mean": 3.2862,
+          "seed_runs": [
+            {
+              "entry_id": "DIAG-V2-split_B_holdout_cap_cholangitis-D48-S101",
+              "split_name": "split_B_holdout_cap_cholangitis",
+              "state_dim": 48,
+              "seed": 101,
+              "n_mech_subblocks": 8,
+              "n_shared_plus_train_params": 4886,
+              "elapsed_s": {
+                "train_s": 336.03,
+                "val_tuned_s": 64.96,
+                "val_untuned_s": 53.76,
+                "total_s": 455.24
+              },
+              "train": {
+                "init_all_ste": 4.0839,
+                "final_all_ste": 0.2517,
+                "future_ste_mean": 0.8189,
+                "steps_run": 400,
+                "max_steps": 400,
+                "converged": false,
+                "last_20pct_rel_drop": 0.08411,
+                "trace": [
+                  4.0839,
+                  1.558,
+                  1.1094,
+                  0.6112,
+                  0.472,
+                  0.4634,
+                  0.4312,
+                  0.4203,
+                  0.3664,
+                  0.3005,
+                  0.2647,
+                  0.2551,
+                  0.2519,
+                  0.2517
+                ],
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_ste": 0.2974,
+                    "future_ste": 0.3815
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_ste": 2.6758,
+                    "future_ste": 0.9401
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 1.7018,
+                    "future_ste": 1.1351
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 3.2917,
+                "future_ste_mean": 4.1714,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 4.3727,
+                    "early_fit_ste_day_le_1": 4.3322,
+                    "holdout_future_ste_day_gt_1": 5.9492,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 0.047
+                    },
+                    "early_trace": [
+                      4.3727,
+                      4.3385,
+                      4.333,
+                      4.3322,
+                      4.3322,
+                      4.3322,
+                      4.3322,
+                      4.3322,
+                      4.3322,
+                      4.3322,
+                      4.3322,
+                      4.3322
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 2.514,
+                    "early_fit_ste_day_le_1": 2.2511,
+                    "holdout_future_ste_day_gt_1": 2.3936,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -6.0,
+                      "severity": 1.0,
+                      "host_z": 0.16
+                    },
+                    "early_trace": [
+                      2.514,
+                      2.3438,
+                      2.2511,
+                      2.2511,
+                      2.2511,
+                      2.2511,
+                      2.2511,
+                      2.2511,
+                      2.2511,
+                      2.2511,
+                      2.2511,
+                      2.2511
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 5.7271,
+                "future_ste_mean": 4.2099,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 6.7849,
+                    "early_fit_ste_day_le_1": 6.7849,
+                    "holdout_future_ste_day_gt_1": 5.7891,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": 1.115
+                    },
+                    "early_trace": [
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849,
+                      6.7849
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 4.6694,
+                    "early_fit_ste_day_le_1": 4.6694,
+                    "holdout_future_ste_day_gt_1": 2.6307,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -24.0,
+                      "severity": 0.991,
+                      "host_z": -1.051
+                    },
+                    "early_trace": [
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694,
+                      4.6694
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": 0.0385,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_B_holdout_cap_cholangitis-D48-S101.npz"
+            },
+            {
+              "entry_id": "DIAG-V2-split_B_holdout_cap_cholangitis-D48-S202",
+              "split_name": "split_B_holdout_cap_cholangitis",
+              "state_dim": 48,
+              "seed": 202,
+              "n_mech_subblocks": 8,
+              "n_shared_plus_train_params": 4886,
+              "elapsed_s": {
+                "train_s": 124.27,
+                "val_tuned_s": 62.97,
+                "val_untuned_s": 64.81,
+                "total_s": 252.69
+              },
+              "train": {
+                "init_all_ste": 4.0901,
+                "final_all_ste": 1.0918,
+                "future_ste_mean": 1.0955,
+                "steps_run": 100,
+                "max_steps": 400,
+                "converged": true,
+                "last_20pct_rel_drop": 0.00547,
+                "trace": [
+                  4.0901,
+                  3.6235,
+                  2.5552,
+                  1.7148,
+                  1.5534,
+                  1.348,
+                  1.2992,
+                  1.2036,
+                  1.112,
+                  1.0978,
+                  1.0978,
+                  1.0978,
+                  1.0918
+                ],
+                "per_case": {
+                  "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+                    "early_ste": 0.6462,
+                    "future_ste": 0.6177
+                  },
+                  "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+                    "early_ste": 2.9057,
+                    "future_ste": 1.4346
+                  },
+                  "DILI_AZITHROMYCIN_PMC13578465": {
+                    "early_ste": 2.4346,
+                    "future_ste": 1.2341
+                  }
+                }
+              },
+              "val_shared_tuned": {
+                "early_ste_mean": 4.5206,
+                "future_ste_mean": 3.9633,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 5.4474,
+                    "early_fit_ste_day_le_1": 5.3556,
+                    "holdout_future_ste_day_gt_1": 5.6216,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 7e-05,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": -0.401
+                    },
+                    "early_trace": [
+                      5.4474,
+                      5.4307,
+                      5.4098,
+                      5.3836,
+                      5.3584,
+                      5.3584,
+                      5.3584,
+                      5.3572,
+                      5.3572,
+                      5.356,
+                      5.3558,
+                      5.3556
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 3.6881,
+                    "early_fit_ste_day_le_1": 3.6857,
+                    "holdout_future_ste_day_gt_1": 2.305,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.001,
+                      "host_z": -0.071
+                    },
+                    "early_trace": [
+                      3.6881,
+                      3.6861,
+                      3.6858,
+                      3.6858,
+                      3.6858,
+                      3.6857,
+                      3.6857,
+                      3.6857,
+                      3.6857,
+                      3.6857,
+                      3.6857,
+                      3.6857
+                    ]
+                  }
+                }
+              },
+              "val_shared_untuned_control": {
+                "early_ste_mean": 5.7301,
+                "future_ste_mean": 4.2106,
+                "per_case": {
+                  "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+                    "early_init_ste": 6.7847,
+                    "early_fit_ste_day_le_1": 6.7847,
+                    "holdout_future_ste_day_gt_1": 5.7842,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.0,
+                      "host_z": -0.6
+                    },
+                    "early_trace": [
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847,
+                      6.7847
+                    ]
+                  },
+                  "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+                    "early_init_ste": 4.6755,
+                    "early_fit_ste_day_le_1": 4.6755,
+                    "holdout_future_ste_day_gt_1": 2.637,
+                    "steps_run": 60,
+                    "converged": true,
+                    "last_20pct_rel_drop": 0.0,
+                    "fitted_latents": {
+                      "onset_h": -96.0,
+                      "severity": 1.051,
+                      "host_z": -1.099
+                    },
+                    "early_trace": [
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755,
+                      4.6755
+                    ]
+                  }
+                }
+              },
+              "shared_tuning_gain_on_val_future": 0.2473,
+              "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\v2\\DIAG-V2-split_B_holdout_cap_cholangitis-D48-S202.npz"
+            }
+          ]
+        }
+      },
+      "decision": {
+        "rule": "D_next is BETTER than D_prev iff mean(D_prev) - mean(D_next) > max(0.05, seed_spread(D_prev), seed_spread(D_next)); else WORSE if reversed, else TIE_不分高下.",
+        "comparisons": [
+          {
+            "pair": "16 -> 24",
+            "mean_prev": 4.3122,
+            "mean_next": 4.0528,
+            "improvement_prev_minus_next": 0.2594,
+            "seed_spread_prev": 0.2398,
+            "seed_spread_next": 0.1122,
+            "threshold_max_0.05_or_spread": 0.2398,
+            "verdict": "BETTER"
+          },
+          {
+            "pair": "24 -> 48",
+            "mean_prev": 4.0528,
+            "mean_next": 4.0674,
+            "improvement_prev_minus_next": -0.0146,
+            "seed_spread_prev": 0.1122,
+            "seed_spread_next": 0.2081,
+            "threshold_max_0.05_or_spread": 0.2081,
+            "verdict": "TIE_不分高下"
+          }
+        ],
+        "plateau_dim_under_rule": 24,
+        "any_clear_improvement": true
+      }
+    }
+  },
+  "overall_summary": [
+    "split_A_holdout_covid_pyelo: 16 -> 24:TIE_不分高下 (diff=-0.0313, th=0.5277), 24 -> 48:TIE_不分高下 (diff=-0.3566, th=0.5021) | plateau_dim=16",
+    "split_B_holdout_cap_cholangitis: 16 -> 24:BETTER (diff=+0.2594, th=0.2398), 24 -> 48:TIE_不分高下 (diff=-0.0146, th=0.2081) | plateau_dim=24"
+  ]
+}
