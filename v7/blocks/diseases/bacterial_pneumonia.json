@@ -1,0 +1,542 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "bacterial_pneumonia",
+  "parent_group": "pneumonia",
+  "name_ja": "細菌性肺炎（定型肺炎）",
+  "name_en": "Bacterial pneumonia (typical)",
+  "n_params": 218,
+  "read_global_slots": [],
+  "write_drive_slots": [
+    0,
+    1,
+    2,
+    5,
+    8,
+    11,
+    23
+  ],
+  "tau_z_h": [
+    3.0,
+    16.0
+  ],
+  "etio_treatment_channels": [
+    0,
+    1
+  ],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [
+          0.16,
+          0.0,
+          0.82,
+          0.05,
+          -3.6,
+          -0.28
+        ],
+        [
+          0.16,
+          0.0,
+          0.82,
+          0.05,
+          -3.6,
+          -0.28
+        ],
+        [
+          0.95,
+          0.05,
+          0.0,
+          0.0,
+          0.0,
+          -0.3
+        ],
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.6,
+          0.4,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      [
+        [
+          1.0,
+          -0.4,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.25,
+          -0.1,
+          0.0,
+          0.68,
+          0.16,
+          0.0,
+          0.0,
+          -0.16
+        ],
+        [
+          0.15,
+          -0.06,
+          0.0,
+          0.78,
+          0.08,
+          0.0,
+          0.0,
+          -0.15
+        ],
+        [
+          0.15,
+          -0.06,
+          0.0,
+          0.68,
+          0.12,
+          0.0,
+          0.0,
+          -0.22
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.1,
+          0.05,
+          0.25,
+          0.18,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.14,
+          0.74,
+          0.0,
+          0.18,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.35,
+          0.75,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.75,
+          0.0,
+          0.0
+        ]
+      ]
+    ],
+    "biases": [
+      [
+        0.0,
+        -1.35,
+        0.0,
+        0.0,
+        0.0,
+        -0.65,
+        -0.8,
+        -1.1
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "film_h_indices": [
+      3,
+      4
+    ],
+    "film_w_gamma": [
+      [
+        0.22,
+        0.1
+      ],
+      [
+        0.22,
+        0.1
+      ],
+      [
+        -0.15,
+        0.05
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.2,
+        0.15
+      ],
+      [
+        0.0,
+        0.15
+      ],
+      [
+        0.0,
+        0.0
+      ]
+    ],
+    "film_w_beta": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ]
+    ]
+  },
+  "focal_heads": {
+    "chills_rigors": {
+      "item_id": "chills_rigors",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 12.0,
+      "n_params": 7,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [
+            [
+              1.25,
+              0.1,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              6.6
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0
+          ],
+          [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "crackles": {
+      "item_id": "crackles",
+      "kind": "binary",
+      "lag_h": 2.0,
+      "half_life_h": 12.0,
+      "n_params": 7,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [
+            [
+              0.15,
+              1.15,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              6.8
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0
+          ],
+          [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "decreased_breath_sounds": {
+      "item_id": "decreased_breath_sounds",
+      "kind": "binary",
+      "lag_h": 4.0,
+      "half_life_h": 12.0,
+      "n_params": 7,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [
+            [
+              0.1,
+              1.1,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              6.6
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0
+          ],
+          [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pleural_effusion": {
+      "item_id": "pleural_effusion",
+      "kind": "binary",
+      "lag_h": 12.0,
+      "half_life_h": 12.0,
+      "n_params": 7,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [
+            [
+              0.05,
+              0.85,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              5.9
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0
+          ],
+          [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain",
+      "kind": "binary",
+      "lag_h": 2.0,
+      "half_life_h": 12.0,
+      "n_params": 7,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [
+            [
+              0.25,
+              0.95,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              6.2
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0
+          ],
+          [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pulmonary_consolidation": {
+      "item_id": "pulmonary_consolidation",
+      "kind": "binary",
+      "lag_h": 4.0,
+      "half_life_h": 12.0,
+      "n_params": 7,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [
+            [
+              0.15,
+              1.35,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              7.4
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0
+          ],
+          [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "purulent_sputum": {
+      "item_id": "purulent_sputum",
+      "kind": "binary",
+      "lag_h": 2.0,
+      "half_life_h": 12.0,
+      "n_params": 7,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [
+            [
+              0.55,
+              0.95,
+              0.0,
+              0.0
+            ]
+          ],
+          [
+            [
+              7.4
+            ]
+          ]
+        ],
+        "biases": [
+          [
+            0.0
+          ],
+          [
+            -5.0
+          ]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    }
+  },
+  "notes": {
+    "round_tag": "diseases_round4",
+    "authoring_mode": "isolated_textbook_physiology_zero_patch"
+  }
+}
