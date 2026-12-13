@@ -575,14 +575,17 @@ def run(case_file: Path, out_file: Path, blocks_dir: Path, cutoff_day: float | N
     for iid, obs in by_item.items():
         it = vocab.items[iid]
         vals = "、".join(f"{_day(o.t_h)} {_obs_text(vocab, o)}" for o in obs[:4])
-        mark = "" if iid in modeled else "*"
+        mark = "" if iid in modeled else ("*" if it.kind == "continuous" else "°")
         unit = f" {it.unit}" if (it.kind == "continuous" and it.unit) else ""
         parts.append(f"{it.name_ja} {vals}{unit}{mark}")
     for i in range(0, len(parts), 4):
         L.append("  " + "；".join(parts[i:i + 4]))
     acts = sorted(patient.actions, key=lambda a: a.t_h)
-    if any(i not in modeled for i in by_item):
+    unmodeled = [vocab.items[i].kind for i in by_item if i not in modeled]
+    if "continuous" in unmodeled:
         L.append("  （带 * 的：引擎没有这项的读数，这次没进打分）")
+    if any(k != "continuous" for k in unmodeled):
+        L.append("  （带 ° 的：引擎没有这项的读数，每个病都按健康人身上见到它的机会算，不分病；只在和「都不像」比时起作用）")
     if acts:
         L.append("  处理：" + "；".join(f"{_day(a.t_h)} {_action_name(a.action_id, blocks_dir)}" for a in acts))
     feat_names = {2: "肝硬化", 3: "慢性肾病", 4: "粒细胞缺乏", 5: "免疫抑制"}
