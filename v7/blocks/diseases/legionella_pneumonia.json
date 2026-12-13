@@ -684,6 +684,48 @@
       }
     }
   },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "肺胞マクロファージ内レジオネラ増殖負荷 / Intracellular Legionella pulmonary replication (tau_z_h[0] = 3.0h)",
+      "z1": "肺胞・肺外炎症負荷 / Alveolar & extrapulmonary inflammatory burden (tau_z_h[1] = 18.0h)"
+    },
+    "etio_treatment_channels": {
+      "a0_ch2": "非定型抗菌薬（マクロライド/キノロン） / Atypical antimicrobial (macrolide / fluoroquinolone; β-ラクタム ch 0 は無効)",
+      "a1_ch1": "ドレナージ / Drainage (重み 0)"
+    },
+    "core_net_inputs": [
+      "0: z0",
+      "1: z1",
+      "2: sev",
+      "3: tau_log",
+      "4: a0 (etio ch 2)",
+      "5: a1 (etio ch 1)",
+      "6: s6 (read_global_slots[0] = slot 6 tissue_hypoperfusion)"
+    ],
+    "core_net_hidden_units": [
+      "h0: acute intracellular replication ramp (z0, sev, tau_log; extinguished by a0; FiLM h[4] frailty)",
+      "h1: tau_log plateau cap at tau_log >= 1.25",
+      "h2: alveolar & extrapulmonary inflammatory target (z0, z1, mild s6; extinguished by a0)",
+      "h3: fast acute-phase IL-6, pyrexia & PAMP drive (0.75*z0 + 0.25*z1)",
+      "h4: alveolar consolidation burden (0.45*z0 + 0.55*z1)",
+      "h5: classic SIADH hyponatremia drive (0.55*z0 + 0.45*z1; FiLM h[7] hyponatremia vulnerability)",
+      "h6: extrapulmonary hepatic / GI-CK / hypovolemia drive (0.55*z0 + 0.45*z1)",
+      "h7: severe decompensation threshold (0.50*z0 + 0.50*z1 > 1.10)"
+    ],
+    "core_net_outputs": [
+      "0: z0_target",
+      "1: z1_target",
+      "2: du[0] il6_acute_phase",
+      "3: du[1] bacterial_pamp_neutrophil",
+      "4: du[2] hypothalamic_fever",
+      "5: du[5] hypovolemia",
+      "6: du[8] alveolar_consolidation",
+      "7: du[12] hepatocellular_injury",
+      "8: du[18] siadh_hyponatremia",
+      "9: du[22] gi_myocyte_injury"
+    ],
+    "focal_heads_summary": "肺外・画像二値ヘッド: diarrhea, headache, myalgia, abdominal_pain, ground_glass_opacity, pulmonary_infiltrate, pulmonary_consolidation, altered_mental_status, crackles; 局所連続ヘッド: serum_sodium (SIADH lag 12h), serum_creatine_kinase (rhabdomyolysis lag 6h)"
+  },
   "notes": {
     "round_tag": "diseases_round4",
     "authoring_mode": "isolated_textbook_physiology_zero_patch"

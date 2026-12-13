@@ -674,6 +674,48 @@
       }
     }
   },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "上行性胆道細菌感染・敗血症負荷 / Ascending biliary bacterial infection & sepsis load (tau_z_h[0] = 3.0h)",
+      "z1": "機械的胆道閉塞・胆管内圧上昇 / Mechanical biliary obstruction & intraductal hypertension (tau_z_h[1] = 10.0h)"
+    },
+    "etio_treatment_channels": {
+      "a0_ch0": "β-ラクタム/広域抗菌薬 / Beta-lactam or broad antimicrobial (z0 を約 57–60% 部分抑制、閉塞 z1 は非解除)",
+      "a1_ch1": "ERCP 胆道ドレナージ / ERCP biliary drainage / source control (z1 -> 0 および z0 -> 0 完全寛解)"
+    },
+    "core_net_inputs": [
+      "0: z0",
+      "1: z1",
+      "2: sev",
+      "3: tau_log",
+      "4: a0 (etio ch 0)",
+      "5: a1 (etio ch 1)"
+    ],
+    "core_net_hidden_units": [
+      "h0: relu(sev) — 線形重症度",
+      "h1: relu(sev - 1.2) — 重症域ソフト飽和キャップ",
+      "h2: relu(z0) — 細菌感染負荷 (FiLM: h[1]肝硬変, h[4]高齢虚弱)",
+      "h3: relu(z1) — 機械的胆道閉塞 (FiLM: h[1], h[4])",
+      "h4: relu(a1) — ERCP ドレナージ介入",
+      "h5: relu(0.25*sev + 0.42*z1 + 2.2*a0 - 2.2) — 抗菌薬による z0 部分抑制",
+      "h6: relu(0.75*z1 - 0.30*tau_log) — 結石嵌頓早期の一過性肝細胞逸脱スパイク (AST/ALT)",
+      "h7: relu(0.45*z0 + 0.45*z1 - 0.85) — 胆道静脈逆流 (cholangio-venous reflux) 相乗効果",
+      "h8: relu(z0 + z1 - 2.2) — 最重症域全身炎症ソフト飽和ブレーキ"
+    ],
+    "core_net_outputs": [
+      "0: z0_target",
+      "1: z1_target",
+      "2: du[0] il6_acute_phase",
+      "3: du[1] bacterial_pamp_neutrophil",
+      "4: du[2] hypothalamic_fever",
+      "5: du[5] hypovolemia",
+      "6: du[12] hepatocellular_injury",
+      "7: du[13] biliary_cholestasis",
+      "8: du[14] biliary_sepsis_translocation",
+      "9: du[23] bacteremia_load"
+    ],
+    "focal_heads_summary": "閉塞主導 (z1): biliary_duct_dilation, jaundice; 感染主導 (z0): chills_rigors, gram_negative_bacteremia; 混合 (z0+z1): right_upper_quadrant_pain, right_upper_quadrant_tenderness, nausea, vomiting"
+  },
   "notes": {
     "round_tag": "diseases_round4",
     "authoring_mode": "isolated_textbook_physiology_zero_patch"

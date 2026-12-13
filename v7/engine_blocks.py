@@ -441,6 +441,7 @@ class DiseaseBlock:
     tau_z_h: tuple[float, float] = (12.0, 48.0)
     etio_treatment_channels: tuple[int, int] = (0, 1)
     focal_heads: dict[str, FocalHead] = field(default_factory=dict)
+    differentials: tuple[str, ...] = ()    # 仅给人和填数上下文看的鉴别对象病卡 id 列表，不进前向/倒推、不计参数量
 
     def __post_init__(self) -> None:
         if len(self.read_global_slots) > 2:

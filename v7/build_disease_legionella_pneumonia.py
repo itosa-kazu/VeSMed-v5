@@ -1,5 +1,9 @@
 """Build the isolated V7 DiseaseBlock for レジオネラ肺炎 / Legionella pneumonia.
 
+[历史快照说明（2026-12-13 第三步起）]
+从第三步起，病卡数值改由直接编辑 `v7/blocks/diseases/legionella_pneumonia.json` 维护，
+并经 `python -m v7.block_io --refresh-manifest` 刷新指纹；本文件内数值仅为第二步历史快照（保留不删）。
+
 Pure textbook clinical physiology & pharmacology (no optimizers, no case data):
 - Pathogen: Legionella pneumophila (intracellular alveolar macrophage replication).
 - Intrinsic beta-lactam resistance: etio_treatment_channels = (2, 1), so beta-lactam

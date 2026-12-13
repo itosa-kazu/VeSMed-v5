@@ -1168,5 +1168,77 @@
       "half_life_h": 8.0,
       "lag_h": 1.0
     }
+  },
+  "patient_block_interface": {
+    "description": "Maps 7-dim patient static feature vector x (see patient_feature_channels) to initial state s0, 8-dim host modulation vector h = tanh(h_net(x)) (see host_vector_h_meaning), and personal baseline lab Δz shifts.",
+    "input_layout": [
+      "0: age_norm",
+      "1: sex_reserved",
+      "2: cirrhosis_severity",
+      "3: ckd_severity",
+      "4: neutropenia_severity",
+      "5: immunosuppression",
+      "6: host_z"
+    ],
+    "outputs": {
+      "s0_net": "Initial resting values for write_s0_slots, clipped to [0.0, 4.0]. Must output 0.0 when x = 0.",
+      "h_net": "8-dim host modulation vector after outer tanh; h = 0 when x = 0.",
+      "baseline_net": "Transform-space Δz shifts for baseline_item_ids; 0.0 when x = 0."
+    },
+    "film_convention": "In any SparseMLPBlock with film_h_indices, first hidden pre-activation a = W0@x + b0 is modulated as a <- (1 + h_sub @ W_gamma^T) * a + (h_sub @ W_beta^T) before activation."
+  },
+  "mechanism_subblock_input_layout": {
+    "description": "Each MechanismSubblock has total input dim <= 8 formed by exact concatenation [lagged read_slots, current drive_slots, current phys_treatment_channels], with optional FiLM(h) on hidden layer 0.",
+    "input_concatenation_order": [
+      "1. state ring-buffer values at read_slots with per-slot read_lags_h",
+      "2. summed disease drives du_total at drive_slots",
+      "3. physiological treatment waveforms a_phys at phys_treatment_channels"
+    ],
+    "output_layout": "Target state contributions for write_slots (len == net.n_out), summed across subblocks into mech_target and relaxed toward mech_target with each slot's default_tau_h at step dt_h = 2.0h, clipped to [0.0, 4.0]."
+  },
+  "disease_block_interface": {
+    "description": "Each DiseaseBlock has core_net (input dim = 6 + len(read_global_slots) <= 8) and optional focal_heads. Pre-onset (t < onset_h) outputs are strictly gated to 0.",
+    "core_net_input_layout": [
+      "0: z0 (primary lesion / pathogen state)",
+      "1: z1 (secondary tissue / structural burden state)",
+      "2: severity (0.6 mild, 1.0 moderate, 1.8 severe)",
+      "3: tau_log = log1p(max(t - onset_h, 0) / 24.0)",
+      "4: a_etio[etio_treatment_channels[0]]",
+      "5: a_etio[etio_treatment_channels[1]]",
+      "6..(5+k): current state s_cur[read_global_slots[0..k-1]] (at most 2 slots)"
+    ],
+    "core_net_output_layout": [
+      "0: z0_target (clipped to [0, 4], relaxed with tau_z_h[0])",
+      "1: z1_target (clipped to [0, 4], relaxed with tau_z_h[1])",
+      "2..(1+m): state-line drive du[write_drive_slots[0..m-1]] added into du_total"
+    ],
+    "focal_head_interface": {
+      "input_layout": [
+        "0: z0",
+        "1: z1",
+        "2: severity",
+        "3: tau_log = log1p(max(t - onset_h, 0) / 24.0)"
+      ],
+      "optional_film": "FiLM(h) via film_h_indices on hidden layer 0",
+      "output_layout": {
+        "binary": "[p_logit] (1 dim; shifted by lag_h and passed through sigmoid; keep cured p < 0.01)",
+        "continuous": "[delta_z, p_logit] (2 dims; shifted by lag_h, integrated with half_life_h, combined with ReadoutHead)"
+      }
+    },
+    "metadata_only_fields": {
+      "differentials": "Optional list of differential disease_ids for human review and fill_context (ignored by forward/inference; 0 params).",
+      "unit_notes": "Optional text-only notes explaining z0/z1, core_net hidden units/outputs, and focal_heads."
+    }
+  },
+  "readout_head_interface": {
+    "description": "Each ReadoutHead maps sparse lagged state slots and readout treatment channels (total input <= 8, optional FiLM(h)) to item readouts.",
+    "input_concatenation_order": [
+      "1. state_hist at read_slots shifted by read_lags_h",
+      "2. readout treatment waveforms a_read at readout_treatment_channels"
+    ],
+    "output_layout": {
+      "continuous": "[delta_z, p_logit] (2 dims). delta_z is lagged by lag_h, converted to target concentration (log_scale items) or linear offset (non-log items), integrated by exact bathtub with half_life_h, and clipped to physiological bounds; p_logit passes through sigmoid -> [0.02, 0.99] with lag_h and slow memory envelope.",
+      "binary": "[p_logit] (1 dim). Lagged by lag_h and passed through sigmoid."
+    }
   }
 }

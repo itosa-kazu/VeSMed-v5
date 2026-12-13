@@ -1,5 +1,9 @@
 """Build isolated V7 DiseaseBlock for bacterial_pneumonia (細菌性肺炎（定型肺炎）).
 
+[历史快照说明（2026-12-13 第三步起）]
+从第三步起，病卡数值改由直接编辑 `v7/blocks/diseases/bacterial_pneumonia.json` 维护，
+并经 `python -m v7.block_io --refresh-manifest` 刷新指纹；本文件内数值仅为第二步历史快照（保留不删）。
+
 Authored purely from textbook clinical physiology and v7/blocks/state_manual.json:
 - Lesion internal state z0 (tau = 8.0h): alveolar bacterial replication / pathogen load.
 - Lesion internal state z1 (tau = 32.0h): lobar alveolar consolidation / neutrophilic exudate.

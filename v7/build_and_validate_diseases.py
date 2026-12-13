@@ -160,77 +160,87 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--blocks-dir", type=Path, default=DEFAULT_BLOCKS_DIR)
     ap.add_argument("--out-dir", type=Path, default=ROOT / "v7" / "step3_fill_run")
     ap.add_argument("--round-tag", type=str, default="diseases_round1")
+    ap.add_argument("--validate-only", action="store_true", help="不跑 builder、不改写块 JSON 与 manifest，直接从 --blocks-dir 读块跑体检与药理核查")
     args = ap.parse_args(argv)
 
     vocab = load_v6_vocab()
-    base_sys = load_v7_system(args.blocks_dir)
-
-    d_bp = build_bacterial_pneumonia_block()
-    d_leg = build_legionella_pneumonia_block()
-    d_cho = build_acute_cholangitis_block()
-
-    full_sys = V7System(
-        manual=base_sys.manual,
-        patient_block=base_sys.patient_block,
-        mechanism_block=base_sys.mechanism_block,
-        readout_block=base_sys.readout_block,
-        disease_blocks={
-            d_bp.disease_id: d_bp,
-            d_leg.disease_id: d_leg,
-            d_cho.disease_id: d_cho,
-        },
-    )
-
     blocks_dir = args.blocks_dir.resolve()
-    root_res = ROOT.resolve()
-    old_manifest = json.loads((blocks_dir / "manifest.json").read_text(encoding="utf-8"))
-    shared_blocks_meta = old_manifest["shared_blocks"]
 
-    # 仅写入三张隔离病块，保持已通过四张体检表的共享块文件与 state_manual.json 逐字节不变
-    disease_blocks_meta: dict[str, dict[str, Any]] = {}
-    for did, db in sorted(full_sys.disease_blocks.items()):
-        dp = blocks_dir / "diseases" / f"{did}.json"
-        sha_d = save_disease_block(
-            db,
-            dp,
-            notes={
-                "round_tag": args.round_tag,
-                "authoring_mode": "isolated_textbook_physiology_zero_patch",
+    if args.validate_only:
+        full_sys = load_v7_system(blocks_dir)
+        manifest = (
+            json.loads((blocks_dir / "manifest.json").read_text(encoding="utf-8"))
+            if (blocks_dir / "manifest.json").exists()
+            else {"bundle_sha256": "unverified", "shared_blocks": {}, "disease_blocks": {}}
+        )
+    else:
+        base_sys = load_v7_system(blocks_dir)
+
+        d_bp = build_bacterial_pneumonia_block()
+        d_leg = build_legionella_pneumonia_block()
+        d_cho = build_acute_cholangitis_block()
+
+        full_sys = V7System(
+            manual=base_sys.manual,
+            patient_block=base_sys.patient_block,
+            mechanism_block=base_sys.mechanism_block,
+            readout_block=base_sys.readout_block,
+            disease_blocks={
+                d_bp.disease_id: d_bp,
+                d_leg.disease_id: d_leg,
+                d_cho.disease_id: d_cho,
             },
         )
-        disease_blocks_meta[did] = {
-            "path": str(dp.relative_to(root_res)).replace("\\", "/"),
-            "name_ja": db.name_ja,
-            "name_en": db.name_en,
-            "parent_group": db.parent_group,
-            "n_params": db.n_params(),
-            "sha256": sha_d,
+
+        root_res = ROOT.resolve()
+        old_manifest = json.loads((blocks_dir / "manifest.json").read_text(encoding="utf-8"))
+        shared_blocks_meta = old_manifest["shared_blocks"]
+
+        # 仅写入三张隔离病块，保持已通过四张体检表的共享块文件与 state_manual.json 逐字节不变
+        disease_blocks_meta: dict[str, dict[str, Any]] = {}
+        for did, db in sorted(full_sys.disease_blocks.items()):
+            dp = blocks_dir / "diseases" / f"{did}.json"
+            sha_d = save_disease_block(
+                db,
+                dp,
+                notes={
+                    "round_tag": args.round_tag,
+                    "authoring_mode": "isolated_textbook_physiology_zero_patch",
+                },
+            )
+            disease_blocks_meta[did] = {
+                "path": str(dp.relative_to(root_res)).replace("\\", "/"),
+                "name_ja": db.name_ja,
+                "name_en": db.name_en,
+                "parent_group": db.parent_group,
+                "n_params": db.n_params(),
+                "sha256": sha_d,
+            }
+
+        h_all = hashlib.sha256()
+        for k in ("state_manual", "patient_block", "mechanism_block", "readout_block"):
+            fp = ROOT / shared_blocks_meta[k]["path"]
+            actual = sha256_file(fp)
+            shared_blocks_meta[k]["sha256"] = actual
+            h_all.update(f"{k}:{actual}\n".encode("utf-8"))
+        for did in sorted(disease_blocks_meta.keys()):
+            h_all.update(f"disease:{did}:{disease_blocks_meta[did]['sha256']}\n".encode("utf-8"))
+
+        manifest = {
+            "schema_version": "v7_blocks_manifest_v1",
+            "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "bundle_sha256": h_all.hexdigest(),
+            "shared_blocks": shared_blocks_meta,
+            "disease_blocks": disease_blocks_meta,
         }
+        (blocks_dir / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
 
-    h_all = hashlib.sha256()
-    for k in ("state_manual", "patient_block", "mechanism_block", "readout_block"):
-        fp = ROOT / shared_blocks_meta[k]["path"]
-        actual = sha256_file(fp)
-        shared_blocks_meta[k]["sha256"] = actual
-        h_all.update(f"{k}:{actual}\n".encode("utf-8"))
-    for did in sorted(disease_blocks_meta.keys()):
-        h_all.update(f"disease:{did}:{disease_blocks_meta[did]['sha256']}\n".encode("utf-8"))
-
-    manifest = {
-        "schema_version": "v7_blocks_manifest_v1",
-        "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "bundle_sha256": h_all.hexdigest(),
-        "shared_blocks": shared_blocks_meta,
-        "disease_blocks": disease_blocks_meta,
-    }
-    (blocks_dir / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
-
-    ok_m, msgs_m, _bundle_check = verify_v7_blocks_manifest(blocks_dir)
-    if not ok_m:
-        print(f"[ERROR] manifest verification failed: {msgs_m}", file=sys.stderr)
-        return 2
+        ok_m, msgs_m, _bundle_check = verify_v7_blocks_manifest(blocks_dir)
+        if not ok_m:
+            print(f"[ERROR] manifest verification failed: {msgs_m}", file=sys.stderr)
+            return 2
 
     report = run_four_health_tables(full_sys, vocab, tag=args.round_tag, enable_feedback=True)
     pharm_checks = run_disease_pharmacology_checks(full_sys, vocab)

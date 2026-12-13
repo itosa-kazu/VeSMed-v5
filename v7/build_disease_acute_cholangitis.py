@@ -1,5 +1,9 @@
 """VeSMed V7 孤立疾病块构造：急性胆管炎 / Acute cholangitis（纯教科书臨床生理 + TG18 病態生理）.
 
+[历史快照说明（2026-12-13 第三步起）]
+从第三步起，病卡数值改由直接编辑 `v7/blocks/diseases/acute_cholangitis.json` 维护，
+并经 `python -m v7.block_io --refresh-manifest` 刷新指纹；本文件内数值仅为第二步历史快照（保留不删）。
+
 厳格隔離設計（Zero-Patch, 最適化器不使用, 症例データ非参照）:
 - 2 状態病巣モデル:
   - z0 (tau_z = 8.0 h): 上行性胆道細菌感染・敗血症負荷 (Ascending biliary bacterial infection / sepsis load)

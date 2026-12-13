@@ -535,6 +535,46 @@
       }
     }
   },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "肺胞内細菌増殖負荷 / Alveolar bacterial replication load (tau_z_h[0] = 3.0h)",
+      "z1": "大葉性実変・好中球性滲出負荷 / Lobar consolidation & neutrophilic exudate burden (tau_z_h[1] = 16.0h)"
+    },
+    "etio_treatment_channels": {
+      "a0_ch0": "β-ラクタム系抗菌薬 / Beta-lactam antimicrobial (u0/z0 を 0 に抑え完全寛解)",
+      "a1_ch1": "ドレナージ / Source control drainage (滲出・実変の補助減衰)"
+    },
+    "core_net_inputs": [
+      "0: z0",
+      "1: z1",
+      "2: sev",
+      "3: tau_log",
+      "4: a0 (etio ch 0)",
+      "5: a1 (etio ch 1)"
+    ],
+    "core_net_hidden_units": [
+      "u0: alveolar bacterial replication drive (suppressed to 0 by beta-lactam a0=1.0; FiLM h[3] neutropenia, h[4] frailty)",
+      "u1: carrying-capacity saturation knee for z0 (bias -1.35)",
+      "u2: lobar consolidation / neutrophilic exudate drive from z0",
+      "u3: active bacterial burden passthrough (z0)",
+      "u4: active consolidation burden passthrough (z1)",
+      "u5: high-burden alveolar-capillary spillover knee (z0 > 0.65 -> bacteremia & hypovolemia)",
+      "u6: extensive consolidation knee (z1 > 0.80 -> severe shunt & hypovolemia)",
+      "u7: systemic inflammatory saturation knee (0.60*z0 + 0.40*z1 > 1.10)"
+    ],
+    "core_net_outputs": [
+      "0: z0_target",
+      "1: z1_target",
+      "2: du[0] il6_acute_phase",
+      "3: du[1] bacterial_pamp_neutrophil",
+      "4: du[2] hypothalamic_fever",
+      "5: du[5] hypovolemia",
+      "6: du[8] alveolar_consolidation",
+      "7: du[11] airway_pleural_irritation",
+      "8: du[23] bacteremia_load"
+    ],
+    "focal_heads_summary": "局所二値ヘッド: purulent_sputum, pulmonary_consolidation, pulmonary_infiltrate, crackles, decreased_breath_sounds, pleuritic_chest_pain, pleural_effusion, chills_rigors"
+  },
   "notes": {
     "round_tag": "diseases_round4",
     "authoring_mode": "isolated_textbook_physiology_zero_patch"

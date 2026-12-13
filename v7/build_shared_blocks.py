@@ -1,5 +1,9 @@
 """VeSMed V7 第三段：纯生理知识手填 D=24 手册与三大共享块（ReadoutBlock -> PatientBlock -> MechanismBlock）。
 
+[历史快照说明（2026-12-13 第三步起）]
+从第三步起，共享块与病卡的数值改由直接编辑 `v7/blocks/**/*.json` 维护，并经 `python -m v7.block_io --refresh-manifest`
+刷新指纹；本脚本内硬编码的初始构造数值仅为第二步留档的历史快照（保留不删）。校验磁盘现存 JSON 块请使用 `--validate-only`。
+
 严格遵守第三段填数铁律：
 1. 全部权重仅凭生理学与内科学知识直接填入，零优化器、零病例拟合、不读 diag_out、不看练习病例、不抄 v6/cards；
 2. 27 项共享浴缸连续项的清除半衰期 (half_life_h)、延迟 (lag_h) 与生理上下限沿用 v6/physiology.py BATHTUB_SPECS；
@@ -24,7 +28,14 @@ from v6.physiology import BATHTUB_SPECS
 from v6.schema import load_v6_vocab
 from vocab.vocab import Vocab
 
-from .block_io import DEFAULT_BLOCKS_DIR, save_v7_system_and_manifest
+from .block_io import (
+    DEFAULT_BLOCKS_DIR,
+    load_mechanism_block,
+    load_patient_block,
+    load_readout_block,
+    load_state_manual,
+    save_v7_system_and_manifest,
+)
 from .engine_blocks import (
     MechanismBlock,
     MechanismSubblock,
@@ -749,10 +760,44 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Build V7 D=24 manual & 3 shared blocks and run multi-round health tables.")
     ap.add_argument("--blocks-dir", type=Path, default=DEFAULT_BLOCKS_DIR)
     ap.add_argument("--out-dir", type=Path, default=ROOT / "v7" / "step3_fill_run")
+    ap.add_argument("--round-tag", type=str, default="shared_validate", help="校验输出文件名前缀（仅 --validate-only 模式使用）")
+    ap.add_argument("--validate-only", action="store_true", help="不跑 builder、不改写块 JSON，直接从 --blocks-dir 读取共享块跑四张体检表")
     ap.add_argument("--rerun-historical-rounds", action="store_true", help="Also rerun rounds 1-3 (off by default to preserve historical round1-3 outputs).")
     args = ap.parse_args(argv)
 
     vocab = load_v6_vocab()
+
+    if args.validate_only:
+        bdir = args.blocks_dir.resolve()
+        manual_disk = load_state_manual(bdir / "state_manual.json")
+        pb_disk = load_patient_block(bdir / "patient_block.json")
+        mb_disk = load_mechanism_block(bdir / "mechanism_block.json")
+        rb_disk = load_readout_block(bdir / "readout_block.json")
+
+        non_fb_sbs = tuple(sb for sb in mb_disk.subblocks if not sb.is_feedback)
+        fb_sbs = tuple(sb for sb in mb_disk.subblocks if sb.is_feedback)
+        val_runs: list[tuple[str, MechanismBlock, bool]] = [
+            (f"{args.round_tag}_no_fb", MechanismBlock(subblocks=non_fb_sbs), False),
+        ]
+        if len(fb_sbs) >= 2:
+            val_runs.append((f"{args.round_tag}_fb1_only", MechanismBlock(subblocks=non_fb_sbs + (fb_sbs[0],)), True))
+        val_runs.append((f"{args.round_tag}_with_fb", mb_disk, True))
+
+        for fb_tag, mb_cur, en_fb in val_runs:
+            sys_cur = V7System(
+                manual=manual_disk,
+                patient_block=pb_disk,
+                mechanism_block=mb_cur,
+                readout_block=rb_disk,
+                disease_blocks={},
+            )
+            rep = run_four_health_tables(sys_cur, vocab, enable_feedback=en_fb, tag=fb_tag)
+            save_health_tables(rep, args.out_dir, fb_tag)
+            print(f"[validate-only {fb_tag}] {rep['checks_passed']}/{rep['checks_total']} passed; failed={len(rep['failed_checks'])}", flush=True)
+            for fc in rep["failed_checks"]:
+                print(f"  FAIL [{fc['table']}] {fc['check_id']}: {fc['detail']}", flush=True)
+        return 0
+
     manual, extra_docs = build_state_manual_d24()
 
     if args.rerun_historical_rounds:

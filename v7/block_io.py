@@ -5,8 +5,10 @@
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
@@ -233,7 +235,13 @@ def load_readout_block(path: Path) -> ReadoutBlock:
     return ReadoutBlock(heads=heads)
 
 
-def save_disease_block(db: DiseaseBlock, path: Path, *, notes: dict[str, Any] | None = None) -> str:
+def save_disease_block(
+    db: DiseaseBlock,
+    path: Path,
+    *,
+    notes: dict[str, Any] | None = None,
+    unit_notes: dict[str, Any] | None = None,
+) -> str:
     payload: dict[str, Any] = {
         "schema_version": "v7_disease_block_v1",
         "disease_id": db.disease_id,
@@ -241,6 +249,7 @@ def save_disease_block(db: DiseaseBlock, path: Path, *, notes: dict[str, Any] | 
         "name_ja": db.name_ja,
         "name_en": db.name_en,
         "n_params": db.n_params(),
+        "differentials": list(db.differentials),
         "read_global_slots": list(db.read_global_slots),
         "write_drive_slots": list(db.write_drive_slots),
         "tau_z_h": list(db.tau_z_h),
@@ -258,6 +267,8 @@ def save_disease_block(db: DiseaseBlock, path: Path, *, notes: dict[str, Any] | 
             for iid, fh in sorted(db.focal_heads.items())
         },
     }
+    if unit_notes:
+        payload["unit_notes"] = unit_notes
     if notes:
         payload["notes"] = notes
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,6 +287,7 @@ def load_disease_block(path: Path) -> DiseaseBlock:
             lag_h=float(fh.get("lag_h", 0.0)),
             half_life_h=float(fh.get("half_life_h", 12.0)),
         )
+    raw_diffs = obj.get("differentials") or ()
     return DiseaseBlock(
         disease_id=str(obj["disease_id"]),
         parent_group=str(obj["parent_group"]),
@@ -287,6 +299,7 @@ def load_disease_block(path: Path) -> DiseaseBlock:
         tau_z_h=(float(obj["tau_z_h"][0]), float(obj["tau_z_h"][1])),
         etio_treatment_channels=(int(obj["etio_treatment_channels"][0]), int(obj["etio_treatment_channels"][1])),
         focal_heads=fheads,
+        differentials=tuple(str(x) for x in raw_diffs),
     )
 
 
@@ -385,6 +398,101 @@ def load_v7_system(
     return V7System(manual=manual, patient_block=pb, mechanism_block=mb, readout_block=rb, disease_blocks=diseases)
 
 
+def _rel_path_str(fp: Path, blocks_dir: Path) -> str:
+    root_res = ROOT.resolve()
+    fp_res = fp.resolve()
+    try:
+        return str(fp_res.relative_to(root_res)).replace("\\", "/")
+    except ValueError:
+        try:
+            return str(fp_res.relative_to(blocks_dir.resolve())).replace("\\", "/")
+        except ValueError:
+            return str(fp_res).replace("\\", "/")
+
+
+def _resolve_manifest_entry_path(rel_str: str, blocks_dir: Path) -> Path:
+    p_root = ROOT / rel_str
+    if p_root.exists():
+        return p_root
+    p_local = blocks_dir / rel_str
+    if p_local.exists():
+        return p_local
+    return p_root
+
+
+def refresh_v7_blocks_manifest(blocks_dir: Path = DEFAULT_BLOCKS_DIR) -> dict[str, Any]:
+    """直接从 blocks_dir 磁盘 JSON 读取并反序列化校验全部块，重新计算逐文件 SHA256 与总指纹并写回 manifest.json。
+    不改动任何块 JSON 本身，适用于直接编辑 JSON 填数或补充文档字段后的指纹刷新。
+    """
+    blocks_dir = blocks_dir.resolve()
+    manual_path = blocks_dir / "state_manual.json"
+    pat_path = blocks_dir / "patient_block.json"
+    mech_path = blocks_dir / "mechanism_block.json"
+    read_path = blocks_dir / "readout_block.json"
+
+    manual = load_state_manual(manual_path)
+    pb = load_patient_block(pat_path)
+    mb = load_mechanism_block(mech_path)
+    rb = load_readout_block(read_path)
+
+    shared_hashes: dict[str, dict[str, Any]] = {
+        "state_manual": {
+            "path": _rel_path_str(manual_path, blocks_dir),
+            "state_dim": manual.state_dim,
+            "sha256": sha256_file(manual_path),
+        },
+        "patient_block": {
+            "path": _rel_path_str(pat_path, blocks_dir),
+            "n_params": pb.n_params(),
+            "sha256": sha256_file(pat_path),
+        },
+        "mechanism_block": {
+            "path": _rel_path_str(mech_path, blocks_dir),
+            "n_params": mb.n_params(),
+            "n_subblocks": len(mb.subblocks),
+            "sha256": sha256_file(mech_path),
+        },
+        "readout_block": {
+            "path": _rel_path_str(read_path, blocks_dir),
+            "n_params": rb.n_params(),
+            "n_heads": len(rb.heads),
+            "sha256": sha256_file(read_path),
+        },
+    }
+
+    dis_hashes: dict[str, dict[str, Any]] = {}
+    dis_dir = blocks_dir / "diseases"
+    if dis_dir.exists():
+        for dp in sorted(dis_dir.glob("*.json")):
+            db = load_disease_block(dp)
+            dis_hashes[db.disease_id] = {
+                "path": _rel_path_str(dp, blocks_dir),
+                "name_ja": db.name_ja,
+                "name_en": db.name_en,
+                "parent_group": db.parent_group,
+                "n_params": db.n_params(),
+                "sha256": sha256_file(dp),
+            }
+
+    h_all = hashlib.sha256()
+    for k in ("state_manual", "patient_block", "mechanism_block", "readout_block"):
+        h_all.update(f"{k}:{shared_hashes[k]['sha256']}\n".encode("utf-8"))
+    for did in sorted(dis_hashes.keys()):
+        h_all.update(f"disease:{did}:{dis_hashes[did]['sha256']}\n".encode("utf-8"))
+
+    manifest = {
+        "schema_version": "v7_blocks_manifest_v1",
+        "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "bundle_sha256": h_all.hexdigest(),
+        "shared_blocks": shared_hashes,
+        "disease_blocks": dis_hashes,
+    }
+    (blocks_dir / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
 def verify_v7_blocks_manifest(blocks_dir: Path = DEFAULT_BLOCKS_DIR) -> tuple[bool, list[str], str]:
     mpath = blocks_dir / "manifest.json"
     if not mpath.exists():
@@ -394,14 +502,14 @@ def verify_v7_blocks_manifest(blocks_dir: Path = DEFAULT_BLOCKS_DIR) -> tuple[bo
     h_all = hashlib.sha256()
     for k in ("state_manual", "patient_block", "mechanism_block", "readout_block"):
         info = m["shared_blocks"][k]
-        fp = ROOT / info["path"]
+        fp = _resolve_manifest_entry_path(info["path"], blocks_dir)
         actual = sha256_file(fp) if fp.exists() else "MISSING"
         if actual != info["sha256"]:
             errs.append(f"{k}: expected {info['sha256']}, got {actual}")
         h_all.update(f"{k}:{actual}\n".encode("utf-8"))
     for did in sorted(m["disease_blocks"].keys()):
         info = m["disease_blocks"][did]
-        fp = ROOT / info["path"]
+        fp = _resolve_manifest_entry_path(info["path"], blocks_dir)
         actual = sha256_file(fp) if fp.exists() else "MISSING"
         if actual != info["sha256"]:
             errs.append(f"disease:{did}: expected {info['sha256']}, got {actual}")
@@ -410,3 +518,36 @@ def verify_v7_blocks_manifest(blocks_dir: Path = DEFAULT_BLOCKS_DIR) -> tuple[bo
     if bundle != m["bundle_sha256"]:
         errs.append(f"bundle_sha256 mismatch: expected {m['bundle_sha256']}, got {bundle}")
     return len(errs) == 0, errs, bundle
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="VeSMed V7 块包指纹刷新与校验工具")
+    ap.add_argument("--blocks-dir", type=Path, default=DEFAULT_BLOCKS_DIR)
+    ap.add_argument("--refresh-manifest", action="store_true", help="按磁盘 JSON 重新计算并写入 manifest.json")
+    ap.add_argument("--verify", action="store_true", help="校验 manifest.json 与磁盘文件指纹一致")
+    args = ap.parse_args(argv)
+
+    if not args.refresh_manifest and not args.verify:
+        args.verify = True
+
+    if args.refresh_manifest:
+        m = refresh_v7_blocks_manifest(args.blocks_dir)
+        print(f"[v7.block_io] manifest refreshed: bundle_sha256={m['bundle_sha256']}")
+        for k in ("state_manual", "patient_block", "mechanism_block", "readout_block"):
+            print(f"  {k:16s} sha256={m['shared_blocks'][k]['sha256'][:16]}...")
+        for did in sorted(m["disease_blocks"].keys()):
+            print(f"  disease:{did:24s} sha256={m['disease_blocks'][did]['sha256'][:16]}...")
+
+    if args.verify or args.refresh_manifest:
+        ok, errs, bundle = verify_v7_blocks_manifest(args.blocks_dir)
+        if not ok:
+            print("[v7.block_io] VERIFY FAILED:", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 2
+        print(f"[v7.block_io] VERIFY OK: bundle_sha256={bundle}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
