@@ -1,7 +1,7 @@
 {
   "schema_version": "v7_readout_block_v1",
   "n_params": 1013,
-  "n_heads": 64,
+  "n_heads": 95,
   "heads": {
     "abdominal_pain": {
       "item_id": "abdominal_pain",
@@ -755,41 +755,32 @@
       "item_id": "crackles",
       "kind": "binary",
       "read_slots": [
-        8
+        8,
+        24,
+        26
       ],
       "read_lags_h": [
+        0.0,
+        0.0,
         0.0
       ],
       "readout_treatment_channels": [],
       "half_life_h": 12.0,
       "lag_h": 0.0,
-      "n_params": 7,
       "net": {
         "activation": "relu",
         "weights": [
           [
-            [
-              4.4
-            ],
-            [
-              4.4
-            ]
+            [4.4, 2.6, 5.2],
+            [4.4, 2.6, 5.2]
           ],
           [
-            [
-              1.0,
-              -0.65
-            ]
+            [1.0, -0.65]
           ]
         ],
         "biases": [
-          [
-            0.0,
-            -4.5
-          ],
-          [
-            -3.89182
-          ]
+          [0.0, -4.5],
+          [-3.89182]
         ],
         "film_h_indices": [],
         "film_w_gamma": null,
@@ -846,56 +837,33 @@
       "kind": "continuous",
       "read_slots": [
         20,
-        0
+        0,
+        27
       ],
       "read_lags_h": [
+        0.0,
         0.0,
         0.0
       ],
       "readout_treatment_channels": [],
       "half_life_h": 18.0,
       "lag_h": 4.0,
-      "n_params": 17,
       "net": {
         "activation": "relu",
         "weights": [
           [
-            [
-              1.0,
-              0.388889
-            ],
-            [
-              1.0,
-              0.388889
-            ],
-            [
-              1.0,
-              1.0
-            ]
+            [1.0, 0.388889, 1.35],
+            [1.0, 0.388889, 1.35],
+            [1.0, 1.0, 1.0]
           ],
           [
-            [
-              2.6,
-              -1.4,
-              0.0
-            ],
-            [
-              0.0,
-              0.0,
-              14.0
-            ]
+            [2.6, -1.4, 0.0],
+            [0.0, 0.0, 14.0]
           ]
         ],
         "biases": [
-          [
-            0.0,
-            -1.05,
-            0.0
-          ],
-          [
-            0.0,
-            -2.4
-          ]
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
         ],
         "film_h_indices": [],
         "film_w_gamma": null,
@@ -2131,41 +2099,32 @@
       "item_id": "pulmonary_infiltrate",
       "kind": "binary",
       "read_slots": [
-        8
+        8,
+        24,
+        26
       ],
       "read_lags_h": [
+        0.0,
+        0.0,
         0.0
       ],
       "readout_treatment_channels": [],
       "half_life_h": 12.0,
       "lag_h": 2.0,
-      "n_params": 7,
       "net": {
         "activation": "relu",
         "weights": [
           [
-            [
-              6.5
-            ],
-            [
-              6.5
-            ]
+            [6.5, 6.0, 5.8],
+            [6.5, 6.0, 5.8]
           ],
           [
-            [
-              1.0,
-              -0.65
-            ]
+            [1.0, -0.65]
           ]
         ],
         "biases": [
-          [
-            0.0,
-            -7.0
-          ],
-          [
-            -4.59512
-          ]
+          [0.0, -7.0],
+          [-4.59512]
         ],
         "film_h_indices": [],
         "film_w_gamma": null,
@@ -3257,9 +3216,11 @@
       "read_slots": [
         12,
         8,
-        6
+        6,
+        24
       ],
       "read_lags_h": [
+        0.0,
         0.0,
         0.0,
         0.0
@@ -3267,50 +3228,22 @@
       "readout_treatment_channels": [],
       "half_life_h": 24.0,
       "lag_h": 2.0,
-      "n_params": 20,
       "net": {
         "activation": "relu",
         "weights": [
           [
-            [
-              1.0,
-              0.636364,
-              0.545455
-            ],
-            [
-              1.0,
-              0.636364,
-              0.545455
-            ],
-            [
-              1.0,
-              1.0,
-              1.0
-            ]
+            [1.0, 0.636364, 0.545455, 1.5],
+            [1.0, 0.636364, 0.545455, 1.5],
+            [1.0, 1.0, 1.0, 1.0]
           ],
           [
-            [
-              0.55,
-              -0.1925,
-              0.0
-            ],
-            [
-              0.0,
-              0.0,
-              14.0
-            ]
+            [0.55, -0.1925, 0.0],
+            [0.0, 0.0, 14.0]
           ]
         ],
         "biases": [
-          [
-            0.0,
-            -1.05,
-            0.0
-          ],
-          [
-            0.0,
-            -2.4
-          ]
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
         ],
         "film_h_indices": [],
         "film_w_gamma": null,
@@ -3945,13 +3878,778 @@
           ]
         ]
       }
+    },
+    "absolute_lymphocyte_count": {
+      "item_id": "absolute_lymphocyte_count",
+      "kind": "continuous",
+      "read_slots": [25, 0],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [0],
+      "half_life_h": 12.0,
+      "lag_h": 2.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [1.0, 0.25, 0.0],
+            [1.0, 0.25, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0]
+          ],
+          [
+            [-1.45, 0.95, 0.0, -0.35],
+            [0.0, 0.0, 14.0, 0.0]
+          ]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [3],
+        "film_w_gamma": [[0.25], [0.25], [0.0], [0.0]],
+        "film_w_beta": [[0.0], [0.0], [0.0], [0.0]]
+      }
+    },
+    "arterial_paco2": {
+      "item_id": "arterial_paco2",
+      "kind": "continuous",
+      "read_slots": [10],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 3.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[1.0], [1.0], [1.0]],
+          [[-7.0, 3.0, 0.0], [0.0, 0.0, 14.0]]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "brain_natriuretic_peptide": {
+      "item_id": "brain_natriuretic_peptide",
+      "kind": "continuous",
+      "read_slots": [26, 27],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [1.0, 0.58],
+            [1.0, 0.58],
+            [1.0, 1.0]
+          ],
+          [
+            [3.3, -1.9, 0.0],
+            [0.0, 0.0, 14.0]
+          ]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [2],
+        "film_w_gamma": [[0.18], [0.18], [0.0]],
+        "film_w_beta": [[0.0], [0.0], [0.0]]
+      }
+    },
+    "cardiomegaly": {
+      "item_id": "cardiomegaly",
+      "kind": "binary",
+      "read_slots": [26],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[5.4], [5.4]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -5.5],
+          [-3.89182]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "chest_pain": {
+      "item_id": "chest_pain",
+      "kind": "binary",
+      "read_slots": [27, 26, 11],
+      "read_lags_h": [0.0, 0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[5.2, 3.0, 2.5], [5.2, 3.0, 2.5]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -5.5],
+          [-3.89182]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "cyanosis": {
+      "item_id": "cyanosis",
+      "kind": "binary",
+      "read_slots": [9],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 6.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[4.6], [4.6]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -8.5],
+          [-6.212606]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "decreased_breath_sounds": {
+      "item_id": "decreased_breath_sounds",
+      "kind": "binary",
+      "read_slots": [8, 26],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[4.2, 3.6], [4.2, 3.6]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -5.5],
+          [-4.59512]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "erythrocyte_sedimentation_rate": {
+      "item_id": "erythrocyte_sedimentation_rate",
+      "kind": "continuous",
+      "read_slots": [28, 0],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 72.0,
+      "lag_h": 24.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [1.0, 0.55],
+            [1.0, 0.55],
+            [1.0, 1.0]
+          ],
+          [
+            [55.0, -18.0, 0.0],
+            [0.0, 0.0, 14.0]
+          ]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "ground_glass_opacity": {
+      "item_id": "ground_glass_opacity",
+      "kind": "binary",
+      "read_slots": [24],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 2.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[6.6], [6.6]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.5],
+          [-4.59512]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "headache": {
+      "item_id": "headache",
+      "kind": "binary",
+      "read_slots": [25, 2],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[4.2, 1.5], [4.2, 1.5]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -4.5],
+          [-2.944439]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "hemoglobin": {
+      "item_id": "hemoglobin",
+      "kind": "continuous",
+      "read_slots": [28, 3],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 168.0,
+      "lag_h": 24.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [1.0, 0.35],
+            [1.0, 0.35],
+            [1.0, 1.0]
+          ],
+          [
+            [-2.4, 0.6, 0.0],
+            [0.0, 0.0, 14.0]
+          ]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "hemoptysis": {
+      "item_id": "hemoptysis",
+      "kind": "binary",
+      "read_slots": [28, 27],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[5.5, 4.4], [5.5, 4.4]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -7.0],
+          [-6.212606]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "interstitial_lung_disease": {
+      "item_id": "interstitial_lung_disease",
+      "kind": "binary",
+      "read_slots": [24],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 4.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[5.4], [5.4]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.0],
+          [-4.59512]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "jugular_venous_distension": {
+      "item_id": "jugular_venous_distension",
+      "kind": "binary",
+      "read_slots": [26, 27],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[6.4, 5.2], [6.4, 5.2]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.5],
+          [-4.59512]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "left_ventricular_ejection_fraction": {
+      "item_id": "left_ventricular_ejection_fraction",
+      "kind": "continuous",
+      "read_slots": [26],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[1.0], [1.0], [1.0]],
+          [[-18.0, 4.0, 0.0], [0.0, 0.0, 14.0]]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "lymphocyte_fraction": {
+      "item_id": "lymphocyte_fraction",
+      "kind": "continuous",
+      "read_slots": [25, 1],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [0],
+      "half_life_h": 12.0,
+      "lag_h": 2.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [1.0, 0.85, 0.0],
+            [1.0, 0.85, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0]
+          ],
+          [
+            [-17.0, 10.0, 0.0, -5.0],
+            [0.0, 0.0, 14.0, 0.0]
+          ]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "myalgia": {
+      "item_id": "myalgia",
+      "kind": "binary",
+      "read_slots": [25, 22],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[5.0, 3.8], [5.0, 3.8]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -5.0],
+          [-3.476099]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "night_sweats": {
+      "item_id": "night_sweats",
+      "kind": "binary",
+      "read_slots": [28],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[5.8], [5.8]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -5.5],
+          [-3.476099]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "nt_pro_bnp": {
+      "item_id": "nt_pro_bnp",
+      "kind": "continuous",
+      "read_slots": [26, 27, 16],
+      "read_lags_h": [0.0, 0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 18.0,
+      "lag_h": 2.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [1.0, 0.55, 0.2],
+            [1.0, 0.55, 0.2],
+            [1.0, 1.0, 0.3]
+          ],
+          [
+            [4.0, -2.2, 0.0],
+            [0.0, 0.0, 14.0]
+          ]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [2],
+        "film_w_gamma": [[0.25], [0.25], [0.0]],
+        "film_w_beta": [[0.0], [0.0], [0.0]]
+      }
+    },
+    "peripheral_edema": {
+      "item_id": "peripheral_edema",
+      "kind": "binary",
+      "read_slots": [26],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[5.2], [5.2]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -5.0],
+          [-3.178054]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pleural_effusion": {
+      "item_id": "pleural_effusion",
+      "kind": "binary",
+      "read_slots": [26, 8, 11],
+      "read_lags_h": [0.0, 0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 4.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[6.2, 2.0, 1.2], [6.2, 2.0, 1.2]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.5],
+          [-5.293305]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain",
+      "kind": "binary",
+      "read_slots": [11, 27],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[3.4, 5.5], [3.4, 5.5]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.5],
+          [-5.293305]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pulmonary_edema": {
+      "item_id": "pulmonary_edema",
+      "kind": "binary",
+      "read_slots": [26],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 1.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[8.2], [8.2]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -8.0],
+          [-6.212606]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pulmonary_embolus_on_cta": {
+      "item_id": "pulmonary_embolus_on_cta",
+      "kind": "binary",
+      "read_slots": [27],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[9.8], [9.8]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -9.5],
+          [-6.906755]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "pulmonary_hypertension_on_echo": {
+      "item_id": "pulmonary_hypertension_on_echo",
+      "kind": "binary",
+      "read_slots": [27, 26],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 1.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[6.2, 3.2], [6.2, 3.2]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.5],
+          [-4.59512]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "right_ventricular_dysfunction": {
+      "item_id": "right_ventricular_dysfunction",
+      "kind": "binary",
+      "read_slots": [27, 26],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 1.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[6.8, 2.0], [6.8, 2.0]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -7.0],
+          [-5.293305]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "serum_il6": {
+      "item_id": "serum_il6",
+      "kind": "continuous",
+      "read_slots": [0],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 4.0,
+      "lag_h": 1.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[1.0], [1.0], [1.0]],
+          [[2.8, -1.2, 0.0], [0.0, 0.0, 14.0]]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "serum_troponin": {
+      "item_id": "serum_troponin",
+      "kind": "continuous",
+      "read_slots": [26, 27, 6],
+      "read_lags_h": [0.0, 0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 18.0,
+      "lag_h": 3.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [
+            [0.85, 0.9, 0.55],
+            [0.85, 0.9, 0.55],
+            [1.0, 1.0, 1.0]
+          ],
+          [
+            [2.8, -1.2, 0.0],
+            [0.0, 0.0, 14.0]
+          ]
+        ],
+        "biases": [
+          [0.0, -1.05, 0.0],
+          [0.0, -2.4]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "sore_throat": {
+      "item_id": "sore_throat",
+      "kind": "binary",
+      "read_slots": [25],
+      "read_lags_h": [0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[4.8], [4.8]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -4.5],
+          [-3.476099]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "syncope": {
+      "item_id": "syncope",
+      "kind": "binary",
+      "read_slots": [27, 6],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[4.8, 3.0], [4.8, 3.0]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.0],
+          [-4.59512]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "weight_loss": {
+      "item_id": "weight_loss",
+      "kind": "binary",
+      "read_slots": [28, 3],
+      "read_lags_h": [0.0, 0.0],
+      "readout_treatment_channels": [],
+      "half_life_h": 72.0,
+      "lag_h": 24.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[6.2, 1.4], [6.2, 1.4]],
+          [[1.0, -0.65]]
+        ],
+        "biases": [
+          [0.0, -6.0],
+          [-3.89182]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
     }
   },
   "notes": {
-    "rounds": 5,
+    "rounds": 6,
     "changes_r2": "tocilizumab CRP -3.4 -> -3.8; vasopressor SBP/MAP +22/+16 -> +26/+20; elderly fever FiLM -0.35 -> -0.48",
     "changes_r3": "recalibrated CRP/AST/ALT/Bil saturation hinges; neutropenia WBC/ANC FiLM -0.94 -> -1.26",
     "changes_r4": "p_base_logit -1.8 -> -2.4, p_slot_gain 4.8 -> 14.0 with concentration-space bathtub",
-    "changes_r5": "CRP hepatocyte IL-6 saturation knee at s0=0.75 (crp_w=5.80, sat_ratio_cap=0.78, toci=-4.2) so CRP reaches textbook d1>=15-40 mg/L and t50% 30-48h"
+    "changes_r5": "CRP hepatocyte IL-6 saturation knee at s0=0.75 (crp_w=5.80, sat_ratio_cap=0.78, toci=-4.2) so CRP reaches textbook d1>=15-40 mg/L and t50% 30-48h",
+    "changes_r6": "extended pulmonary_infiltrate, crackles, d_dimer, serum_ldh to slots 24-27 and added 31 cardiopulmonary/viral/chronic readout heads"
   }
 }

@@ -1,0 +1,226 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "covid19_pneumonia",
+  "parent_group": "pneumonia",
+  "name_ja": "COVID-19肺炎",
+  "name_en": "COVID-19 pneumonia",
+  "differentials": [
+    "influenza_pneumonia",
+    "pneumocystis_pneumonia",
+    "interstitial_pneumonia",
+    "legionella_pneumonia",
+    "bacterial_pneumonia",
+    "aspiration_pneumonia",
+    "pulmonary_tuberculosis",
+    "acute_heart_failure",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [
+    0,
+    2,
+    3,
+    4,
+    20,
+    22,
+    24,
+    25
+  ],
+  "tau_z_h": [
+    16.0,
+    28.0
+  ],
+  "etio_treatment_channels": [
+    5,
+    6
+  ],
+  "onset_grid_h": [
+    -240,
+    -168,
+    -96,
+    -48
+  ],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.15, 0.0, 0.92, -0.22, -3.0, 0.06],
+        [0.15, 0.0, 0.92, -0.22, -3.0, 0.06],
+        [0.42, 0.25, 0.42, 0.26, 0.0, -2.6],
+        [0.42, 0.25, 0.42, 0.26, 0.0, -2.6],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.3, 0.7, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, -0.45, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.22, 0.92, 0.45, -0.35],
+        [0.0, 0.0, 0.0, 0.0, 0.42, 0.45, 0.0, -0.25],
+        [0.0, 0.0, 0.0, 0.0, 0.1, 0.85, 0.45, -0.25],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.15, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.32, 0.45, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.22, 0.12, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.18, 0.98, 0.55, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.55, 0.85, 0.0, -0.3]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, -0.42, -1.82, 0.0, 0.0, -1.05, -1.15],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [
+      4,
+      5,
+      6
+    ],
+    "film_w_gamma": [
+      [0.08, 0.0, 0.0],
+      [0.08, 0.0, 0.0],
+      [0.14, 0.18, 0.06],
+      [0.14, 0.18, 0.06],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.15, 0.18, 0.1],
+      [0.0, 0.0, 0.0]
+    ],
+    "film_w_beta": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0]
+    ]
+  },
+  "focal_heads": {
+    "d_dimer": {
+      "item_id": "d_dimer",
+      "kind": "continuous",
+      "lag_h": 6.0,
+      "half_life_h": 24.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[0.15, 0.85, 0.0, 0.0], [0.15, 0.85, 0.0, 0.0]],
+          [[1.25, -0.45], [5.2, -2.6]]
+        ],
+        "biases": [
+          [0.0, -1.1],
+          [0.0, -5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "ground_glass_opacity": {
+      "item_id": "ground_glass_opacity",
+      "kind": "binary",
+      "lag_h": 4.0,
+      "half_life_h": 36.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.3, 1.5, 0.0, 0.0]],
+          [[8.2]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "respiratory_rate": {
+      "item_id": "respiratory_rate",
+      "kind": "continuous",
+      "lag_h": 2.0,
+      "half_life_h": 6.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[0.2, 0.8, 0.0, 0.0], [0.2, 0.8, 0.0, 0.0]],
+          [[-3.0, 3.5], [0.0, 0.0]]
+        ],
+        "biases": [
+          [-0.25, -1.1],
+          [0.0, -5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "serum_ferritin": {
+      "item_id": "serum_ferritin",
+      "kind": "continuous",
+      "lag_h": 12.0,
+      "half_life_h": 48.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[0.15, 0.85, 0.0, 0.0], [0.15, 0.85, 0.0, 0.0]],
+          [[0.55, -0.2], [5.0, -2.5]]
+        ],
+        "biases": [
+          [0.0, -1.2],
+          [0.0, -5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "white_blood_cell_count": {
+      "item_id": "white_blood_cell_count",
+      "kind": "continuous",
+      "lag_h": 2.0,
+      "half_life_h": 12.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[0.7, 0.3, 0.0, 0.0], [0.7, 0.3, 0.0, 0.0]],
+          [[-1.0, 0.55], [3.5, -1.8]]
+        ],
+        "biases": [
+          [0.0, -1.2],
+          [0.0, -5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "SARS-CoV-2 初期ウイルス複製負荷 / Early SARS-CoV-2 viral replication load (tau_z_h[0] = 16.0h; 抗ウイルス薬反応、第2週に緩徐減衰)",
+      "z1": "第2週免疫介在性肺胞過炎症・サイトカインストーム負荷 / Second-week hyperinflammatory alveolar injury phase (tau_z_h[1] = 28.0h; tau_log 依存で第5〜10日に増悪、ステロイドで強力抑制)"
+    },
+    "etio_treatment_channels": {
+      "a0_ch5": "抗ウイルス薬 / Antivirals (早期ウイルス複製 z0 を抑制)",
+      "a1_ch6": "副腎皮質ステロイド / Corticosteroids (第2週過炎症相 z1 を強力抑制; トシリズマブは phys 3 / readout 2 経由で IL-6/CRP/発熱を補助抑制)"
+    },
+    "core_net_outputs": [
+      "0: z0_target",
+      "1: z1_target",
+      "2: du[0] il6_acute_phase (高炎症相で CRP 著明上昇; PCT は低値のまま)",
+      "3: du[2] hypothalamic_fever",
+      "4: du[3] catabolic_macrophage (高フェリチン・アルブミン低下)",
+      "5: du[4] vasodilation_leak (重症サイトカインストーム時のみ)",
+      "6: du[20] dic_platelet_consumption (軽度微小血栓凝固活性化; D-dimer は focal head で補完)",
+      "7: du[22] gi_myocyte_injury (軽度消化器症状・CK)",
+      "8: du[24] interstitial_alveolar_damage (両側末梢 GGO・著明低酸素・高 LDH)",
+      "9: du[25] viral_interferon_lymphopenia (顕著なリンパ球減少・倦怠・筋肉痛)"
+    ]
+  },
+  "notes": {
+    "round_tag": "step5_differential_panel"
+  }
+}

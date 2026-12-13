@@ -1,6 +1,6 @@
 {
   "schema_version": "v7_state_manual_v1",
-  "state_dim": 24,
+  "state_dim": 29,
   "dt_h": 2.0,
   "max_lag_h": 48.0,
   "h_dim": 8,
@@ -173,6 +173,41 @@
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
+    },
+    {
+      "slot_id": 24,
+      "hint": "interstitial_alveolar_damage: 肺間質・びまん性肺胞上皮障害 / Diffuse interstitial & alveolar epithelial injury (0=無, 1=びまん性GGO・LDH~360, 2=びまん性DAD/ARDS・LDH~550)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 16.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 25,
+      "hint": "viral_interferon_lymphopenia: ウイルス性IFN応答・リンパ球減少 / Viral interferon & lymphocyte depletion axis (0=正常, 1=Ly~1.0k/筋肉痛・咽頭痛, 2=Ly~0.5k/高度ウイルス性全身反応)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 26,
+      "hint": "lv_congestion_pulmonary_edema: 左心不全・肺静脈うっ血・心原性肺水腫 / Left heart failure, pulmonary venous congestion & cardiogenic pulmonary edema (0=無, 1=BNP~600/肺水腫・胸水, 2=BNP~2500/高度肺水腫・心原性ショック)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 27,
+      "hint": "pulmonary_vascular_rv_strain: 肺血管閉塞・肺高血圧・右室負荷 / Pulmonary vascular obstruction, pulmonary hypertension & RV strain (0=無, 1=D-dimer~3.5/右室負荷・頻脈, 2=広範PE・閉塞性ショック・右心不全)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 28,
+      "hint": "chronic_granulomatous_wasting: 慢性肉芽腫性炎症・消耗 / Chronic granulomatous inflammation & constitutional wasting (0=無, 1=ESR~65/盗汗・体重減少・軽度貧血, 2=高度消耗・広範空洞・Hb~10)",
+      "added_on": "2026-12-13",
+      "default_tau_h": 48.0,
+      "deprecated": false
     }
   ],
   "patient_feature_channels": [
@@ -280,16 +315,27 @@
     },
     {
       "id": "start_corticosteroids",
-      "waveform": "step",
-      "target": [
-        "phys",
-        "readout"
+      "action_ids": [
+        "start_corticosteroids"
       ],
-      "channel_idx": [
-        0,
-        0
+      "channels": [
+        {
+          "target": "phys",
+          "channel_idx": 0,
+          "waveform": "step"
+        },
+        {
+          "target": "readout",
+          "channel_idx": 0,
+          "waveform": "step"
+        },
+        {
+          "target": "etio",
+          "channel_idx": 6,
+          "waveform": "step"
+        }
       ],
-      "effect": "副腎皮質ステロイド：炎症/発熱/血管拡張を緩和し WBC 軽度上昇 / Corticosteroids"
+      "effect": "副腎皮質ステロイド：全身炎症・発熱・間質性肺炎・COVID-19過炎症相・重症PCP炎症を抑制し WBC・血糖を軽度上昇 / Corticosteroids"
     },
     {
       "id": "iv_fluid_resuscitation",
@@ -323,6 +369,135 @@
         2
       ],
       "effect": "トシリズマブ（抗IL-6R）：CRP 産生と発熱を強力抑制、病灶・PCT・WBC は持続 / Tocilizumab"
+    },
+    {
+      "id": "stop_suspected_drug",
+      "action_ids": [
+        "stop_suspected_drug"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 3,
+          "waveform": "step"
+        }
+      ],
+      "effect": "被疑薬中止：薬剤性間質性肺炎などの誘因トリガー z0 を緩和 / Discontinue suspected offending drug"
+    },
+    {
+      "id": "start_anti_pneumocystis_therapy",
+      "action_ids": [
+        "start_anti_pneumocystis_therapy"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 4,
+          "waveform": "step"
+        }
+      ],
+      "effect": "抗ニューモシスチス薬（ST合剤等）：ニューモシスチス肺炎病灶 z0 を抑制 / Anti-Pneumocystis therapy (TMP-SMX)"
+    },
+    {
+      "id": "start_antivirals",
+      "action_ids": [
+        "start_antivirals"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 5,
+          "waveform": "step"
+        }
+      ],
+      "effect": "抗ウイルス薬（オセルタミビル/レムデシビル等）：インフルエンザ・COVID-19 ウイルス複製 z0 を抑制 / Antiviral therapy"
+    },
+    {
+      "id": "start_antituberculosis_therapy",
+      "action_ids": [
+        "start_antituberculosis_therapy",
+        "start_anti_tb_therapy"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 7,
+          "waveform": "step"
+        }
+      ],
+      "effect": "抗結核薬（HRZE多剤併用）：肺結核の結核菌増殖 z0 を緩徐に抑制 / Antituberculosis therapy (HRZE)"
+    },
+    {
+      "id": "start_diuretics",
+      "action_ids": [
+        "start_diuretics",
+        "iv_diuretics",
+        "start_loop_diuretics"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 8,
+          "waveform": "step"
+        },
+        {
+          "target": "phys",
+          "channel_idx": 4,
+          "waveform": "step"
+        }
+      ],
+      "effect": "利尿薬（フロセミド等）：左心うっ血・心原性肺水腫 (slot 26) および心不全うっ血病灶を速やかに軽減 / Loop diuretics"
+    },
+    {
+      "id": "start_vasodilators",
+      "action_ids": [
+        "start_vasodilators",
+        "start_nitrates",
+        "start_heart_failure_therapy"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 9,
+          "waveform": "step"
+        },
+        {
+          "target": "phys",
+          "channel_idx": 5,
+          "waveform": "step"
+        }
+      ],
+      "effect": "血管拡張薬・心不全減負荷療法（硝酸薬等）：前負荷・後負荷軽減により心原性肺水腫を緩和 / Vasodilators & acute heart failure unloading"
+    },
+    {
+      "id": "start_anticoagulation",
+      "action_ids": [
+        "start_anticoagulation",
+        "start_heparin"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 10,
+          "waveform": "step"
+        }
+      ],
+      "effect": "抗凝固療法（ヘパリン・DOAC等）：肺塞栓症の血栓進展阻止・内因性線溶促進 / Anticoagulation therapy"
+    },
+    {
+      "id": "start_thrombolysis",
+      "action_ids": [
+        "start_thrombolysis",
+        "systemic_thrombolysis"
+      ],
+      "channels": [
+        {
+          "target": "etio",
+          "channel_idx": 11,
+          "waveform": "step"
+        }
+      ],
+      "effect": "血栓溶解療法（t-PA等）：重症肺塞栓症の肺動脈閉塞と右室負荷を急速解除 / Systemic thrombolysis"
     }
   ],
   "kinetics_source": "27 bathtub items inherit half_life_h, lag_h, (min_val, max_val) verbatim from v6/physiology.py BATHTUB_SPECS.",
@@ -538,6 +713,89 @@
         6,
         7
       ]
+    },
+    {
+      "subblock_id": "mech_6_interstitial_viral_chronic",
+      "is_feedback": false,
+      "read_slots": [
+        24,
+        25,
+        28
+      ],
+      "read_lags_h": [
+        2.0,
+        2.0,
+        4.0
+      ],
+      "drive_slots": [
+        24,
+        25,
+        28
+      ],
+      "phys_treatment_channels": [
+        0
+      ],
+      "write_slots": [
+        24,
+        25,
+        28,
+        9,
+        11,
+        2,
+        3
+      ]
+    },
+    {
+      "subblock_id": "mech_7_cardiopulmonary_congestion",
+      "is_feedback": false,
+      "read_slots": [
+        26
+      ],
+      "read_lags_h": [
+        2.0
+      ],
+      "drive_slots": [
+        26
+      ],
+      "phys_treatment_channels": [
+        1,
+        4,
+        5
+      ],
+      "write_slots": [
+        26,
+        9,
+        10,
+        7,
+        4,
+        6,
+        16,
+        12
+      ]
+    },
+    {
+      "subblock_id": "mech_8_pulmonary_vascular_rv",
+      "is_feedback": false,
+      "read_slots": [
+        27
+      ],
+      "read_lags_h": [
+        2.0
+      ],
+      "drive_slots": [
+        27
+      ],
+      "phys_treatment_channels": [
+        1
+      ],
+      "write_slots": [
+        27,
+        9,
+        10,
+        7,
+        4,
+        6
+      ]
     }
   ],
   "readout_heads_interface": {
@@ -662,7 +920,9 @@
     "crackles": {
       "kind": "binary",
       "read_slots": [
-        8
+        8,
+        24,
+        26
       ],
       "readout_treatment_channels": [],
       "half_life_h": 12.0,
@@ -681,7 +941,8 @@
       "kind": "continuous",
       "read_slots": [
         20,
-        0
+        0,
+        27
       ],
       "readout_treatment_channels": [],
       "half_life_h": 18.0,
@@ -892,7 +1153,9 @@
     "pulmonary_infiltrate": {
       "kind": "binary",
       "read_slots": [
-        8
+        8,
+        24,
+        26
       ],
       "readout_treatment_channels": [],
       "half_life_h": 12.0,
@@ -1072,7 +1335,8 @@
       "read_slots": [
         12,
         8,
-        6
+        6,
+        24
       ],
       "readout_treatment_channels": [],
       "half_life_h": 24.0,
@@ -1167,6 +1431,312 @@
       ],
       "half_life_h": 8.0,
       "lag_h": 1.0
+    },
+    "absolute_lymphocyte_count": {
+      "kind": "continuous",
+      "read_slots": [
+        25,
+        0
+      ],
+      "readout_treatment_channels": [
+        0
+      ],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "arterial_paco2": {
+      "kind": "continuous",
+      "read_slots": [
+        10
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 3.0,
+      "lag_h": 0.0
+    },
+    "brain_natriuretic_peptide": {
+      "kind": "continuous",
+      "read_slots": [
+        26,
+        27
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "cardiomegaly": {
+      "kind": "binary",
+      "read_slots": [
+        26
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0
+    },
+    "chest_pain": {
+      "kind": "binary",
+      "read_slots": [
+        27,
+        26,
+        11
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "cyanosis": {
+      "kind": "binary",
+      "read_slots": [
+        9
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 6.0,
+      "lag_h": 0.0
+    },
+    "decreased_breath_sounds": {
+      "kind": "binary",
+      "read_slots": [
+        8,
+        26
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "erythrocyte_sedimentation_rate": {
+      "kind": "continuous",
+      "read_slots": [
+        28,
+        0
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 72.0,
+      "lag_h": 24.0
+    },
+    "ground_glass_opacity": {
+      "kind": "binary",
+      "read_slots": [
+        24
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 2.0
+    },
+    "headache": {
+      "kind": "binary",
+      "read_slots": [
+        25,
+        2
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "hemoglobin": {
+      "kind": "continuous",
+      "read_slots": [
+        28,
+        3
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 168.0,
+      "lag_h": 24.0
+    },
+    "hemoptysis": {
+      "kind": "binary",
+      "read_slots": [
+        28,
+        27
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "interstitial_lung_disease": {
+      "kind": "binary",
+      "read_slots": [
+        24
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 4.0
+    },
+    "jugular_venous_distension": {
+      "kind": "binary",
+      "read_slots": [
+        26,
+        27
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "left_ventricular_ejection_fraction": {
+      "kind": "continuous",
+      "read_slots": [
+        26
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0
+    },
+    "lymphocyte_fraction": {
+      "kind": "continuous",
+      "read_slots": [
+        25,
+        1
+      ],
+      "readout_treatment_channels": [
+        0
+      ],
+      "half_life_h": 12.0,
+      "lag_h": 2.0
+    },
+    "myalgia": {
+      "kind": "binary",
+      "read_slots": [
+        25,
+        22
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "night_sweats": {
+      "kind": "binary",
+      "read_slots": [
+        28
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0
+    },
+    "nt_pro_bnp": {
+      "kind": "continuous",
+      "read_slots": [
+        26,
+        27,
+        16
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 18.0,
+      "lag_h": 2.0
+    },
+    "peripheral_edema": {
+      "kind": "binary",
+      "read_slots": [
+        26
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0
+    },
+    "pleural_effusion": {
+      "kind": "binary",
+      "read_slots": [
+        26,
+        8,
+        11
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 4.0
+    },
+    "pleuritic_chest_pain": {
+      "kind": "binary",
+      "read_slots": [
+        11,
+        27
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "pulmonary_edema": {
+      "kind": "binary",
+      "read_slots": [
+        26
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 1.0
+    },
+    "pulmonary_embolus_on_cta": {
+      "kind": "binary",
+      "read_slots": [
+        27
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 24.0,
+      "lag_h": 0.0
+    },
+    "pulmonary_hypertension_on_echo": {
+      "kind": "binary",
+      "read_slots": [
+        27,
+        26
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 1.0
+    },
+    "right_ventricular_dysfunction": {
+      "kind": "binary",
+      "read_slots": [
+        27,
+        26
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 1.0
+    },
+    "serum_il6": {
+      "kind": "continuous",
+      "read_slots": [
+        0
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 4.0,
+      "lag_h": 1.0
+    },
+    "serum_troponin": {
+      "kind": "continuous",
+      "read_slots": [
+        26,
+        27,
+        6
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 18.0,
+      "lag_h": 3.0
+    },
+    "sore_throat": {
+      "kind": "binary",
+      "read_slots": [
+        25
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "syncope": {
+      "kind": "binary",
+      "read_slots": [
+        27,
+        6
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 12.0,
+      "lag_h": 0.0
+    },
+    "weight_loss": {
+      "kind": "binary",
+      "read_slots": [
+        28,
+        3
+      ],
+      "readout_treatment_channels": [],
+      "half_life_h": 72.0,
+      "lag_h": 24.0
     }
   },
   "patient_block_interface": {

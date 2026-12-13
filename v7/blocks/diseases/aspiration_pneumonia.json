@@ -1,0 +1,261 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "aspiration_pneumonia",
+  "parent_group": "pneumonia",
+  "name_ja": "誤嚥性肺炎",
+  "name_en": "Aspiration pneumonia",
+  "differentials": [
+    "bacterial_pneumonia",
+    "legionella_pneumonia",
+    "influenza_pneumonia",
+    "covid19_pneumonia",
+    "pneumocystis_pneumonia",
+    "interstitial_pneumonia",
+    "pulmonary_tuberculosis",
+    "acute_heart_failure",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [
+    0,
+    1,
+    2,
+    3,
+    5,
+    8,
+    11,
+    23
+  ],
+  "tau_z_h": [
+    9.0,
+    26.0
+  ],
+  "etio_treatment_channels": [
+    0,
+    1
+  ],
+  "onset_grid_h": [
+    -120,
+    -72,
+    -36,
+    -12
+  ],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.18, 0.0, 0.82, 0.0, -3.2, 0.0],
+        [0.18, 0.0, 0.82, 0.0, -3.2, 0.0],
+        [0.92, 0.08, 0.0, 0.0, 0.0, -0.15],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 0.0, 0.0, 0.0],
+        [0.4, 0.6, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.56, 0.32, 0.0, 0.0, -0.3, 0.0],
+        [0.0, 0.0, 0.0, 0.56, 0.24, 0.0, 0.0, -0.18, 0.0],
+        [0.0, 0.0, 0.0, 0.34, 0.16, 0.0, 0.0, -0.2, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.55],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.45],
+        [0.0, 0.0, 0.0, 0.18, 0.68, 0.55, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.28, 0.5, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.42, 0.0, 0.0]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.4, 0.0, 0.0, 0.0, -0.92, -1.18, -1.15, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [
+      0,
+      3,
+      4
+    ],
+    "film_w_gamma": [
+      [0.1, 0.12, 0.2],
+      [0.1, 0.12, 0.2],
+      [0.08, -0.1, 0.22],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.08, 0.0, 0.22],
+      [0.0, 0.15, 0.12],
+      [0.0, 0.0, 0.0],
+      [0.1, 0.0, 0.24]
+    ],
+    "film_w_beta": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0]
+    ]
+  },
+  "focal_heads": {
+    "altered_mental_status": {
+      "item_id": "altered_mental_status",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 24.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.5, 0.7, 0.0, 0.0]],
+          [[5.4]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [
+          4
+        ],
+        "film_w_gamma": [
+          [0.35]
+        ],
+        "film_w_beta": [
+          [0.0]
+        ]
+      }
+    },
+    "anorexia_poor_oral_intake": {
+      "item_id": "anorexia_poor_oral_intake",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 24.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.5, 1.0, 0.0, 0.0]],
+          [[7.2]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "crackles": {
+      "item_id": "crackles",
+      "kind": "binary",
+      "lag_h": 2.0,
+      "half_life_h": 18.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.2, 1.35, 0.0, 0.0]],
+          [[7.4]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "dysphagia": {
+      "item_id": "dysphagia",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 48.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.6, 1.1, 0.0, 0.0]],
+          [[7.6]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [
+          4
+        ],
+        "film_w_gamma": [
+          [0.3]
+        ],
+        "film_w_beta": [
+          [0.0]
+        ]
+      }
+    },
+    "pulmonary_consolidation": {
+      "item_id": "pulmonary_consolidation",
+      "kind": "binary",
+      "lag_h": 4.0,
+      "half_life_h": 36.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.15, 1.45, 0.0, 0.0]],
+          [[7.4]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "purulent_sputum": {
+      "item_id": "purulent_sputum",
+      "kind": "binary",
+      "lag_h": 2.0,
+      "half_life_h": 18.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.55, 1.1, 0.0, 0.0]],
+          [[7.4]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "誤嚥口腔内常在菌・嫌気性菌負荷 / Aspirated oral & anaerobic bacterial load (tau_z_h[0] = 9.0h; 定型肺炎より緩徐な反応)",
+      "z1": "化学性肺臓炎・下葉気管支肺炎実変負荷 / Aspiration pneumonitis & dependent bronchopneumonia burden (tau_z_h[1] = 26.0h; 嚥下障害背景のため緩徐吸収)"
+    },
+    "etio_treatment_channels": {
+      "a0_ch0": "β-ラクタム系抗菌薬（β-ラクタマーゼ阻害薬配合等） / Beta-lactam antimicrobial covering oral/anaerobic flora",
+      "a1_ch1": "ドレナージ / Source control drainage (随伴膿胸・膿瘍形成時の補助的緩和)"
+    },
+    "core_net_outputs": [
+      "0: z0_target",
+      "1: z1_target",
+      "2: du[0] il6_acute_phase (定型肺炎よりやや穏やかな CRP)",
+      "3: du[1] bacterial_pamp_neutrophil (中等度好中球増多・PCT 上昇)",
+      "4: du[2] hypothalamic_fever (控えめな発熱; 高齢者では微熱にとどまる)",
+      "5: du[3] catabolic_macrophage (低栄養・低アルブミン傾向)",
+      "6: du[5] hypovolemia (経口摂取不良による脱水)",
+      "7: du[8] alveolar_consolidation (下葉優位の浸潤・実変)",
+      "8: du[11] airway_pleural_irritation (多量の喀痰・咳嗽)",
+      "9: du[23] bacteremia_load (定型肺炎より大幅に低い菌血症率)"
+    ]
+  },
+  "notes": {
+    "round_tag": "step5_differential_panel"
+  }
+}

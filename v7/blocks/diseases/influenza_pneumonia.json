@@ -1,0 +1,249 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "influenza_pneumonia",
+  "parent_group": "pneumonia",
+  "name_ja": "インフルエンザ肺炎",
+  "name_en": "Influenza pneumonia",
+  "differentials": [
+    "covid19_pneumonia",
+    "bacterial_pneumonia",
+    "legionella_pneumonia",
+    "aspiration_pneumonia",
+    "pneumocystis_pneumonia",
+    "interstitial_pneumonia",
+    "pulmonary_tuberculosis",
+    "acute_heart_failure",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [
+    0,
+    2,
+    4,
+    5,
+    8,
+    22,
+    24,
+    25
+  ],
+  "tau_z_h": [
+    8.0,
+    20.0
+  ],
+  "etio_treatment_channels": [
+    5,
+    6
+  ],
+  "onset_grid_h": [
+    -72,
+    -48,
+    -24,
+    -6
+  ],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.9, -0.18, -3.2, 0.08],
+        [0.16, 0.0, 0.9, -0.18, -3.2, 0.08],
+        [0.92, 0.08, 0.0, 0.0, 0.0, -0.1],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.7, 0.3, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.58, 0.0, 0.0, -0.22],
+        [0.0, 0.0, 0.0, 0.55, 0.25, 0.0, 0.0, 0.0, -0.3],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.95, 0.0],
+        [0.0, 0.0, 0.0, 0.12, 0.08, 0.0, 0.0, 0.35, 0.0],
+        [0.0, 0.0, 0.0, 0.05, 0.22, 0.0, 0.38, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.28, 0.14, 0.0, 0.0, 0.25, 0.0],
+        [0.0, 0.0, 0.0, 0.18, 0.72, 0.0, 0.55, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.8, 0.35, 0.0, 0.0, 0.0, -0.35]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0, 0.0, -0.95, -1.22, -1.15],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [
+      3,
+      4,
+      5
+    ],
+    "film_w_gamma": [
+      [0.14, 0.1, 0.0],
+      [0.14, 0.1, 0.0],
+      [0.0, 0.08, 0.08],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.1],
+      [0.08, 0.14, 0.1],
+      [0.12, 0.14, 0.08],
+      [0.0, 0.0, 0.0]
+    ],
+    "film_w_beta": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0]
+    ]
+  },
+  "focal_heads": {
+    "chills_rigors": {
+      "item_id": "chills_rigors",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 12.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[1.2, 0.1, 0.0, 0.0]],
+          [[5.4]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "cough": {
+      "item_id": "cough",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 12.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[0.9, 0.7, 0.0, 0.0]],
+          [[7.2]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "headache": {
+      "item_id": "headache",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 12.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[1.3, 0.2, 0.0, 0.0]],
+          [[6.0]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "myalgia": {
+      "item_id": "myalgia",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 12.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[1.4, 0.2, 0.0, 0.0]],
+          [[6.8]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "sore_throat": {
+      "item_id": "sore_throat",
+      "kind": "binary",
+      "lag_h": 0.0,
+      "half_life_h": 12.0,
+      "net": {
+        "activation": "tanh",
+        "weights": [
+          [[1.3, 0.1, 0.0, 0.0]],
+          [[6.0]]
+        ],
+        "biases": [
+          [0.0],
+          [-5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    },
+    "white_blood_cell_count": {
+      "item_id": "white_blood_cell_count",
+      "kind": "continuous",
+      "lag_h": 2.0,
+      "half_life_h": 12.0,
+      "net": {
+        "activation": "relu",
+        "weights": [
+          [[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+          [[-1.3, 0.7], [4.0, -2.0]]
+        ],
+        "biases": [
+          [0.0, -1.2],
+          [0.0, -5.0]
+        ],
+        "film_h_indices": [],
+        "film_w_gamma": null,
+        "film_w_beta": null
+      }
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "気道・肺胞インフルエンザウイルス増殖負荷 / Airway & alveolar influenza viral replication load (tau_z_h[0] = 8.0h; 急峻な立ち上がりと自然免疫による緩徐減少・抗ウイルス薬反応)",
+      "z1": "ウイルス性肺胞上皮障害・間質炎負荷 / Viral alveolar epithelial injury & interstitial pneumonitis burden (tau_z_h[1] = 20.0h)"
+    },
+    "etio_treatment_channels": {
+      "a0_ch5": "抗ウイルス薬 / Antivirals (z0 を速やかに抑制)",
+      "a1_ch6": "副腎皮質ステロイド / Corticosteroids (単独でのウイルス排除効果はなく極軽度の過炎症緩和のみ)"
+    },
+    "core_net_outputs": [
+      "0: z0_target",
+      "1: z1_target",
+      "2: du[0] il6_acute_phase (細菌性・レジオネラより控えめな軽〜中等度 CRP)",
+      "3: du[2] hypothalamic_fever (急激な高熱; mech_6 経由の IFN 発熱と合算)",
+      "4: du[4] vasodilation_leak (重症ウイルス性 ARDS / 敗血症様ショック時のみ)",
+      "5: du[5] hypovolemia",
+      "6: du[8] alveolar_consolidation (軽度、重症 ARDS で斑状浸潤増大)",
+      "7: du[22] gi_myocyte_injury (ウイルス性筋炎による軽度 CK 上昇)",
+      "8: du[24] interstitial_alveolar_damage (びまん性 GGO・低酸素・高 LDH)",
+      "9: du[25] viral_interferon_lymphopenia (強い筋肉痛・頭痛・咽頭痛・リンパ球減少)"
+    ]
+  },
+  "notes": {
+    "round_tag": "step5_differential_panel"
+  }
+}
