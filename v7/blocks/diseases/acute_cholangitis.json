@@ -5,796 +5,103 @@
   "name_ja": "急性胆管炎",
   "name_en": "Acute cholangitis",
   "differentials": [
-    "acute_cholecystitis",
-    "acute_pancreatitis",
-    "pyogenic_liver_abscess",
-    "acute_viral_hepatitis",
-    "choledocholithiasis_without_cholangitis",
-    "malignant_biliary_obstruction",
     "acute_pyelonephritis",
-    "peptic_ulcer_perforation",
-    "drug_induced_liver_injury",
     "bacterial_pneumonia",
-    "alcoholic_hepatitis",
-    "spontaneous_bacterial_peritonitis"
+    "decompensated_liver_cirrhosis"
   ],
-  "n_params": 355,
   "read_global_slots": [],
-  "write_drive_slots": [
-    0,
-    1,
-    2,
-    5,
-    9,
-    12,
-    13,
-    14,
-    23
-  ],
-  "tau_z_h": [
-    3.5,
-    8.0
-  ],
-  "etio_treatment_channels": [
-    0,
-    1
-  ],
+  "write_drive_slots": [0, 1, 2, 4, 5, 12, 13, 14, 23, 29, 31, 37, 38],
+  "tau_z_h": [3.5, 8.0],
+  "etio_treatment_channels": [0, 1],
+  "onset_grid_h": [-96, -48, -24, -6],
   "core_net": {
     "activation": "relu",
     "weights": [
       [
-        [
-          0.0,
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.0
-        ],
-        [
-          0.0,
-          -0.45,
-          0.0,
-          0.0,
-          1.0,
-          0.0
-        ],
-        [
-          0.0,
-          1.0,
-          0.0,
-          -0.72,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          1.0,
-          0.0,
-          -0.72,
-          0.0,
-          0.0
-        ],
-        [
-          0.5,
-          0.5,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          1.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ]
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        [0.0, -0.45, 0.0, 0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0, -0.72, 0.0, 0.0],
+        [0.0, 1.0, 0.0, -0.72, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
       ],
       [
-        [
-          0.78,
-          -0.24,
-          0.0,
-          0.32,
-          -0.52,
-          -1.15,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          1.1,
-          -0.45,
-          0.0,
-          0.0,
-          -3.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.68,
-          0.06,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          -0.22
-        ],
-        [
-          0.0,
-          0.0,
-          0.66,
-          0.04,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          -0.02
-        ],
-        [
-          0.0,
-          0.0,
-          0.76,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          -0.22
-        ],
-        [
-          0.0,
-          0.0,
-          0.04,
-          0.04,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.24,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.8,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.04,
-          0.12,
-          0.0,
-          0.0,
-          0.75,
-          -0.7,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.06,
-          0.72,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          -0.1
-        ],
-        [
-          0.0,
-          0.0,
-          0.4,
-          0.3,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.55,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.28,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.4,
-          0.0
-        ]
+        [0.78, -0.24, 0.0, 0.32, -0.52, -1.15, 0.0, 0.0, 0.0, 0.0],
+        [1.10, -0.45, 0.0, 0.0, -3.00, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.68, 0.06, 0.0, 0.0, 0.0, 0.0, 0.0, -0.22],
+        [0.0, 0.0, 0.66, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, -0.02],
+        [0.0, 0.0, 0.76, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.22],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.35, 0.0],
+        [0.0, 0.0, 0.04, 0.04, 0.0, 0.0, 0.0, 0.0, 0.24, 0.0],
+        [0.0, 0.0, 0.04, 0.12, 0.0, 0.0, 0.75, -0.70, 0.0, 0.0],
+        [0.0, 0.0, 0.06, 0.85, 0.0, 0.0, 0.0, 0.0, 0.0, -0.10],
+        [0.0, 0.0, 0.45, 0.30, 0.0, 0.0, 0.0, 0.0, 0.35, 0.0],
+        [0.0, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.0, 0.40, 0.0],
+        [0.0, 0.0, 0.45, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, -0.02],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.05, 0.0],
+        [0.0, 0.0, 0.10, 0.65, 0.0, 0.0, 0.0, 0.0, 0.0, -0.10],
+        [0.0, 0.0, 0.25, 0.20, 0.0, 0.0, 0.0, 0.0, 0.75, 0.0]
       ]
     ],
     "biases": [
-      [
-        0.0,
-        -1.2,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        -0.65,
-        -1.15,
-        -2.2
-      ],
-      [
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0
-      ]
+      [0.0, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0, -0.65, -1.15, -2.2],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     ],
-    "film_h_indices": [
-      1,
-      3,
-      4
-    ],
+    "film_h_indices": [1, 3, 4],
     "film_w_gamma": [
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.14,
-        0.16,
-        0.1
-      ],
-      [
-        0.1,
-        0.0,
-        0.04
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.14,
-        0.18,
-        0.12
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ]
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.14, 0.16, 0.10], [0.10, 0.0, 0.04],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.14, 0.18, 0.12], [0.0, 0.0, 0.0]
     ],
     "film_w_beta": [
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ]
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     ]
   },
   "focal_heads": {
     "biliary_duct_dilation": {
-      "item_id": "biliary_duct_dilation",
-      "kind": "binary",
-      "lag_h": 2.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              0.1,
-              1.0,
-              0.0,
-              0.0
-            ],
-            [
-              0.1,
-              1.0,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              9.2,
-              -7.2
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -0.85
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "biliary_duct_dilation", "kind": "binary", "lag_h": 2.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.1, 1.5, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "chills_rigors": {
-      "item_id": "chills_rigors",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              1.0,
-              0.08,
-              0.0,
-              0.0
-            ],
-            [
-              1.0,
-              0.08,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              6.8,
-              -5.8
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -0.95
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "shaking_rigors": {
+      "item_id": "shaking_rigors", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.2, 0.0, 0.0]], [[7.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "gram_negative_bacteremia": {
-      "item_id": "gram_negative_bacteremia",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              0.85,
-              0.15,
-              0.0,
-              0.0
-            ],
-            [
-              0.85,
-              0.15,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              4.1,
-              -2.4
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -1.2
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "gram_negative_bacteremia", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 0.4, 0.0, 0.0]], [[6.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "jaundice": {
-      "item_id": "jaundice",
-      "kind": "binary",
-      "lag_h": 6.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              0.08,
-              1.0,
-              0.0,
-              0.0
-            ],
-            [
-              0.08,
-              1.0,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              6.2,
-              -4.4
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -1.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "jaundice", "kind": "binary", "lag_h": 6.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.1, 1.4, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "nausea": {
-      "item_id": "nausea",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              0.45,
-              0.55,
-              0.0,
-              0.0
-            ],
-            [
-              0.45,
-              0.55,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              7.4,
-              -6.5
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -0.75
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "bilirubinuria": {
+      "item_id": "bilirubinuria", "kind": "binary", "lag_h": 4.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.1, 1.3, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "right_upper_quadrant_pain": {
-      "item_id": "right_upper_quadrant_pain",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              0.45,
-              0.6,
-              0.0,
-              0.0
-            ],
-            [
-              0.45,
-              0.6,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              8.4,
-              -8.1
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -0.8
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "right_upper_quadrant_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.0, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "right_upper_quadrant_tenderness": {
-      "item_id": "right_upper_quadrant_tenderness",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              0.5,
-              0.55,
-              0.0,
-              0.0
-            ],
-            [
-              0.5,
-              0.55,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              8.4,
-              -7.8
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -0.8
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "right_upper_quadrant_tenderness", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.85, 0.95, 0.0, 0.0]], [[7.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "vomiting": {
-      "item_id": "vomiting",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "n_params": 13,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [
-            [
-              0.4,
-              0.55,
-              0.0,
-              0.0
-            ],
-            [
-              0.4,
-              0.55,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              6.0,
-              -5.4
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0,
-            -0.85
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "nausea": {
+      "item_id": "nausea", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.7, 0.9, 0.0, 0.0]], [[6.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     }
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "上行性胆道細菌感染・敗血症負荷 / Ascending biliary bacterial infection & sepsis load (tau_z_h[0] = 3.5h)",
-      "z1": "機械的胆道閉塞・胆管内圧上昇 / Mechanical biliary obstruction & intraductal hypertension (tau_z_h[1] = 8.0h)"
-    },
-    "etio_treatment_channels": {
-      "a0_ch0": "β-ラクタム/広域抗菌薬 / Beta-lactam or broad antimicrobial (胆道閉塞 z1 により胆汁移行性が阻害される：Grade I は抗菌薬単独で感染制御、Grade II は部分抑制、Grade III はドレナージなしで難治)",
-      "a1_ch1": "ERCP 胆道ドレナージ / ERCP biliary drainage / source control (z1 -> 0 完全減圧；抗菌薬非カバー単独時は Grade II/III で感染 z0 残存、a0+a1 併用で全重症度とも完全寛解)"
-    },
-    "core_net_inputs": [
-      "0: z0",
-      "1: z1",
-      "2: sev",
-      "3: tau_log",
-      "4: a0 (etio ch 0)",
-      "5: a1 (etio ch 1)"
-    ],
-    "core_net_hidden_units": [
-      "h0: relu(sev) — 線形重症度",
-      "h1: relu(sev - 1.2) — 重症域ソフト飽和キャップ",
-      "h2: relu(z0) — 上行性細菌感染負荷 (FiLM: h[1]肝硬変 +0.14, h[3]顆粒球減少 +0.16, h[4]高齢虚弱 +0.10)",
-      "h3: relu(z1) — 機械的胆道閉塞圧 (FiLM: h[1] +0.10, h[4] +0.04)",
-      "h4: relu(a1) — ERCP 胆道ドレナージ介入",
-      "h5: relu(1.0*a0 - 0.45*z1) — 抗菌薬の胆汁移行・殺菌作用（胆道閉塞圧 z1 が高いほど減弱し、ドレナージ後に最大発揮）",
-      "h6: relu(1.0*z1 - 0.72*tau_log) — 結石嵌頓早期（12–48h）の一過性肝細胞逸脱スパイク (AST/ALT)",
-      "h7: relu(1.0*z1 - 0.72*tau_log - 0.65) — 早期肝細胞逸脱スパイクのソフト飽和キャップ（重症域で過大逸脱や負値ドライブを防止）",
-      "h8: relu(0.50*z0 + 0.50*z1 - 1.15) — 重症胆道静脈逆流・AOSC 相乗閾値（Grade I/II = 0, Grade III で菌血症サージ・低灌流・肺外 ALI/ARDS を駆動; FiLM: h[1] +0.14, h[3] +0.18, h[4] +0.12）",
-      "h9: relu(z0 + z1 - 2.2) — 最重症域全身炎症・胆汁うっ滞ソフト飽和ブレーキ"
-    ],
-    "core_net_outputs": [
-      "0: z0_target",
-      "1: z1_target",
-      "2: du[0] il6_acute_phase",
-      "3: du[1] bacterial_pamp_neutrophil",
-      "4: du[2] hypothalamic_fever",
-      "5: du[5] hypovolemia",
-      "6: du[9] vq_shunt_hypoxemia (Grade III 肺外 ALI/ARDS のみ)",
-      "7: du[12] hepatocellular_injury (早期結石嵌頓スパイク h6-h7 + 軽度持続胆汁うっ滞性逸脱)",
-      "8: du[13] biliary_cholestasis",
-      "9: du[14] biliary_sepsis_translocation",
-      "10: du[23] bacteremia_load (mech_5 の 0.65*s[14] に重畳する直接菌血症負荷＋Grade III 逆流サージ)"
-    ],
-    "focal_heads_summary": "閉塞主導 (z1): biliary_duct_dilation, jaundice; 感染主導 (z0): chills_rigors, gram_negative_bacteremia; 混合 (z0+z1): right_upper_quadrant_pain, right_upper_quadrant_tenderness, nausea, vomiting"
+      "z0": "上行性胆道細菌感染負荷 / Ascending biliary bacterial infection load",
+      "z1": "機械的胆道閉塞圧負荷 / Mechanical biliary obstruction pressure load"
+    }
   },
-  "notes": {
-    "round_tag": "step4_intuition_refill"
-  }
+  "notes": {"round_tag": "step6b_split_expansion"}
 }

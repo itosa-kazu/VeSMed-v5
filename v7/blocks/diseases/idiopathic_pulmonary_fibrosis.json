@@ -1,0 +1,80 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "idiopathic_pulmonary_fibrosis",
+  "parent_group": "non_infectious_parenchymal",
+  "name_ja": "特発性肺線維症",
+  "name_en": "Idiopathic pulmonary fibrosis",
+  "differentials": [
+    "acute_exacerbation_of_ipf",
+    "ctd_interstitial_lung_disease",
+    "hypersensitivity_pneumonitis",
+    "acute_exacerbation_of_copd",
+    "pulmonary_arterial_hypertension",
+    "diastolic_heart_failure_decompensation"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [11, 35, 46, 51],
+  "tau_z_h": [168.0, 336.0],
+  "etio_treatment_channels": [19, 6],
+  "onset_grid_h": [-2160, -1440, -720, -336],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.85, 0.0, -0.55, 0.0],
+        [0.14, 0.0, 0.85, 0.0, -0.55, 0.0],
+        [0.95, 0.05, 0.0, 0.0, -0.10, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.55],
+        [0.0, 0.0, 0.0, 0.20, 0.85],
+        [0.0, 0.0, 0.0, 0.25, 1.15],
+        [0.0, 0.0, 0.0, 0.0, 0.55]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [4],
+    "film_w_gamma": [[0.08], [0.08], [0.08], [0.0], [0.0]],
+    "film_w_beta": [[0.0], [0.0], [0.0], [0.0], [0.0]]
+  },
+  "focal_heads": {
+    "fine_crackles": {
+      "item_id": "fine_crackles", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.6, 0.0, 0.0]], [[9.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "honeycombing_on_ct": {
+      "item_id": "honeycombing_on_ct", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.2, 1.6, 0.0, 0.0]], [[9.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "reticular_opacity": {
+      "item_id": "reticular_opacity", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.5, 0.0, 0.0]], [[9.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "digital_clubbing": {
+      "item_id": "digital_clubbing", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.2, 1.3, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "exertional_dyspnea": {
+      "item_id": "exertional_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.4, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dry_cough": {
+      "item_id": "dry_cough", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.3, 0.0, 0.0]], [[8.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "線維芽細胞活性化・線維化進行ドライブ / Progressive fibrotic remodeling drive",
+      "z1": "不可逆的UIP肺間質線維化・蜂巣肺負荷 / Irreversible UIP honeycombing burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

@@ -1,659 +1,118 @@
 {
   "schema_version": "v7_disease_block_v1",
   "disease_id": "bacterial_pneumonia",
-  "parent_group": "pneumonia",
-  "name_ja": "細菌性肺炎（定型肺炎）",
-  "name_en": "Bacterial pneumonia (typical)",
+  "parent_group": "pulmonary_infection",
+  "name_ja": "定型細菌性肺炎",
+  "name_en": "Typical bacterial pneumonia",
   "differentials": [
     "legionella_pneumonia",
+    "mycoplasma_pneumonia",
     "influenza_pneumonia",
     "covid19_pneumonia",
     "aspiration_pneumonia",
-    "pneumocystis_pneumonia",
-    "interstitial_pneumonia",
+    "aspiration_pneumonitis",
+    "lung_abscess",
+    "empyema",
+    "bacterial_pleuritis",
     "pulmonary_tuberculosis",
-    "acute_heart_failure",
-    "pulmonary_embolism",
-    "acute_cholangitis"
+    "pulmonary_embolism"
   ],
-  "n_params": 266,
   "read_global_slots": [],
-  "write_drive_slots": [
-    0,
-    1,
-    2,
-    4,
-    5,
-    8,
-    11,
-    23
-  ],
-  "tau_z_h": [
-    5.0,
-    16.0
-  ],
-  "etio_treatment_channels": [
-    0,
-    1
-  ],
-  "onset_grid_h": [
-    -96,
-    -48,
-    -24,
-    -6
-  ],
+  "write_drive_slots": [0, 1, 2, 4, 5, 8, 11, 23, 29, 31, 36],
+  "tau_z_h": [5.0, 16.0],
+  "etio_treatment_channels": [0, 1],
+  "onset_grid_h": [-96, -48, -24, -6],
   "core_net": {
     "activation": "relu",
     "weights": [
       [
-        [
-          0.16,
-          0.0,
-          0.85,
-          0.0,
-          -3.6,
-          0.0
-        ],
-        [
-          0.16,
-          0.0,
-          0.85,
-          0.0,
-          -3.6,
-          0.0
-        ],
-        [
-          0.95,
-          0.05,
-          0.0,
-          0.0,
-          0.0,
-          -0.1
-        ],
-        [
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.5,
-          0.5,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.6,
-          0.4,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ]
+        [0.16, 0.0, 0.85, 0.0, -3.6, 0.0],
+        [0.16, 0.0, 0.85, 0.0, -3.6, 0.0],
+        [0.95, 0.05, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 0.0, 0.0, 0.0]
       ],
       [
-        [
-          1.0,
-          -0.35,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          1.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.72,
-          0.34,
-          0.0,
-          0.0,
-          0.0,
-          -0.75
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.72,
-          0.24,
-          0.0,
-          0.0,
-          0.0,
-          -0.18
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.5,
-          0.18,
-          0.0,
-          0.0,
-          0.0,
-          -0.45
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.05,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.04,
-          0.04,
-          0.0,
-          0.12,
-          0.3,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.22,
-          0.72,
-          0.0,
-          0.58,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.25,
-          0.45,
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          1.05,
-          0.0,
-          -0.5,
-          0.0
-        ]
+        [1.0, -0.35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.72, 0.34, 0.0, 0.0, 0.0, -0.75],
+        [0.0, 0.0, 0.0, 0.72, 0.24, 0.0, 0.0, 0.0, -0.18],
+        [0.0, 0.0, 0.0, 0.50, 0.18, 0.0, 0.0, 0.0, -0.45],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.05, 0.0],
+        [0.0, 0.0, 0.0, 0.04, 0.04, 0.0, 0.12, 0.30, 0.0],
+        [0.0, 0.0, 0.0, 0.22, 0.72, 0.0, 0.58, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.45, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 1.05, 0.0, -0.50, 0.0],
+        [0.0, 0.0, 0.0, 0.45, 0.22, 0.0, 0.0, 0.0, -0.15],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.85, 0.0],
+        [0.0, 0.0, 0.0, 0.05, 0.22, 0.0, 0.15, 0.0, 0.0]
       ]
     ],
     "biases": [
-      [
-        0.0,
-        -1.45,
-        0.0,
-        0.0,
-        0.0,
-        -0.46,
-        -0.88,
-        -1.18,
-        -1.1
-      ],
-      [
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0
-      ]
+      [0.0, -1.45, 0.0, 0.0, 0.0, -0.46, -0.88, -1.18, -1.10],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     ],
-    "film_h_indices": [
-      1,
-      3,
-      4
-    ],
+    "film_h_indices": [1, 3, 4],
     "film_w_gamma": [
-      [
-        0.08,
-        0.22,
-        0.1
-      ],
-      [
-        0.08,
-        0.22,
-        0.1
-      ],
-      [
-        0.0,
-        -0.18,
-        0.05
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.12,
-        0.22,
-        0.14
-      ],
-      [
-        0.0,
-        0.0,
-        0.14
-      ],
-      [
-        0.12,
-        0.2,
-        0.15
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ]
+      [0.08, 0.22, 0.10],
+      [0.08, 0.22, 0.10],
+      [0.0, -0.18, 0.05],
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0],
+      [0.12, 0.22, 0.14],
+      [0.0, 0.0, 0.14],
+      [0.12, 0.20, 0.15],
+      [0.0, 0.0, 0.0]
     ],
     "film_w_beta": [
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ],
-      [
-        0.0,
-        0.0,
-        0.0
-      ]
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     ]
   },
   "focal_heads": {
-    "chills_rigors": {
-      "item_id": "chills_rigors",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "n_params": 7,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [
-            [
-              1.3,
-              0.1,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              6.6
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "coarse_crackles": {
+      "item_id": "coarse_crackles", "kind": "binary", "lag_h": 2.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.15, 1.4, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "crackles": {
-      "item_id": "crackles",
-      "kind": "binary",
-      "lag_h": 2.0,
-      "half_life_h": 12.0,
-      "n_params": 7,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [
-            [
-              0.15,
-              1.4,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              7.6
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
-    "decreased_breath_sounds": {
-      "item_id": "decreased_breath_sounds",
-      "kind": "binary",
-      "lag_h": 4.0,
-      "half_life_h": 12.0,
-      "n_params": 7,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [
-            [
-              0.1,
-              1.2,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              6.6
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
-    "pleural_effusion": {
-      "item_id": "pleural_effusion",
-      "kind": "binary",
-      "lag_h": 12.0,
-      "half_life_h": 24.0,
-      "n_params": 7,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [
-            [
-              0.05,
-              0.9,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              5.5
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
-    "pleuritic_chest_pain": {
-      "item_id": "pleuritic_chest_pain",
-      "kind": "binary",
-      "lag_h": 2.0,
-      "half_life_h": 12.0,
-      "n_params": 7,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [
-            [
-              0.3,
-              1.3,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              5.6
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "shaking_rigors": {
+      "item_id": "shaking_rigors", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.1, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "pulmonary_consolidation": {
-      "item_id": "pulmonary_consolidation",
-      "kind": "binary",
-      "lag_h": 4.0,
-      "half_life_h": 24.0,
-      "n_params": 7,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [
-            [
-              0.15,
-              1.65,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              8.0
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "pulmonary_consolidation", "kind": "binary", "lag_h": 4.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.15, 1.65, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "purulent_sputum": {
-      "item_id": "purulent_sputum",
-      "kind": "binary",
-      "lag_h": 2.0,
-      "half_life_h": 12.0,
-      "n_params": 7,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [
-            [
-              0.6,
-              1.05,
-              0.0,
-              0.0
-            ]
-          ],
-          [
-            [
-              7.6
-            ]
-          ]
-        ],
-        "biases": [
-          [
-            0.0
-          ],
-          [
-            -5.0
-          ]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "purulent_sputum", "kind": "binary", "lag_h": 2.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.6, 1.05, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "urinary_pneumococcal_antigen": {
+      "item_id": "urinary_pneumococcal_antigen", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.5, 0.0, 0.0]], [[6.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "sputum_gram_stain_diplococci": {
+      "item_id": "sputum_gram_stain_diplococci", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.4, 0.0, 0.0]], [[6.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain", "kind": "binary", "lag_h": 2.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.25, 1.1, 0.0, 0.0]], [[5.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     }
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "肺胞内細菌増殖負荷 / Alveolar bacterial replication load (tau_z_h[0] = 5.0h; 急性発症の12–24h立ち上がりと抗菌薬開始後24–48h解熱に対応)",
-      "z1": "大葉性実変・好中球性滲出負荷 / Lobar consolidation & neutrophilic exudate burden (tau_z_h[1] = 16.0h; 12–24h浸潤影明確化と48–96h緩徐吸収に対応)"
+      "z0": "肺胞内化膿性細菌増殖負荷 / Alveolar pyogenic bacterial replication load",
+      "z1": "大葉性肺胞滲出負荷 / Lobar alveolar exudative burden"
     },
     "etio_treatment_channels": {
-      "a0_ch0": "β-ラクタム系抗菌薬 / Beta-lactam antimicrobial (u0/z0 を 0 に抑え、z1 の緩徐な吸収とともに完全寛解)",
-      "a1_ch1": "ドレナージ / Source control drainage (肺胞細菌増殖 z0 には無効、随伴胸水・滲出負荷 z1 のみ極軽度 -0.10 緩和)"
-    },
-    "core_net_inputs": [
-      "0: z0",
-      "1: z1",
-      "2: sev",
-      "3: tau_log",
-      "4: a0 (etio ch 0)",
-      "5: a1 (etio ch 1)"
-    ],
-    "core_net_hidden_units": [
-      "u0: alveolar bacterial replication drive (0.16*z0 + 0.85*sev - 3.6*a0; zero tau_log drift; FiLM h[1] cirrhosis +0.08, h[3] neutropenia +0.22, h[4] frailty +0.10)",
-      "u1: carrying-capacity saturation knee for z0 (bias -1.45; keeps severe z0 ≈ 1.68)",
-      "u2: lobar consolidation / neutrophilic exudate drive from z0 (0.95*z0 + 0.05*z1 - 0.10*a1; FiLM h[3] neutropenia -0.18 blunts alveolar exudate, h[4] +0.05)",
-      "u3: active bacterial burden passthrough (z0)",
-      "u4: active consolidation burden passthrough (z1)",
-      "u5: alveolar-capillary spillover knee (z0 > 0.46 -> moderate ~10–15% and severe ~40–45% bacteremia; FiLM h[1] +0.12, h[3] +0.22, h[4] +0.14)",
-      "u6: extensive multilobar consolidation knee (z1 > 0.88 -> severe multilobar ARDS P/F < 200; FiLM h[4] +0.14)",
-      "u7: severe septic shock / distributive vasodilation threshold (0.50*z0 + 0.50*z1 > 1.18 -> severe CAP du[4] vasodilation & du[5] leak without exaggerating bacteremia; FiLM h[1] +0.12, h[3] +0.20, h[4] +0.15)",
-      "u8: systemic inflammatory saturation brake (0.60*z0 + 0.40*z1 > 1.10; keeps severe CRP, WBC & pyrexia aligned to the 2.0 scale)"
-    ],
-    "core_net_outputs": [
-      "0: z0_target",
-      "1: z1_target",
-      "2: du[0] il6_acute_phase (z0 + z1 双方から駆動し、抗菌薬開始後 24–36h の CRP ピークと緩徐低下を再現)",
-      "3: du[1] bacterial_pamp_neutrophil (定型肺炎らしい好中球優位 WBC 上昇)",
-      "4: du[2] hypothalamic_fever (中等症 ~39.0°C, 重症 ~39.5°C；レジオネラより控えめ)",
-      "5: du[4] vasodilation_leak (重症 u7 のみ：菌血症を過大にせず重症 CAP 敗血症性ショックを駆動)",
-      "6: du[5] hypovolemia",
-      "7: du[8] alveolar_consolidation (u6 により重症多葉浸潤・P/F ~175 ARDS へ進展)",
-      "8: du[11] airway_pleural_irritation (mech_2 の 0.55*s[8] を踏まえ 0/1/2 標尺に整合)",
-      "9: du[23] bacteremia_load (u5 で中等症 ~11%, 重症 ~45% の菌血症；u7 の負重みで重症域を軟飽和)"
-    ],
-    "focal_heads_summary": "局所二値ヘッド (7 頭, tanh): chills_rigors, crackles, decreased_breath_sounds, pleural_effusion (t1/2 24h), pleuritic_chest_pain, pulmonary_consolidation (t1/2 24h), purulent_sputum"
+      "a0_ch0": "β-ラクタム系抗菌薬 / Beta-lactam antimicrobial",
+      "a1_ch1": "ドレナージ / Drainage (肺実質肺炎には無効)"
+    }
   },
-  "notes": {
-    "round_tag": "step4_intuition_refill"
-  }
+  "notes": {"round_tag": "step6b_split_expansion"}
 }

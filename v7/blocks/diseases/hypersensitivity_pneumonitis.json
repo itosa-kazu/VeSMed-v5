@@ -1,0 +1,73 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "hypersensitivity_pneumonitis",
+  "parent_group": "non_infectious_parenchymal",
+  "name_ja": "過敏性肺炎",
+  "name_en": "Hypersensitivity pneumonitis",
+  "differentials": [
+    "drug_induced_pneumonitis",
+    "ctd_interstitial_lung_disease",
+    "idiopathic_pulmonary_fibrosis",
+    "cryptogenic_organizing_pneumonia",
+    "pneumocystis_pneumonia"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 11, 24, 35, 46],
+  "tau_z_h": [18.0, 48.0],
+  "etio_treatment_channels": [3, 6],
+  "onset_grid_h": [-504, -168, -48, -12],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.85, 0.0, -3.2, -2.6],
+        [0.16, 0.0, 0.85, 0.0, -3.2, -2.6],
+        [0.90, 0.10, 0.0, 0.0, -0.50, -0.80],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.50, 0.25],
+        [0.0, 0.0, 0.0, 0.52, 0.20],
+        [0.0, 0.0, 0.0, 0.45, 0.55],
+        [0.0, 0.0, 0.0, 0.45, 0.85],
+        [0.0, 0.0, 0.0, 0.30, 0.65],
+        [0.0, 0.0, 0.0, 0.0, 0.38]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "ground_glass_opacity": {
+      "item_id": "ground_glass_opacity", "kind": "binary", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.4, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "fine_crackles": {
+      "item_id": "fine_crackles", "kind": "binary", "lag_h": 2.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.35, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dry_cough": {
+      "item_id": "dry_cough", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.7, 1.2, 0.0, 0.0]], [[7.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "chills": {
+      "item_id": "chills", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 0.3, 0.0, 0.0]], [[5.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "吸入抗原過敏免疫応答 / Inhaled organic antigen hypersensitivity trigger",
+      "z1": "小葉中心性細気管支・間質炎負荷 / Centrilobular bronchiolar and interstitial inflammation burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

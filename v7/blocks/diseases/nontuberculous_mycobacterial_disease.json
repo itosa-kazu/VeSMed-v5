@@ -1,0 +1,80 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "nontuberculous_mycobacterial_disease",
+  "parent_group": "pulmonary_infection",
+  "name_ja": "非結核性抗酸菌症",
+  "name_en": "Nontuberculous mycobacterial pulmonary disease",
+  "differentials": [
+    "pulmonary_tuberculosis",
+    "primary_lung_cancer",
+    "lung_abscess",
+    "acute_exacerbation_of_copd",
+    "idiopathic_pulmonary_fibrosis"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 11, 28, 53],
+  "tau_z_h": [120.0, 240.0],
+  "etio_treatment_channels": [14, 2],
+  "onset_grid_h": [-2160, -1440, -720, -336],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.80, 0.0, -2.6, -0.40],
+        [0.14, 0.0, 0.80, 0.0, -2.6, -0.40],
+        [0.92, 0.08, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.20],
+        [0.0, 0.0, 0.0, 0.15, 0.10],
+        [0.0, 0.0, 0.0, 0.35, 0.65],
+        [0.0, 0.0, 0.0, 0.25, 0.72],
+        [0.0, 0.0, 0.0, 0.15, 0.58]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.4, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "sputum_afb_smear_positivity": {
+      "item_id": "sputum_afb_smear_positivity", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.9, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pulmonary_nodule": {
+      "item_id": "pulmonary_nodule", "kind": "binary", "lag_h": 24.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.4, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "cavitary_pulmonary_lesion": {
+      "item_id": "cavitary_pulmonary_lesion", "kind": "binary", "lag_h": 24.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.2, 1.2, 0.0, 0.0]], [[5.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "hemoptysis": {
+      "item_id": "hemoptysis", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.1, 0.0, 0.0]], [[5.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "purulent_sputum": {
+      "item_id": "purulent_sputum", "kind": "binary", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.1, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "weight_loss": {
+      "item_id": "weight_loss", "kind": "binary", "lag_h": 24.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.2, 1.2, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "非結核性抗酸菌慢性気道感染負荷 / Chronic NTM airway infection load",
+      "z1": "気管支拡張・粒状結節性肉芽腫負荷 / Bronchiectatic nodular granulomatous burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

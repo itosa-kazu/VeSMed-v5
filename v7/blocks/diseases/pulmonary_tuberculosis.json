@@ -1,44 +1,23 @@
 {
   "schema_version": "v7_disease_block_v1",
   "disease_id": "pulmonary_tuberculosis",
-  "parent_group": "mycobacterial_infection",
+  "parent_group": "pulmonary_infection",
   "name_ja": "肺結核",
   "name_en": "Pulmonary tuberculosis",
   "differentials": [
+    "nontuberculous_mycobacterial_disease",
+    "tuberculous_pleuritis",
+    "primary_lung_cancer",
+    "lung_abscess",
+    "pulmonary_sarcoidosis",
     "bacterial_pneumonia",
-    "aspiration_pneumonia",
-    "pneumocystis_pneumonia",
-    "interstitial_pneumonia",
-    "legionella_pneumonia",
-    "covid19_pneumonia",
-    "influenza_pneumonia",
-    "acute_heart_failure",
-    "pulmonary_embolism"
+    "aspiration_pneumonia"
   ],
   "read_global_slots": [],
-  "write_drive_slots": [
-    0,
-    2,
-    3,
-    8,
-    11,
-    18,
-    28
-  ],
-  "tau_z_h": [
-    72.0,
-    144.0
-  ],
-  "etio_treatment_channels": [
-    7,
-    6
-  ],
-  "onset_grid_h": [
-    -1440,
-    -1008,
-    -672,
-    -336
-  ],
+  "write_drive_slots": [0, 2, 3, 8, 11, 18, 28, 53],
+  "tau_z_h": [72.0, 144.0],
+  "etio_treatment_channels": [7, 6],
+  "onset_grid_h": [-1440, -1008, -672, -336],
   "core_net": {
     "activation": "relu",
     "weights": [
@@ -57,227 +36,77 @@
         [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.68, -0.25],
         [0.0, 0.0, 0.0, 0.34, 0.14, 0.0, 0.0, -0.15],
-        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.55, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.50, 0.0],
         [0.0, 0.0, 0.0, 0.14, 0.48, 0.62, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.2, 0.38, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.20, 0.38, 0.0, 0.0, 0.0],
         [0.0, 0.0, 0.0, 0.0, 0.0, 0.35, 0.35, 0.0],
-        [0.0, 0.0, 0.0, 0.25, 0.9, 0.45, 0.0, -0.25]
+        [0.0, 0.0, 0.0, 0.25, 0.90, 0.45, 0.0, -0.25],
+        [0.0, 0.0, 0.0, 0.15, 0.65, 0.30, 0.0, -0.15]
       ]
     ],
     "biases": [
       [0.0, -1.45, 0.0, 0.0, 0.0, -1.0, 0.0, -1.2],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     ],
-    "film_h_indices": [
-      1,
-      3,
-      4
-    ],
+    "film_h_indices": [1, 3, 4],
     "film_w_gamma": [
-      [0.08, 0.18, 0.12],
-      [0.08, 0.18, 0.12],
-      [0.05, 0.1, 0.08],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.08, 0.16, 0.12],
-      [0.0, 0.0, 0.08],
-      [0.0, 0.0, 0.0]
+      [0.08, 0.18, 0.12], [0.08, 0.18, 0.12], [0.05, 0.10, 0.08],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.08, 0.16, 0.12],
+      [0.0, 0.0, 0.08], [0.0, 0.0, 0.0]
     ],
     "film_w_beta": [
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0]
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     ]
   },
   "focal_heads": {
+    "sputum_afb_smear_positivity": {
+      "item_id": "sputum_afb_smear_positivity", "kind": "binary", "lag_h": 0.0, "half_life_h": 144.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.9, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "mtb_pcr_positivity": {
+      "item_id": "mtb_pcr_positivity", "kind": "binary", "lag_h": 0.0, "half_life_h": 144.0,
+      "net": {"activation": "tanh", "weights": [[[1.5, 0.9, 0.0, 0.0]], [[9.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "igra_positivity": {
+      "item_id": "igra_positivity", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.8, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
     "cavitary_pulmonary_lesion": {
-      "item_id": "cavitary_pulmonary_lesion",
-      "kind": "binary",
-      "lag_h": 24.0,
-      "half_life_h": 144.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.15, 1.35, 0.0, 0.0]],
-          [[6.6]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "cavitary_pulmonary_lesion", "kind": "binary", "lag_h": 24.0, "half_life_h": 144.0,
+      "net": {"activation": "tanh", "weights": [[[0.15, 1.35, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "hemoptysis": {
-      "item_id": "hemoptysis",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 24.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.25, 1.15, 0.0, 0.0]],
-          [[5.4]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "hemoptysis", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.25, 1.15, 0.0, 0.0]], [[5.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "mediastinal_lymphadenopathy": {
-      "item_id": "mediastinal_lymphadenopathy",
-      "kind": "binary",
-      "lag_h": 24.0,
-      "half_life_h": 144.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.3, 1.25, 0.0, 0.0]],
-          [[6.2]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "mediastinal_node_enlargement": {
+      "item_id": "mediastinal_node_enlargement", "kind": "binary", "lag_h": 24.0, "half_life_h": 144.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.2, 0.0, 0.0]], [[5.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "night_sweats": {
-      "item_id": "night_sweats",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 48.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.5, 1.15, 0.0, 0.0]],
-          [[7.2]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
-    "pleural_effusion": {
-      "item_id": "pleural_effusion",
-      "kind": "binary",
-      "lag_h": 24.0,
-      "half_life_h": 72.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.2, 0.95, 0.0, 0.0]],
-          [[4.8]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "night_sweats", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.15, 0.0, 0.0]], [[7.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "pulmonary_nodule": {
-      "item_id": "pulmonary_nodule",
-      "kind": "binary",
-      "lag_h": 24.0,
-      "half_life_h": 144.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.25, 1.4, 0.0, 0.0]],
-          [[7.0]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "pulmonary_nodule", "kind": "binary", "lag_h": 24.0, "half_life_h": 144.0,
+      "net": {"activation": "tanh", "weights": [[[0.25, 1.4, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "purulent_sputum": {
-      "item_id": "purulent_sputum",
-      "kind": "binary",
-      "lag_h": 6.0,
-      "half_life_h": 48.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.4, 1.15, 0.0, 0.0]],
-          [[6.6]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "purulent_sputum", "kind": "binary", "lag_h": 6.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.15, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "weight_loss": {
-      "item_id": "weight_loss",
-      "kind": "binary",
-      "lag_h": 24.0,
-      "half_life_h": 144.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.35, 1.35, 0.0, 0.0]],
-          [[7.6]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "weight_loss", "kind": "binary", "lag_h": 24.0, "half_life_h": 144.0,
+      "net": {"activation": "tanh", "weights": [[[0.35, 1.35, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     }
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "活動性結核菌増殖・乾酪壊死炎症負荷 / Active M. tuberculosis replication & caseous inflammation load (tau_z_h[0] = 72.0h; 抗結核薬に週単位で緩徐応答)",
-      "z1": "肉芽腫・空洞・肺実質破壊負荷 / Granulomatous, cavitary & parenchymal structural burden (tau_z_h[1] = 144.0h)"
-    },
-    "etio_treatment_channels": {
-      "a0_ch7": "抗結核薬（HRZE） / Antituberculosis therapy (z0 を緩徐抑制; 一般抗菌薬は無効)",
-      "a1_ch6": "副腎皮質ステロイド / Corticosteroids (抗結核薬なし単独投与では結核菌増殖を悪化)"
-    },
-    "core_net_outputs": [
-      "0: z0_target",
-      "1: z1_target",
-      "2: du[0] il6_acute_phase (軽〜中等度 CRP; WBC 正常・PCT 陰性)",
-      "3: du[2] hypothalamic_fever (遷延する微熱〜中等度発熱)",
-      "4: du[3] catabolic_macrophage (慢性消耗・低アルブミン)",
-      "5: du[8] alveolar_consolidation (上葉中心の浸潤・重症粟粒/広範肺病変)",
-      "6: du[11] airway_pleural_irritation (慢性咳嗽)",
-      "7: du[18] siadh_hyponatremia (結核随伴性 SIADH による軽〜中等度低 Na)",
-      "8: du[28] chronic_granulomatous_wasting (高 ESR・慢性炎症性貧血・寝汗・体重減少・喀血)"
-    ]
+      "z0": "肺実質内結核菌増殖負荷 / Active parenchymal M. tuberculosis replication load",
+      "z1": "乾酪壊死・空洞性肉芽腫負荷 / Caseous cavitary granulomatous burden"
+    }
   },
-  "notes": {
-    "round_tag": "step5_differential_panel"
-  }
+  "notes": {"round_tag": "step6b_split_expansion"}
 }

@@ -1,293 +1,105 @@
 {
   "schema_version": "v7_disease_block_v1",
   "disease_id": "pulmonary_embolism",
-  "parent_group": "cardiopulmonary_vascular",
-  "name_ja": "肺塞栓症",
-  "name_en": "Pulmonary embolism",
+  "parent_group": "pulmonary_vascular",
+  "name_ja": "急性肺血栓塞栓症",
+  "name_en": "Acute pulmonary thromboembolism",
   "differentials": [
-    "acute_heart_failure",
-    "bacterial_pneumonia",
-    "legionella_pneumonia",
-    "covid19_pneumonia",
-    "influenza_pneumonia",
-    "aspiration_pneumonia",
-    "pneumocystis_pneumonia",
-    "interstitial_pneumonia",
-    "pulmonary_tuberculosis"
+    "acute_myocardial_infarction",
+    "spontaneous_pneumothorax",
+    "tension_pneumothorax",
+    "cardiac_tamponade",
+    "acute_aortic_dissection",
+    "chronic_thromboembolic_pulmonary_hypertension",
+    "pulmonary_arterial_hypertension",
+    "bacterial_pneumonia"
   ],
   "read_global_slots": [],
-  "write_drive_slots": [
-    0,
-    2,
-    8,
-    11,
-    27
-  ],
-  "tau_z_h": [
-    8.0,
-    24.0
-  ],
-  "etio_treatment_channels": [
-    10,
-    11
-  ],
-  "onset_grid_h": [
-    -72,
-    -24,
-    -8,
-    -2
-  ],
+  "write_drive_slots": [0, 2, 20, 27, 36, 51, 52],
+  "tau_z_h": [8.0, 24.0],
+  "etio_treatment_channels": [10, 11],
+  "onset_grid_h": [-72, -24, -8, -2],
   "core_net": {
     "activation": "relu",
     "weights": [
       [
         [0.16, 0.0, 0.88, 0.0, -1.85, -4.2],
         [0.16, 0.0, 0.88, 0.0, -1.85, -4.2],
-        [0.9, 0.1, 0.0, 0.0, -0.15, -0.85],
+        [0.90, 0.10, 0.0, 0.0, -0.15, -0.85],
         [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         [0.55, 0.45, 0.0, 0.0, 0.0, 0.0],
-        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0]
+        [0.50, 0.50, 0.0, 0.0, 0.0, 0.0]
       ],
       [
         [1.0, -0.35, 0.0, 0.0, 0.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         [0.0, 0.0, 0.0, 0.0, 0.28, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.1, 0.28, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.1, 0.26, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.45, 0.62, 0.58, 0.0]
+        [0.0, 0.0, 0.0, 0.10, 0.28, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.55, 0.45, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.55, 0.65, 0.55, 0.0],
+        [0.0, 0.0, 0.0, 0.10, 0.35, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.45, 0.40, 0.0],
+        [0.0, 0.0, 0.0, 0.20, 0.45, 0.55, 0.0]
       ]
     ],
     "biases": [
       [0.0, -1.45, 0.0, 0.0, 0.0, -1.0, 0.0],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     ],
-    "film_h_indices": [
-      4,
-      6
-    ],
+    "film_h_indices": [4, 6],
     "film_w_gamma": [
-      [0.08, 0.08],
-      [0.08, 0.08],
-      [0.08, 0.1],
-      [0.0, 0.0],
-      [0.0, 0.0],
-      [0.14, 0.18],
-      [0.0, 0.0]
+      [0.08, 0.08], [0.08, 0.08], [0.08, 0.10],
+      [0.0, 0.0], [0.0, 0.0], [0.14, 0.18], [0.0, 0.0]
     ],
     "film_w_beta": [
-      [0.0, 0.0],
-      [0.0, 0.0],
-      [0.0, 0.0],
-      [0.0, 0.0],
-      [0.0, 0.0],
-      [0.0, 0.0],
-      [0.0, 0.0]
+      [0.0, 0.0], [0.0, 0.0], [0.0, 0.0],
+      [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]
     ]
   },
   "focal_heads": {
     "deep_venous_thrombosis": {
-      "item_id": "deep_venous_thrombosis",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 48.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.9, 0.7, 0.0, 0.0]],
-          [[6.4]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "deep_venous_thrombosis", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 0.7, 0.0, 0.0]], [[6.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "hemoptysis": {
-      "item_id": "hemoptysis",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 18.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.2, 0.9, 0.0, 0.0]],
-          [[4.2]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "unilateral_leg_swelling": {
+      "item_id": "unilateral_leg_swelling", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 0.6, 0.0, 0.0]], [[6.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "pleural_effusion": {
-      "item_id": "pleural_effusion",
-      "kind": "binary",
-      "lag_h": 4.0,
-      "half_life_h": 24.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.2, 0.95, 0.0, 0.0]],
-          [[4.6]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
-    "pleuritic_chest_pain": {
-      "item_id": "pleuritic_chest_pain",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 18.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.5, 1.15, 0.0, 0.0]],
-          [[6.4]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "sudden_onset_dyspnea": {
+      "item_id": "sudden_onset_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.5, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "pulmonary_embolus_on_cta": {
-      "item_id": "pulmonary_embolus_on_cta",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 24.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[1.4, 0.8, 0.0, 0.0]],
-          [[8.6]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "pulmonary_embolus_on_cta", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 0.8, 0.0, 0.0]], [[9.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "pulmonary_infiltrate": {
-      "item_id": "pulmonary_infiltrate",
-      "kind": "binary",
-      "lag_h": 4.0,
-      "half_life_h": 24.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.2, 1.0, 0.0, 0.0]],
-          [[5.0]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "ecg_rv_strain": {
+      "item_id": "ecg_rv_strain", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[0.6, 1.1, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "recent_surgery_instrumentation": {
-      "item_id": "recent_surgery_instrumentation",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 72.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.9, 0.5, 0.0, 0.0]],
-          [[4.2]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.15, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "right_ventricular_dysfunction": {
-      "item_id": "right_ventricular_dysfunction",
-      "kind": "binary",
-      "lag_h": 1.0,
-      "half_life_h": 18.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.6, 1.1, 0.0, 0.0]],
-          [[6.6]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "true_syncope": {
+      "item_id": "true_syncope", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 0.5, 0.0, 0.0]], [[5.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "syncope": {
-      "item_id": "syncope",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 12.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.9, 0.5, 0.0, 0.0]],
-          [[5.0]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "unilateral_pleural_effusion": {
+      "item_id": "unilateral_pleural_effusion", "kind": "binary", "lag_h": 4.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.2, 0.9, 0.0, 0.0]], [[4.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "hemoptysis": {
+      "item_id": "hemoptysis", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[0.2, 0.9, 0.0, 0.0]], [[4.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     }
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "急性肺動脈血栓閉塞・肺血管抵抗上昇 / Acute pulmonary arterial thromboembolic obstruction (tau_z_h[0] = 8.0h; 抗凝固で緩徐退縮、血栓溶解で急速解除)",
-      "z1": "右室ストレイン・肺梗塞炎症負荷 / RV strain & pulmonary infarction inflammatory burden (tau_z_h[1] = 24.0h)"
-    },
-    "etio_treatment_channels": {
-      "a0_ch10": "抗凝固療法（ヘパリン/DOAC） / Anticoagulation (血栓進展阻止と内因性線溶による緩徐改善)",
-      "a1_ch11": "血栓溶解療法（t-PA等） / Systemic thrombolysis (重症肺塞栓の機械的閉塞と右室負荷を急速解除)"
-    },
-    "core_net_outputs": [
-      "0: z0_target",
-      "1: z1_target",
-      "2: du[0] il6_acute_phase (肺梗塞に伴う軽度 CRP 上昇; PCT は陰性)",
-      "3: du[2] hypothalamic_fever (典型的な微熱〜38℃前後の吸収熱)",
-      "4: du[8] alveolar_consolidation (肺梗塞楔状影の軽度成分のみ)",
-      "5: du[11] airway_pleural_irritation (胸膜刺激・軽度咳嗽)",
-      "6: du[27] pulmonary_vascular_rv_strain (著明な D-dimer 上昇・血小板正常・頻脈・頻呼吸・低酸素・右室負荷・BNP/トロポニン中等度上昇・広範PEでの閉塞性ショック)"
-    ]
+      "z0": "急性肺動脈血栓閉塞負荷 / Acute pulmonary arterial thromboembolic obstruction",
+      "z1": "右室圧負荷・肺梗塞負荷 / RV pressure strain and pulmonary infarction burden"
+    }
   },
-  "notes": {
-    "round_tag": "step5_differential_panel"
-  }
+  "notes": {"round_tag": "step6b_split_expansion"}
 }

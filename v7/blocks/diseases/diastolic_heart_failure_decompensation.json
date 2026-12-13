@@ -1,0 +1,78 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "diastolic_heart_failure_decompensation",
+  "parent_group": "cardiac_disease",
+  "name_ja": "左室拡張不全急性増悪",
+  "name_en": "Acute decompensation of diastolic heart failure",
+  "differentials": [
+    "hypertensive_emergency",
+    "ischemic_cardiomyopathy_decompensation",
+    "dilated_cardiomyopathy_decompensation",
+    "severe_aortic_stenosis",
+    "rapid_atrial_fibrillation",
+    "end_stage_renal_disease",
+    "idiopathic_pulmonary_fibrosis"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [11, 41, 48, 49, 67],
+  "tau_z_h": [8.0, 18.0],
+  "etio_treatment_channels": [8, 9],
+  "onset_grid_h": [-168, -96, -48, -12],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.86, 0.0, -2.8, -1.4],
+        [0.16, 0.0, 0.86, 0.0, -2.8, -1.4],
+        [0.75, 0.25, 0.20, 0.0, -0.55, -0.30],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.15, 0.20],
+        [0.0, 0.0, 0.0, 0.15, 0.25],
+        [0.0, 0.0, 0.0, 0.72, 0.55],
+        [0.0, 0.0, 0.0, 0.45, 0.55],
+        [0.0, 0.0, 0.0, 0.35, 1.05]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [2, 4, 7],
+    "film_w_gamma": [[0.14, 0.15, 0.18], [0.14, 0.15, 0.18], [0.10, 0.12, 0.14], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+    "film_w_beta": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+  },
+  "focal_heads": {
+    "orthopnea": {
+      "item_id": "orthopnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[1.0, 1.0, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "paroxysmal_nocturnal_dyspnea": {
+      "item_id": "paroxysmal_nocturnal_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 1.0, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "bilateral_pleural_effusion": {
+      "item_id": "bilateral_pleural_effusion", "kind": "binary", "lag_h": 2.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.7, 1.1, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "interlobular_septal_thickening": {
+      "item_id": "interlobular_septal_thickening", "kind": "binary", "lag_h": 2.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.0, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "coarse_crackles": {
+      "item_id": "coarse_crackles", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 1.0, 0.0, 0.0]], [[8.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "塩分水分過負荷等による急性左房圧上昇 / Acute LA pressure surge on stiff LV (LVEF保持)",
+      "z1": "左室拡張障害・コンプライアンス低下基盤 / Underlying HFpEF LV diastolic stiffness"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

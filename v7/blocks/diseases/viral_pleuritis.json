@@ -1,0 +1,67 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "viral_pleuritis",
+  "parent_group": "pleural_disease",
+  "name_ja": "ウイルス性胸膜炎",
+  "name_en": "Viral pleuritis",
+  "differentials": [
+    "bacterial_pleuritis",
+    "acute_pericarditis",
+    "pulmonary_embolism",
+    "spontaneous_pneumothorax",
+    "tuberculous_pleuritis"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 25, 36],
+  "tau_z_h": [10.0, 20.0],
+  "etio_treatment_channels": [27, 5],
+  "onset_grid_h": [-96, -48, -24, -6],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.80, -0.24, -1.8, -0.60],
+        [0.14, 0.0, 0.80, -0.24, -1.8, -0.60],
+        [0.90, 0.10, 0.0, 0.0, -1.2, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.30, 0.15],
+        [0.0, 0.0, 0.0, 0.42, 0.18],
+        [0.0, 0.0, 0.0, 0.65, 0.20],
+        [0.0, 0.0, 0.0, 0.55, 0.78]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.35, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 1.2, 0.0, 0.0]], [[8.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_friction_rub": {
+      "item_id": "pleural_friction_rub", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 1.0, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "myalgia": {
+      "item_id": "myalgia", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 0.3, 0.0, 0.0]], [[6.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "ウイルス感染による急性胸膜刺激 / Viral acute pleural inflammatory trigger",
+      "z1": "胸膜炎性疼痛・少量反応性滲出負荷 / Pleuritic inflammation burden (自然軽快傾向)"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

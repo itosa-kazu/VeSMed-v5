@@ -1,0 +1,83 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "thyrotoxicosis",
+  "parent_group": "metabolic_endocrine",
+  "name_ja": "甲状腺中毒症",
+  "name_en": "Thyrotoxicosis",
+  "differentials": [
+    "rapid_atrial_fibrillation",
+    "paroxysmal_supraventricular_tachycardia",
+    "iron_deficiency_anemia",
+    "hyperventilation_syndrome",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [7, 10, 48, 71],
+  "tau_z_h": [48.0, 96.0],
+  "etio_treatment_channels": [34, 24],
+  "onset_grid_h": [-1440, -720, -336, -96],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.86, 0.0, -3.0, -0.50],
+        [0.14, 0.0, 0.86, 0.0, -3.0, -0.50],
+        [0.92, 0.08, 0.0, 0.0, -1.5, -1.6],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.80, 0.55],
+        [0.0, 0.0, 0.0, 0.35, 0.30],
+        [0.0, 0.0, 0.0, 0.15, 0.45],
+        [0.0, 0.0, 0.0, 0.35, 0.45]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "free_thyroxine": {
+      "item_id": "free_thyroxine", "kind": "continuous", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "relu", "weights": [[[1.0, 0.5, 0.0, 0.0], [1.0, 0.5, 0.0, 0.0]], [[3.0, -1.0], [9.5, -4.5]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "thyroid_stimulating_hormone": {
+      "item_id": "thyroid_stimulating_hormone", "kind": "continuous", "lag_h": 0.0, "half_life_h": 120.0,
+      "net": {"activation": "relu", "weights": [[[1.0, 0.6, 0.0, 0.0], [1.0, 0.6, 0.0, 0.0]], [[-2.4, 1.4], [9.5, -4.5]]], "biases": [[0.0, -1.0], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "tremor": {
+      "item_id": "tremor", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.8, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "diaphoresis": {
+      "item_id": "diaphoresis", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 0.8, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "palpitations": {
+      "item_id": "palpitations", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.9, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "weight_loss": {
+      "item_id": "weight_loss", "kind": "binary", "lag_h": 0.0, "half_life_h": 144.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.2, 0.0, 0.0]], [[8.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "exertional_dyspnea": {
+      "item_id": "exertional_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 1.0, 0.0, 0.0]], [[7.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "甲状腺ホルモン過剰分泌負荷 / Excess thyroid hormone secretion load",
+      "z1": "高拍出性循環・酸素消費増大負荷 / Hypermetabolic high-output cardiac strain"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

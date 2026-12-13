@@ -1,0 +1,78 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "aspiration_pneumonitis",
+  "parent_group": "non_infectious_parenchymal",
+  "name_ja": "誤嚥性肺臓炎",
+  "name_en": "Aspiration pneumonitis",
+  "differentials": [
+    "aspiration_pneumonia",
+    "bacterial_pneumonia",
+    "foreign_body_aspiration",
+    "hypertensive_emergency",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 11, 29, 31, 34, 45],
+  "tau_z_h": [3.0, 12.0],
+  "etio_treatment_channels": [6, 17],
+  "onset_grid_h": [-24, -12, -4, -1],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.12, 0.0, 0.90, -0.55, -0.30, 0.0],
+        [0.12, 0.0, 0.90, -0.55, -0.30, 0.0],
+        [0.88, 0.12, 0.0, 0.0, -0.25, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.35, 0.30],
+        [0.0, 0.0, 0.0, 0.35, 0.25],
+        [0.0, 0.0, 0.0, 0.65, 0.45],
+        [0.0, 0.0, 0.0, 0.55, 0.30],
+        [0.0, 0.0, 0.0, 0.40, 0.55],
+        [0.0, 0.0, 0.0, 0.35, 0.72],
+        [0.0, 0.0, 0.0, 0.45, 0.85]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.4, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "sudden_onset_dyspnea": {
+      "item_id": "sudden_onset_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 0.5, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "vomiting": {
+      "item_id": "vomiting", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.2, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "coarse_crackles": {
+      "item_id": "coarse_crackles", "kind": "binary", "lag_h": 1.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.3, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "expiratory_wheezing": {
+      "item_id": "expiratory_wheezing", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 0.6, 0.0, 0.0]], [[5.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "alveolar_edema_opacity": {
+      "item_id": "alveolar_edema_opacity", "kind": "binary", "lag_h": 2.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.3, 0.0, 0.0]], [[7.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "胃酸誤嚥化学性肺胞上皮傷害 / Gastric acid chemical alveolar epithelial burn (抗菌薬不要で自然回復傾向)",
+      "z1": "非感染性急性肺水腫・肺障害負荷 / Sterile chemical ALI and edema burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

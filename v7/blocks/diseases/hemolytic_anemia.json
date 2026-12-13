@@ -1,0 +1,80 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "hemolytic_anemia",
+  "parent_group": "hematologic_disease",
+  "name_ja": "溶血性貧血",
+  "name_en": "Hemolytic anemia",
+  "differentials": [
+    "iron_deficiency_anemia",
+    "acute_hemorrhagic_anemia",
+    "acute_cholangitis",
+    "decompensated_liver_cirrhosis"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [7, 75],
+  "tau_z_h": [16.0, 36.0],
+  "etio_treatment_channels": [6, 30],
+  "onset_grid_h": [-336, -168, -72, -24],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.86, 0.0, -3.0, -0.35],
+        [0.16, 0.0, 0.86, 0.0, -3.0, -0.35],
+        [0.92, 0.08, 0.0, 0.0, -1.2, -2.4],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.45],
+        [0.0, 0.0, 0.0, 0.45, 1.05]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "serum_haptoglobin": {
+      "item_id": "serum_haptoglobin", "kind": "continuous", "lag_h": 2.0, "half_life_h": 24.0,
+      "net": {"activation": "relu", "weights": [[[0.9, 0.6, 0.0, 0.0], [0.9, 0.6, 0.0, 0.0]], [[-108.0, 45.0], [9.0, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "reticulocyte_percentage": {
+      "item_id": "reticulocyte_percentage", "kind": "continuous", "lag_h": 12.0, "half_life_h": 48.0,
+      "net": {"activation": "relu", "weights": [[[0.5, 1.0, 0.0, 0.0], [0.5, 1.0, 0.0, 0.0]], [[7.5, -2.5], [8.5, -4.0]]], "biases": [[0.0, -1.2], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "serum_bilirubin_indirect": {
+      "item_id": "serum_bilirubin_indirect", "kind": "continuous", "lag_h": 4.0, "half_life_h": 24.0,
+      "net": {"activation": "relu", "weights": [[[0.8, 0.7, 0.0, 0.0], [0.8, 0.7, 0.0, 0.0]], [[2.2, -0.8], [8.5, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "serum_ldh": {
+      "item_id": "serum_ldh", "kind": "continuous", "lag_h": 2.0, "half_life_h": 24.0,
+      "net": {"activation": "relu", "weights": [[[0.9, 0.6, 0.0, 0.0], [0.9, 0.6, 0.0, 0.0]], [[1.4, -0.5], [8.5, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "direct_coombs_positivity": {
+      "item_id": "direct_coombs_positivity", "kind": "binary", "lag_h": 0.0, "half_life_h": 96.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.9, 0.0, 0.0]], [[7.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "hemoglobinuria": {
+      "item_id": "hemoglobinuria", "kind": "binary", "lag_h": 2.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[1.0, 0.7, 0.0, 0.0]], [[7.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "jaundice": {
+      "item_id": "jaundice", "kind": "binary", "lag_h": 6.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 0.9, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "赤血球溶血破壊活性 / Active red blood cell hemolysis rate",
+      "z1": "溶血性貧血・間接高ビリルビン負荷 / Hemolytic anemia and indirect hyperbilirubinemia burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

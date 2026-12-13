@@ -1,0 +1,74 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "hypertensive_emergency",
+  "parent_group": "cardiac_disease",
+  "name_ja": "高血圧緊急症",
+  "name_en": "Hypertensive emergency",
+  "differentials": [
+    "diastolic_heart_failure_decompensation",
+    "acute_myocardial_infarction",
+    "acute_aortic_dissection",
+    "acute_mitral_regurgitation",
+    "end_stage_renal_disease"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [7, 48, 68],
+  "tau_z_h": [2.0, 6.0],
+  "etio_treatment_channels": [9, 8],
+  "onset_grid_h": [-24, -12, -4, -1],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.90, 0.0, -3.8, -0.80],
+        [0.14, 0.0, 0.90, 0.0, -3.8, -0.80],
+        [0.90, 0.10, 0.0, 0.0, -2.2, -1.4],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.55, 0.35],
+        [0.0, 0.0, 0.0, 0.45, 0.95],
+        [0.0, 0.0, 0.0, 1.15, 0.35]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [2],
+    "film_w_gamma": [[0.10], [0.10], [0.12], [0.0], [0.0]],
+    "film_w_beta": [[0.0], [0.0], [0.0], [0.0], [0.0]]
+  },
+  "focal_heads": {
+    "sudden_onset_dyspnea": {
+      "item_id": "sudden_onset_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 8.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.8, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "orthopnea": {
+      "item_id": "orthopnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 8.0,
+      "net": {"activation": "tanh", "weights": [[[0.6, 1.4, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pink_frothy_sputum": {
+      "item_id": "pink_frothy_sputum", "kind": "binary", "lag_h": 0.0, "half_life_h": 8.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.2, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "coarse_crackles": {
+      "item_id": "coarse_crackles", "kind": "binary", "lag_h": 0.0, "half_life_h": 8.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.4, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "headache": {
+      "item_id": "headache", "kind": "binary", "lag_h": 0.0, "half_life_h": 8.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.3, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "急激な体血管抵抗・後負荷サージ / Sudden severe systemic afterload surge (CS1型)",
+      "z1": "フラッシュ肺水腫（左室駆出率保持）負荷 / Flash pulmonary edema with preserved LVEF"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

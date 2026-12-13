@@ -1,0 +1,78 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "bacterial_pleuritis",
+  "parent_group": "pleural_disease",
+  "name_ja": "細菌性胸膜炎",
+  "name_en": "Bacterial pleuritis",
+  "differentials": [
+    "empyema",
+    "tuberculous_pleuritis",
+    "viral_pleuritis",
+    "malignant_pleuritis",
+    "bacterial_pneumonia",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 1, 2, 29, 33, 36],
+  "tau_z_h": [8.0, 20.0],
+  "etio_treatment_channels": [0, 15],
+  "onset_grid_h": [-120, -72, -36, -12],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.85, 0.0, -3.4, -0.40],
+        [0.16, 0.0, 0.85, 0.0, -3.4, -0.40],
+        [0.92, 0.08, 0.0, 0.0, -0.25, -0.60],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.70, 0.35],
+        [0.0, 0.0, 0.0, 0.62, 0.22],
+        [0.0, 0.0, 0.0, 0.55, 0.25],
+        [0.0, 0.0, 0.0, 0.62, 0.25],
+        [0.0, 0.0, 0.0, 0.12, 0.48],
+        [0.0, 0.0, 0.0, 0.45, 0.95]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "unilateral_pleural_effusion": {
+      "item_id": "unilateral_pleural_effusion", "kind": "binary", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.4, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[1.0, 1.2, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_friction_rub": {
+      "item_id": "pleural_friction_rub", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.0, 0.0, 0.0]], [[7.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_fluid_neutrophil_fraction": {
+      "item_id": "pleural_fluid_neutrophil_fraction", "kind": "continuous", "lag_h": 4.0, "half_life_h": 24.0,
+      "net": {"activation": "relu", "weights": [[[0.6, 0.8, 0.0, 0.0], [0.6, 0.8, 0.0, 0.0]], [[62.0, -25.0], [8.0, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dullness_percussion": {
+      "item_id": "dullness_percussion", "kind": "binary", "lag_h": 4.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.2, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "胸膜細菌炎症刺激 / Bacterial pleural inflammatory trigger (膿瘍化前段階)",
+      "z1": "好中球優位滲出性胸膜炎負荷 / Neutrophilic exudative pleuritis burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

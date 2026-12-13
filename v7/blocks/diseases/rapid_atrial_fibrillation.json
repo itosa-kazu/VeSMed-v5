@@ -1,0 +1,71 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "rapid_atrial_fibrillation",
+  "parent_group": "cardiac_disease",
+  "name_ja": "頻脈性心房細動",
+  "name_en": "Rapid atrial fibrillation",
+  "differentials": [
+    "paroxysmal_supraventricular_tachycardia",
+    "ventricular_tachycardia",
+    "thyrotoxicosis",
+    "pulmonary_embolism",
+    "diastolic_heart_failure_decompensation",
+    "ischemic_cardiomyopathy_decompensation"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [48, 50, 71],
+  "tau_z_h": [2.0, 8.0],
+  "etio_treatment_channels": [24, 8],
+  "onset_grid_h": [-48, -18, -6, -1],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.88, 0.0, -3.6, -0.30],
+        [0.14, 0.0, 0.88, 0.0, -3.6, -0.30],
+        [0.90, 0.10, 0.0, 0.0, -1.6, -1.4],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.72],
+        [0.0, 0.0, 0.0, 0.15, 0.45],
+        [0.0, 0.0, 0.0, 0.95, 0.30]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [4],
+    "film_w_gamma": [[0.08], [0.08], [0.12], [0.0], [0.0]],
+    "film_w_beta": [[0.0], [0.0], [0.0], [0.0], [0.0]]
+  },
+  "focal_heads": {
+    "ecg_atrial_fibrillation": {
+      "item_id": "ecg_atrial_fibrillation", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.5, 0.9, 0.0, 0.0]], [[9.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "palpitations": {
+      "item_id": "palpitations", "kind": "binary", "lag_h": 0.0, "half_life_h": 8.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 0.6, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "presyncope": {
+      "item_id": "presyncope", "kind": "binary", "lag_h": 0.0, "half_life_h": 8.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 0.7, 0.0, 0.0]], [[5.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "orthopnea": {
+      "item_id": "orthopnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.2, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "心房細動頻脈伝導負荷 / Rapid ventricular conduction in atrial fibrillation",
+      "z1": "拡張期充満障害・二次性肺うっ血負荷 / Impaired diastolic filling and secondary pulmonary congestion"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

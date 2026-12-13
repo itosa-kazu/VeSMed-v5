@@ -1,0 +1,81 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "tuberculous_pleuritis",
+  "parent_group": "pleural_disease",
+  "name_ja": "結核性胸膜炎",
+  "name_en": "Tuberculous pleuritis",
+  "differentials": [
+    "malignant_pleuritis",
+    "bacterial_pleuritis",
+    "empyema",
+    "pulmonary_tuberculosis",
+    "viral_pleuritis"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 28, 33, 36, 53],
+  "tau_z_h": [48.0, 96.0],
+  "etio_treatment_channels": [7, 6],
+  "onset_grid_h": [-720, -336, -168, -72],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.84, 0.0, -3.2, -0.30],
+        [0.16, 0.0, 0.84, 0.0, -3.2, -0.30],
+        [0.92, 0.08, 0.0, 0.0, -0.25, -0.45],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.55, 0.30],
+        [0.0, 0.0, 0.0, 0.45, 0.25],
+        [0.0, 0.0, 0.0, 0.45, 0.65],
+        [0.0, 0.0, 0.0, 0.15, 0.62],
+        [0.0, 0.0, 0.0, 0.40, 1.05],
+        [0.0, 0.0, 0.0, 0.20, 0.55]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "unilateral_pleural_effusion": {
+      "item_id": "unilateral_pleural_effusion", "kind": "binary", "lag_h": 6.0, "half_life_h": 72.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.5, 0.0, 0.0]], [[9.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_fluid_ada": {
+      "item_id": "pleural_fluid_ada", "kind": "continuous", "lag_h": 6.0, "half_life_h": 96.0,
+      "net": {"activation": "relu", "weights": [[[0.6, 1.0, 0.0, 0.0], [0.6, 1.0, 0.0, 0.0]], [[2.1, -0.8], [9.0, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_fluid_lymphocyte_fraction": {
+      "item_id": "pleural_fluid_lymphocyte_fraction", "kind": "continuous", "lag_h": 6.0, "half_life_h": 72.0,
+      "net": {"activation": "relu", "weights": [[[0.5, 1.0, 0.0, 0.0], [0.5, 1.0, 0.0, 0.0]], [[55.0, -22.0], [8.5, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "igra_positivity": {
+      "item_id": "igra_positivity", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 0.9, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.1, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "night_sweats": {
+      "item_id": "night_sweats", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.1, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "結核菌胸膜抗原に対する遅延型過敏応答 / Pleural mycobacterial delayed-type hypersensitivity",
+      "z1": "リンパ球優位・高ADA滲出性胸膜炎負荷 / Lymphocytic high-ADA exudative pleuritis burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

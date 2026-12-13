@@ -1,0 +1,73 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "cryptogenic_organizing_pneumonia",
+  "parent_group": "non_infectious_parenchymal",
+  "name_ja": "特発性器質化肺炎",
+  "name_en": "Cryptogenic organizing pneumonia",
+  "differentials": [
+    "bacterial_pneumonia",
+    "drug_induced_pneumonitis",
+    "ctd_interstitial_lung_disease",
+    "covid19_pneumonia",
+    "acute_eosinophilic_pneumonia"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 8, 11, 24, 35],
+  "tau_z_h": [24.0, 48.0],
+  "etio_treatment_channels": [6, 3],
+  "onset_grid_h": [-672, -336, -168, -72],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.85, 0.0, -3.8, -0.30],
+        [0.16, 0.0, 0.85, 0.0, -3.8, -0.30],
+        [0.92, 0.08, 0.0, 0.0, -1.2, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.65, 0.35],
+        [0.0, 0.0, 0.0, 0.48, 0.25],
+        [0.0, 0.0, 0.0, 0.25, 0.65],
+        [0.0, 0.0, 0.0, 0.40, 0.45],
+        [0.0, 0.0, 0.0, 0.35, 0.72],
+        [0.0, 0.0, 0.0, 0.20, 0.48]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "pulmonary_consolidation": {
+      "item_id": "pulmonary_consolidation", "kind": "binary", "lag_h": 6.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.5, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "ground_glass_opacity": {
+      "item_id": "ground_glass_opacity", "kind": "binary", "lag_h": 6.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.3, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dry_cough": {
+      "item_id": "dry_cough", "kind": "binary", "lag_h": 0.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.6, 1.2, 0.0, 0.0]], [[7.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "fine_crackles": {
+      "item_id": "fine_crackles", "kind": "binary", "lag_h": 0.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.2, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "非感染性肺胞腔器質化炎症活性 / Non-infectious organizing intra-alveolar inflammation",
+      "z1": "移動性斑状浸潤・器質化肉芽負荷 / Migratory patchy consolidation and granulation burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

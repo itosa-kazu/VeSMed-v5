@@ -1,0 +1,75 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "acute_mitral_regurgitation",
+  "parent_group": "cardiac_disease",
+  "name_ja": "急性僧帽弁閉鎖不全症",
+  "name_en": "Acute mitral regurgitation",
+  "differentials": [
+    "acute_myocardial_infarction",
+    "hypertensive_emergency",
+    "severe_aortic_stenosis",
+    "dilated_cardiomyopathy_decompensation",
+    "acute_aortic_dissection"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [7, 48, 50, 69],
+  "tau_z_h": [3.0, 8.0],
+  "etio_treatment_channels": [23, 9],
+  "onset_grid_h": [-48, -18, -6, -1],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.90, 0.0, -4.0, -0.75],
+        [0.16, 0.0, 0.90, 0.0, -4.0, -0.75],
+        [0.92, 0.08, 0.0, 0.0, -3.0, -0.95],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.65, 0.40],
+        [0.0, 0.0, 0.0, 0.55, 0.95],
+        [0.0, 0.0, 0.0, 0.35, 0.72],
+        [0.0, 0.0, 0.0, 1.05, 0.45]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "mitral_regurgitation_on_echo": {
+      "item_id": "mitral_regurgitation_on_echo", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[1.5, 0.9, 0.0, 0.0]], [[9.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "holosystolic_murmur": {
+      "item_id": "holosystolic_murmur", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.8, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "sudden_onset_dyspnea": {
+      "item_id": "sudden_onset_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 0.6, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pink_frothy_sputum": {
+      "item_id": "pink_frothy_sputum", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.2, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "third_heart_sound": {
+      "item_id": "third_heart_sound", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.7, 1.1, 0.0, 0.0]], [[7.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "腱索断裂等による急性僧帽弁逆流負荷 / Acute mitral regurgitant volume load",
+      "z1": "非拡張左房圧急上昇・肺水腫負荷 / Acute non-compliant LA pressure surge and pulmonary edema"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

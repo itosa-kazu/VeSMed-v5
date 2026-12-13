@@ -1,0 +1,71 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "acute_pericarditis",
+  "parent_group": "pericardial_vascular",
+  "name_ja": "急性心膜炎",
+  "name_en": "Acute pericarditis",
+  "differentials": [
+    "acute_myocardial_infarction",
+    "acute_myocarditis",
+    "cardiac_tamponade",
+    "viral_pleuritis",
+    "pulmonary_embolism",
+    "acute_aortic_dissection"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 74],
+  "tau_z_h": [12.0, 24.0],
+  "etio_treatment_channels": [27, 6],
+  "onset_grid_h": [-120, -72, -24, -6],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.84, -0.05, -2.8, -2.4],
+        [0.14, 0.0, 0.84, -0.05, -2.8, -2.4],
+        [0.92, 0.08, 0.0, 0.0, -1.4, -1.2],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.55, 0.30],
+        [0.0, 0.0, 0.0, 0.45, 0.20],
+        [0.0, 0.0, 0.0, 0.75, 0.95]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.4, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "pericarditic_chest_pain": {
+      "item_id": "pericarditic_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 1.2, 0.0, 0.0]], [[9.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pericardial_friction_rub": {
+      "item_id": "pericardial_friction_rub", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 1.1, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "ecg_diffuse_st_elevation": {
+      "item_id": "ecg_diffuse_st_elevation", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 1.0, 0.0, 0.0]], [[8.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pericardial_effusion": {
+      "item_id": "pericardial_effusion", "kind": "binary", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.0, 0.0, 0.0]], [[5.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "急性心膜炎症刺激 / Acute pericardial inflammatory trigger",
+      "z1": "心膜滲出・線維素性心膜炎負荷 / Fibrinous pericarditis burden (タンポナーデ圧迫なし)"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

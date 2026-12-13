@@ -1,0 +1,85 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "acute_exacerbation_of_copd",
+  "parent_group": "airway_disease",
+  "name_ja": "慢性閉塞性肺疾患急性増悪",
+  "name_en": "Acute exacerbation of COPD",
+  "differentials": [
+    "acute_asthma_exacerbation",
+    "bacterial_pneumonia",
+    "pulmonary_embolism",
+    "spontaneous_pneumothorax",
+    "ischemic_cardiomyopathy_decompensation",
+    "primary_lung_cancer"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 11, 29, 51, 52, 54, 55, 57],
+  "tau_z_h": [10.0, 36.0],
+  "etio_treatment_channels": [12, 6],
+  "onset_grid_h": [-168, -96, -48, -12],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.86, 0.0, -2.4, -2.0],
+        [0.16, 0.0, 0.86, 0.0, -2.4, -2.0],
+        [0.55, 0.45, 0.35, 0.0, -0.30, -0.35],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.35, 0.15, 0.0],
+        [0.0, 0.0, 0.0, 0.75, 0.35, 0.0],
+        [0.0, 0.0, 0.0, 0.35, 0.10, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.55, 0.25],
+        [0.0, 0.0, 0.0, 0.0, 0.40, 0.35],
+        [0.0, 0.0, 0.0, 0.45, 0.45, 0.55],
+        [0.0, 0.0, 0.0, 0.78, 0.25, 0.0],
+        [0.0, 0.0, 0.0, 0.10, 1.05, 0.0]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0, -0.95],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [4],
+    "film_w_gamma": [[0.10], [0.10], [0.15], [0.0], [0.0], [0.14]],
+    "film_w_beta": [[0.0], [0.0], [0.0], [0.0], [0.0], [0.0]]
+  },
+  "focal_heads": {
+    "pulmonary_emphysema_on_ct": {
+      "item_id": "pulmonary_emphysema_on_ct", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.5, 0.0, 0.0]], [[9.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "expiratory_wheezing": {
+      "item_id": "expiratory_wheezing", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 0.7, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "purulent_sputum": {
+      "item_id": "purulent_sputum", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[1.0, 0.5, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "decreased_breath_sounds": {
+      "item_id": "decreased_breath_sounds", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.2, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "accessory_muscle_use": {
+      "item_id": "accessory_muscle_use", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 0.7, 0.0, 0.0]], [[6.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "exertional_dyspnea": {
+      "item_id": "exertional_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.2, 0.0, 0.0]], [[7.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "急性気道炎症・気管支攣縮増悪負荷 / Acute airway inflammation and bronchospasm load",
+      "z1": "慢性肺気腫・不可逆的気流閉塞負荷 / Chronic emphysema and irreversible airflow obstruction burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

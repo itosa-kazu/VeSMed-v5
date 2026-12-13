@@ -1,0 +1,73 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "spontaneous_pneumothorax",
+  "parent_group": "pleural_disease",
+  "name_ja": "自然気胸",
+  "name_en": "Spontaneous pneumothorax",
+  "differentials": [
+    "tension_pneumothorax",
+    "pulmonary_embolism",
+    "acute_myocardial_infarction",
+    "acute_aortic_dissection",
+    "viral_pleuritis"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [33, 59],
+  "tau_z_h": [2.0, 6.0],
+  "etio_treatment_channels": [15, 1],
+  "onset_grid_h": [-48, -18, -4, -1],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.88, -0.04, -4.2, -1.0],
+        [0.14, 0.0, 0.88, -0.04, -4.2, -1.0],
+        [0.90, 0.10, 0.0, 0.0, -3.2, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.35, 0.72],
+        [0.0, 0.0, 0.0, 0.90, 0.40]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "pneumothorax_on_imaging": {
+      "item_id": "pneumothorax_on_imaging", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.5, 0.9, 0.0, 0.0]], [[9.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "sudden_onset_dyspnea": {
+      "item_id": "sudden_onset_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 0.5, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.6, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "hyperresonance_percussion": {
+      "item_id": "hyperresonance_percussion", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 0.8, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "decreased_breath_sounds": {
+      "item_id": "decreased_breath_sounds", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.1, 1.0, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "胸腔内空気流入負荷 / Intrapleural air leak load",
+      "z1": "単純肺虚脱負荷 / Simple lung collapse burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

@@ -1,0 +1,78 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "invasive_pulmonary_aspergillosis",
+  "parent_group": "pulmonary_infection",
+  "name_ja": "侵襲性肺アスペルギルス症",
+  "name_en": "Invasive pulmonary aspergillosis",
+  "differentials": [
+    "pneumocystis_pneumonia",
+    "bacterial_pneumonia",
+    "pulmonary_tuberculosis",
+    "lung_abscess",
+    "diffuse_alveolar_hemorrhage"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 8, 24, 34, 36, 62],
+  "tau_z_h": [18.0, 36.0],
+  "etio_treatment_channels": [13, 1],
+  "onset_grid_h": [-336, -168, -96, -36],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.18, 0.0, 0.86, 0.0, -3.2, 0.0],
+        [0.18, 0.0, 0.86, 0.0, -3.2, 0.0],
+        [0.92, 0.08, 0.0, 0.0, -0.20, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.65, 0.45],
+        [0.0, 0.0, 0.0, 0.58, 0.28],
+        [0.0, 0.0, 0.0, 0.25, 0.60],
+        [0.0, 0.0, 0.0, 0.20, 0.45],
+        [0.0, 0.0, 0.0, 0.15, 0.55],
+        [0.0, 0.0, 0.0, 0.20, 0.65],
+        [0.0, 0.0, 0.0, 0.15, 0.55]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [3, 4],
+    "film_w_gamma": [[0.32, 0.10], [0.32, 0.10], [0.22, 0.08], [0.0, 0.0], [0.0, 0.0]],
+    "film_w_beta": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+  },
+  "focal_heads": {
+    "serum_aspergillus_galactomannan": {
+      "item_id": "serum_aspergillus_galactomannan", "kind": "continuous", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "relu", "weights": [[[0.8, 0.5, 0.0, 0.0], [0.8, 0.5, 0.0, 0.0]], [[2.4, -0.9], [9.0, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "serum_beta_d_glucan": {
+      "item_id": "serum_beta_d_glucan", "kind": "continuous", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "relu", "weights": [[[0.7, 0.4, 0.0, 0.0], [0.7, 0.4, 0.0, 0.0]], [[2.8, -1.2], [7.5, -3.5]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pulmonary_nodule": {
+      "item_id": "pulmonary_nodule", "kind": "binary", "lag_h": 6.0, "half_life_h": 72.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.4, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "hemoptysis": {
+      "item_id": "hemoptysis", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.2, 0.0, 0.0]], [[6.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleuritic_chest_pain": {
+      "item_id": "pleuritic_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.2, 0.0, 0.0]], [[6.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "Aspergillus 糸状菌組織増殖負荷 / Invasive Aspergillus hyphal proliferation load",
+      "z1": "血管侵襲性出血性肺梗塞負荷 / Angioinvasive hemorrhagic pulmonary infarction burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

@@ -1,283 +1,97 @@
 {
   "schema_version": "v7_disease_block_v1",
   "disease_id": "pneumocystis_pneumonia",
-  "parent_group": "pneumonia",
+  "parent_group": "pulmonary_infection",
   "name_ja": "ニューモシスチス肺炎",
   "name_en": "Pneumocystis pneumonia",
   "differentials": [
-    "interstitial_pneumonia",
     "covid19_pneumonia",
-    "influenza_pneumonia",
+    "drug_induced_pneumonitis",
+    "ctd_interstitial_lung_disease",
+    "invasive_pulmonary_aspergillosis",
     "pulmonary_tuberculosis",
-    "legionella_pneumonia",
-    "bacterial_pneumonia",
-    "aspiration_pneumonia",
-    "acute_heart_failure",
-    "pulmonary_embolism"
+    "influenza_pneumonia"
   ],
   "read_global_slots": [],
-  "write_drive_slots": [
-    0,
-    2,
-    3,
-    9,
-    10,
-    11,
-    24
-  ],
-  "tau_z_h": [
-    24.0,
-    40.0
-  ],
-  "etio_treatment_channels": [
-    4,
-    6
-  ],
-  "onset_grid_h": [
-    -672,
-    -336,
-    -168,
-    -72
-  ],
+  "write_drive_slots": [0, 2, 3, 9, 10, 11, 24, 35, 45, 47],
+  "tau_z_h": [24.0, 40.0],
+  "etio_treatment_channels": [4, 6],
+  "onset_grid_h": [-672, -336, -168, -72],
   "core_net": {
     "activation": "relu",
     "weights": [
       [
-        [0.16, 0.0, 0.85, 0.0, -3.4, 0.1],
-        [0.16, 0.0, 0.85, 0.0, -3.4, 0.1],
+        [0.16, 0.0, 0.85, 0.0, -3.4, 0.10],
+        [0.16, 0.0, 0.85, 0.0, -3.4, 0.10],
         [0.92, 0.08, 0.0, 0.0, 0.0, -0.55],
         [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         [0.55, 0.45, 0.0, 0.0, 0.0, 0.0],
-        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0]
+        [0.50, 0.50, 0.0, 0.0, 0.0, 0.0]
       ],
       [
         [1.0, -0.35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6, -0.25],
-        [0.0, 0.0, 0.0, 0.45, 0.28, 0.0, 0.0, -0.2],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.60, -0.25],
+        [0.0, 0.0, 0.0, 0.45, 0.28, 0.0, 0.0, -0.20],
         [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.48, 0.0],
         [0.0, 0.0, 0.0, 0.08, 0.24, 0.38, 0.0, 0.0],
         [0.0, 0.0, 0.0, 0.0, 0.22, 0.25, 0.0, 0.0],
         [0.0, 0.0, 0.0, 0.25, 0.25, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.2, 0.85, 0.48, 0.0, 0.0]
+        [0.0, 0.0, 0.0, 0.15, 0.55, 0.25, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.15, 0.65, 0.35, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.15, 0.72, 0.45, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.75, 0.30, 0.0, 0.0, -0.20]
       ]
     ],
     "biases": [
       [0.0, -1.45, 0.0, 0.0, 0.0, -0.92, 0.0, -1.15],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     ],
-    "film_h_indices": [
-      0,
-      3,
-      4
-    ],
+    "film_h_indices": [0, 3, 4],
     "film_w_gamma": [
-      [0.08, 0.2, 0.08],
-      [0.08, 0.2, 0.08],
-      [0.05, 0.1, 0.08],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.12, 0.12],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0]
+      [0.08, 0.20, 0.08], [0.08, 0.20, 0.08], [0.05, 0.10, 0.08],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.12, 0.12],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     ],
     "film_w_beta": [
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0]
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     ]
   },
   "focal_heads": {
-    "absolute_lymphocyte_count": {
-      "item_id": "absolute_lymphocyte_count",
-      "kind": "continuous",
-      "lag_h": 0.0,
-      "half_life_h": 48.0,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [[0.65, 0.35, 0.0, 0.0], [0.65, 0.35, 0.0, 0.0]],
-          [[-1.45, 0.95], [6.0, -3.0]]
-        ],
-        "biases": [
-          [0.0, -1.05],
-          [0.0, -5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
     "cd4_t_cell_count": {
-      "item_id": "cd4_t_cell_count",
-      "kind": "continuous",
-      "lag_h": 0.0,
-      "half_life_h": 72.0,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [[0.7, 0.3, 0.0, 0.0], [0.7, 0.3, 0.0, 0.0]],
-          [[-780.0, 620.0], [8.0, -4.0]]
-        ],
-        "biases": [
-          [0.0, -1.0],
-          [0.0, -5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "cd4_t_cell_count", "kind": "continuous", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "relu", "weights": [[[0.7, 0.3, 0.0, 0.0], [0.7, 0.3, 0.0, 0.0]], [[-780.0, 620.0], [8.0, -4.0]]], "biases": [[0.0, -1.0], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "serum_beta_d_glucan": {
+      "item_id": "serum_beta_d_glucan", "kind": "continuous", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "relu", "weights": [[[0.8, 0.4, 0.0, 0.0], [0.8, 0.4, 0.0, 0.0]], [[3.6, -1.6], [8.5, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "ground_glass_opacity": {
-      "item_id": "ground_glass_opacity",
-      "kind": "binary",
-      "lag_h": 4.0,
-      "half_life_h": 36.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.35, 1.45, 0.0, 0.0]],
-          [[8.2]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "ground_glass_opacity", "kind": "binary", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.35, 1.45, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
-    "immunosuppression": {
-      "item_id": "immunosuppression",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 72.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[1.2, 0.6, 0.0, 0.0]],
-          [[8.0]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
-    "lymphocyte_fraction": {
-      "item_id": "lymphocyte_fraction",
-      "kind": "continuous",
-      "lag_h": 0.0,
-      "half_life_h": 48.0,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [[0.65, 0.35, 0.0, 0.0], [0.65, 0.35, 0.0, 0.0]],
-          [[-16.0, 9.5], [5.5, -2.8]]
-        ],
-        "biases": [
-          [0.0, -1.05],
-          [0.0, -5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+    "dry_cough": {
+      "item_id": "dry_cough", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.1, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "serum_ldh": {
-      "item_id": "serum_ldh",
-      "kind": "continuous",
-      "lag_h": 4.0,
-      "half_life_h": 36.0,
-      "net": {
-        "activation": "relu",
-        "weights": [
-          [[0.25, 0.75, 0.0, 0.0], [0.25, 0.75, 0.0, 0.0]],
-          [[0.55, -0.18], [6.0, -3.0]]
-        ],
-        "biases": [
-          [0.0, -1.15],
-          [0.0, -5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
-    },
-    "solid_organ_transplant": {
-      "item_id": "solid_organ_transplant",
-      "kind": "binary",
-      "lag_h": 0.0,
-      "half_life_h": 72.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[1.0, 0.5, 0.0, 0.0]],
-          [[3.6]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "serum_ldh", "kind": "continuous", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "relu", "weights": [[[0.25, 0.75, 0.0, 0.0], [0.25, 0.75, 0.0, 0.0]], [[0.65, -0.20], [6.5, -3.0]]], "biases": [[0.0, -1.15], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     },
     "weight_loss": {
-      "item_id": "weight_loss",
-      "kind": "binary",
-      "lag_h": 24.0,
-      "half_life_h": 72.0,
-      "net": {
-        "activation": "tanh",
-        "weights": [
-          [[0.4, 0.9, 0.0, 0.0]],
-          [[5.4]]
-        ],
-        "biases": [
-          [0.0],
-          [-5.0]
-        ],
-        "film_h_indices": [],
-        "film_w_gamma": null,
-        "film_w_beta": null
-      }
+      "item_id": "weight_loss", "kind": "binary", "lag_h": 24.0, "half_life_h": 72.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 0.9, 0.0, 0.0]], [[5.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
     }
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "肺胞内 Pneumocystis jirovecii 菌体増殖負荷 / Intra-alveolar Pneumocystis replication load (tau_z_h[0] = 24.0h; 亜急性進行・ST合剤に緩徐反応)",
-      "z1": "びまん性肺胞間質炎・サーファクタント障害負荷 / Diffuse alveolar-interstitial inflammation & surfactant dysfunction (tau_z_h[1] = 40.0h; 重症例ではステロイド併用で炎症軽減)"
-    },
-    "etio_treatment_channels": {
-      "a0_ch4": "抗ニューモシスチス薬（ST合剤等） / Anti-Pneumocystis therapy (z0 を抑制; β-ラクタム・マクロライド・抗ウイルス薬は無効)",
-      "a1_ch6": "副腎皮質ステロイド / Corticosteroids (肺胞炎症 z1 を抑制; 単独投与は菌体増殖 z0 を排除しない)"
-    },
-    "core_net_outputs": [
-      "0: z0_target",
-      "1: z1_target",
-      "2: du[0] il6_acute_phase (軽〜中等度 CRP; PCT・WBC は低〜正常)",
-      "3: du[2] hypothalamic_fever (低〜中等度発熱)",
-      "4: du[3] catabolic_macrophage (亜急性消耗・軽度低アルブミン)",
-      "5: du[9] vq_shunt_hypoxemia (聴診所見に比して著明な低酸素血症を補強)",
-      "6: du[10] respiratory_drive (進行性労作時〜安静時呼吸困難)",
-      "7: du[11] airway_pleural_irritation (乾性咳嗽)",
-      "8: du[24] interstitial_alveolar_damage (両側びまん性 GGO・LDH 著明上昇; リンパ球・CD4 低下は focal_heads で表現しウイルス性咽頭痛/筋肉痛の混入を防止)"
-    ]
+      "z0": "肺胞内 Pneumocystis jirovecii 菌体増殖負荷 / Intra-alveolar Pneumocystis replication load",
+      "z1": "びまん性肺胞上皮障害・間質炎負荷 / Diffuse alveolar-interstitial injury burden"
+    }
   },
-  "notes": {
-    "round_tag": "step5_differential_panel"
-  }
+  "notes": {"round_tag": "step6b_split_expansion"}
 }

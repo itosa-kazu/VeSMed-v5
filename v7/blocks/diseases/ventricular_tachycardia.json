@@ -1,0 +1,71 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "ventricular_tachycardia",
+  "parent_group": "cardiac_disease",
+  "name_ja": "心室頻拍",
+  "name_en": "Ventricular tachycardia",
+  "differentials": [
+    "acute_myocardial_infarction",
+    "paroxysmal_supraventricular_tachycardia",
+    "rapid_atrial_fibrillation",
+    "acute_myocarditis",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [26, 48, 50, 71],
+  "tau_z_h": [1.5, 4.0],
+  "etio_treatment_channels": [24, 22],
+  "onset_grid_h": [-12, -4, -2, -1],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.92, 0.0, -4.4, -0.60],
+        [0.16, 0.0, 0.92, 0.0, -4.4, -0.60],
+        [0.92, 0.08, 0.0, 0.0, -3.2, -0.40],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.35, 0.55],
+        [0.0, 0.0, 0.0, 0.25, 0.55],
+        [0.0, 0.0, 0.0, 0.65, 0.95],
+        [0.0, 0.0, 0.0, 1.45, 0.35]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "ecg_ventricular_tachycardia": {
+      "item_id": "ecg_ventricular_tachycardia", "kind": "binary", "lag_h": 0.0, "half_life_h": 6.0,
+      "net": {"activation": "tanh", "weights": [[[1.6, 0.9, 0.0, 0.0]], [[9.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "palpitations": {
+      "item_id": "palpitations", "kind": "binary", "lag_h": 0.0, "half_life_h": 6.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 0.6, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "true_syncope": {
+      "item_id": "true_syncope", "kind": "binary", "lag_h": 0.0, "half_life_h": 6.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.3, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "chest_pressure": {
+      "item_id": "chest_pressure", "kind": "binary", "lag_h": 0.0, "half_life_h": 6.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 0.8, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "心室性リエントリー頻拍活動 / Sustained ventricular tachycardia activity",
+      "z1": "心室非同期収縮による心拍出破綻負荷 / Hemodynamic collapse and low output burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

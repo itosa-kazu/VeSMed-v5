@@ -1,0 +1,77 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "acute_exacerbation_of_ipf",
+  "parent_group": "non_infectious_parenchymal",
+  "name_ja": "特発性肺線維症急性増悪",
+  "name_en": "Acute exacerbation of idiopathic pulmonary fibrosis",
+  "differentials": [
+    "idiopathic_pulmonary_fibrosis",
+    "covid19_pneumonia",
+    "pneumocystis_pneumonia",
+    "drug_induced_pneumonitis",
+    "bacterial_pneumonia",
+    "pulmonary_embolism"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 24, 29, 34, 35, 45, 46, 51],
+  "tau_z_h": [12.0, 28.0],
+  "etio_treatment_channels": [6, 18],
+  "onset_grid_h": [-240, -144, -72, -24],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.18, 0.0, 0.90, 0.0, -1.5, -1.2],
+        [0.18, 0.0, 0.90, 0.0, -1.5, -1.2],
+        [0.85, 0.15, 0.25, 0.0, -0.35, -0.25],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.72, 0.35],
+        [0.0, 0.0, 0.0, 0.35, 0.18],
+        [0.0, 0.0, 0.0, 0.55, 0.45],
+        [0.0, 0.0, 0.0, 0.45, 0.20],
+        [0.0, 0.0, 0.0, 0.50, 0.72],
+        [0.0, 0.0, 0.0, 0.45, 0.75],
+        [0.0, 0.0, 0.0, 0.85, 0.65],
+        [0.0, 0.0, 0.0, 0.20, 1.05],
+        [0.0, 0.0, 0.0, 0.15, 0.55]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [4],
+    "film_w_gamma": [[0.10], [0.10], [0.12], [0.0], [0.0]],
+    "film_w_beta": [[0.0], [0.0], [0.0], [0.0], [0.0]]
+  },
+  "focal_heads": {
+    "honeycombing_on_ct": {
+      "item_id": "honeycombing_on_ct", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.5, 0.0, 0.0]], [[9.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "ground_glass_opacity": {
+      "item_id": "ground_glass_opacity", "kind": "binary", "lag_h": 2.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.7, 0.0, 0.0]], [[8.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "fine_crackles": {
+      "item_id": "fine_crackles", "kind": "binary", "lag_h": 0.0, "half_life_h": 72.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.4, 0.0, 0.0]], [[9.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "digital_clubbing": {
+      "item_id": "digital_clubbing", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.2, 1.3, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "急性びまん性肺胞障害重畳負荷 / Acute superimposed diffuse alveolar damage load",
+      "z1": "基盤UIP線維化・蜂巣肺負荷 / Underlying chronic UIP fibrosis burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

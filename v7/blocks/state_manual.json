@@ -1,6 +1,6 @@
 {
   "schema_version": "v7_state_manual_v1",
-  "state_dim": 29,
+  "state_dim": 79,
   "dt_h": 2.0,
   "max_lag_h": 48.0,
   "h_dim": 8,
@@ -8,14 +8,14 @@
   "slots": [
     {
       "slot_id": 0,
-      "hint": "il6_acute_phase: 全身IL-6・急性期炎症 / Systemic IL-6 & acute-phase inflammation (0=正常, 1=CRP~100, 2=CRP~280)",
+      "hint": "il6_acute_phase: 全身IL-6急性期反応 / Systemic IL-6 acute-phase response (0=正常, 1=CRP~100, 2=CRP~280)",
       "added_on": "2026-12-13",
       "default_tau_h": 3.0,
       "deprecated": false
     },
     {
       "slot_id": 1,
-      "hint": "bacterial_pamp_neutrophil: 細菌性PAMPs・好中球動員 / Bacterial PAMP & neutrophil mobilization (0=正常, 1=WBC~15k/PCT~1.6, 2=WBC~23k/PCT~15)",
+      "hint": "bacterial_pamp_response: 細菌性PAMP応答 / Bacterial PAMP response (0=正常, 1=PCT~1.6, 2=PCT~15)",
       "added_on": "2026-12-13",
       "default_tau_h": 4.0,
       "deprecated": false
@@ -29,84 +29,84 @@
     },
     {
       "slot_id": 3,
-      "hint": "catabolic_macrophage: 異化・マクロファージ活性化 / Catabolic & macrophage activation (0=正常, 1=Alb~3.4/Fer~520, 2=Alb~2.7/Fer~2100)",
+      "hint": "systemic_catabolism: 全身異化亢進 / Systemic catabolism (0=正常, 1=Alb~3.4, 2=Alb~2.6)",
       "added_on": "2026-12-13",
       "default_tau_h": 24.0,
       "deprecated": false
     },
     {
       "slot_id": 4,
-      "hint": "vasodilation_leak: 全身血管拡張・透過性亢進 / Systemic vasodilation & capillary leak (0=SBP120, 1=SBP98, 2=SBP74)",
+      "hint": "systemic_vasodilation: 全身血管拡張 / Systemic vasodilation (0=SVR正常/SBP120, 1=SBP96, 2=SBP72)",
       "added_on": "2026-12-13",
       "default_tau_h": 4.0,
       "deprecated": false
     },
     {
       "slot_id": 5,
-      "hint": "hypovolemia: 有効循環血漿量不足 / Intravascular volume depletion (0=正常, 1=中等度脱水, 2=高度循環虚脱)",
+      "hint": "hypovolemia: 有効循環血液量不足 / Intravascular volume depletion (0=正常, 1=中等度脱水, 2=高度循環虚脱)",
       "added_on": "2026-12-13",
       "default_tau_h": 6.0,
       "deprecated": false
     },
     {
       "slot_id": 6,
-      "hint": "tissue_hypoperfusion: 組織低灌流・嫌気代謝 / Tissue hypoperfusion & anaerobic lactate (0=Lac1.25, 1=Lac3.4, 2=Lac7.1)",
+      "hint": "tissue_hypoperfusion: 組織低灌流 / Tissue hypoperfusion (0=灌流正常, 1=末梢冷感・乏尿, 2=循環虚脱・臓器虚血)",
       "added_on": "2026-12-13",
       "default_tau_h": 4.0,
       "deprecated": false
     },
     {
       "slot_id": 7,
-      "hint": "sympathetic_drive: 交感神経頻脈ドライブ / Sympathetic chronotropic drive (0=HR75, 1=HR105, 2=HR133)",
+      "hint": "sympathetic_activation: 交感神経緊張 / Sympathetic activation (0=HR75, 1=HR105, 2=HR133)",
       "added_on": "2026-12-13",
       "default_tau_h": 3.0,
       "deprecated": false
     },
     {
       "slot_id": 8,
-      "hint": "alveolar_consolidation: 肺胞炎症・実変 / Alveolar inflammation & consolidation (0=無, 1=大葉・区域浸潤, 2=広範両側浸潤)",
+      "hint": "alveolar_exudative_inflammation: 肺胞滲出性炎症 / Alveolar exudative inflammation (0=無, 1=区域滲出, 2=広範両側滲出)",
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
     },
     {
       "slot_id": 9,
-      "hint": "vq_shunt_hypoxemia: 換気血流不均等・シャント / V/Q mismatch & intrapulmonary shunt (0=SpO2 97.5, 1=SpO2 90/PF270, 2=SpO2 82/PF140)",
+      "hint": "vq_mismatch: 換気血流不均等 / Ventilation-perfusion mismatch (0=SpO2 97.5, 1=SpO2 91, 2=SpO2 84; 酸素反応良好)",
       "added_on": "2026-12-13",
       "default_tau_h": 6.0,
       "deprecated": false
     },
     {
       "slot_id": 10,
-      "hint": "respiratory_drive: 呼吸ドライブ・頻呼吸 / Ventilatory drive & tachypnea (0=RR16, 1=RR25, 2=RR35)",
+      "hint": "central_ventilatory_drive: 中枢性呼吸ドライブ / Central ventilatory drive (0=RR16, 1=RR25, 2=RR35)",
       "added_on": "2026-12-13",
       "default_tau_h": 4.0,
       "deprecated": false
     },
     {
       "slot_id": 11,
-      "hint": "airway_pleural_irritation: 気道・胸膜刺激 / Airway & pleural irritation (0=無, 1=咳嗽・喀痰, 2=高度咳嗽・胸膜痛・胸水)",
+      "hint": "airway_mucosal_inflammation: 気道粘膜炎症 / Airway mucosal inflammation (0=無, 1=咳嗽・喀痰, 2=高度咳嗽・多量分泌)",
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
     },
     {
       "slot_id": 12,
-      "hint": "hepatocellular_injury: 肝細胞壊死・逸脱 / Hepatocellular injury (0=AST/ALT20, 1=AST/ALT~170, 2=AST/ALT~850)",
+      "hint": "hepatocellular_necrosis: 肝細胞壊死 / Hepatocellular necrosis (0=AST/ALT20, 1=AST/ALT~170, 2=AST/ALT~850)",
       "added_on": "2026-12-13",
       "default_tau_h": 10.0,
       "deprecated": false
     },
     {
       "slot_id": 13,
-      "hint": "biliary_cholestasis: 胆道内圧上昇・胆汁うっ滞 / Biliary obstruction & cholestasis (0=正常, 1=Bil3.8/ALP340, 2=Bil10/ALP840)",
+      "hint": "mechanical_biliary_obstruction: 機械的胆道閉塞 / Mechanical biliary obstruction (0=無, 1=胆管拡張, 2=高度閉塞)",
       "added_on": "2026-12-13",
       "default_tau_h": 12.0,
       "deprecated": false
     },
     {
       "slot_id": 14,
-      "hint": "biliary_sepsis_translocation: 胆道局所炎症・菌血症移行 / Biliary wall inflammation & bacterial translocation (0=無, 1=RUQ痛・胆管炎, 2=化膿性胆管炎)",
+      "hint": "local_biliary_inflammation: 胆道局所炎症 / Local biliary inflammation (0=無, 1=右季肋部痛, 2=高度胆管壁炎症)",
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
@@ -120,93 +120,443 @@
     },
     {
       "slot_id": 16,
-      "hint": "aki_gfr_loss: 急性腎障害・GFR低下 / Acute kidney injury & GFR loss (0=Cr0.9, 1=Cr1.9, 2=Cr3.7)",
+      "hint": "gfr_reduction: 糸球体濾過量低下 / Glomerular filtration reduction (0=Cr0.9, 1=Cr1.9, 2=Cr3.7)",
       "added_on": "2026-12-13",
       "default_tau_h": 10.0,
       "deprecated": false
     },
     {
       "slot_id": 17,
-      "hint": "urinary_tract_inflammation: 腎実質・尿路炎症 / Renal & urinary tract inflammation (0=無, 1=急性腎盂腎炎, 2=重症尿路感染)",
+      "hint": "lower_urinary_tract_inflammation: 下部尿路粘膜炎症 / Lower urinary tract inflammation (0=無, 1=排尿時痛・膿尿, 2=高度膀胱炎)",
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
     },
     {
       "slot_id": 18,
-      "hint": "siadh_hyponatremia: SIADH・低ナトリウム血症ドライブ / SIADH & hyponatremia drive (0=Na140, 1=Na130, 2=Na120)",
+      "hint": "inappropriate_adh_secretion: ADH不適切分泌 / Inappropriate ADH secretion (0=無, 1=中等度SIADH, 2=高度SIADH)",
       "added_on": "2026-12-13",
       "default_tau_h": 12.0,
       "deprecated": false
     },
     {
       "slot_id": 19,
-      "hint": "metabolic_acidosis: 代謝性アシドーシス負荷 / Metabolic acidosis load (0=pH7.40/HCO3 25.5, 1=pH7.31/HCO3 18, 2=pH7.18/HCO3 11)",
+      "hint": "organic_acid_accumulation: 有機酸蓄積 / Organic acid accumulation (0=正常, 1=AG上昇・HCO3~18, 2=高度HAGMA・HCO3~11)",
       "added_on": "2026-12-13",
       "default_tau_h": 6.0,
       "deprecated": false
     },
     {
       "slot_id": 20,
-      "hint": "dic_platelet_consumption: 凝固活性化・血小板消費 / Coagulopathy & platelet consumption (0=Plt250k, 1=Plt130k, 2=Plt55k)",
+      "hint": "intravascular_coagulation_activation: 血管内凝固活性化 / Intravascular coagulation activation (0=D-dimer正常, 1=中等度上昇, 2=著明上昇)",
       "added_on": "2026-12-13",
       "default_tau_h": 12.0,
       "deprecated": false
     },
     {
       "slot_id": 21,
-      "hint": "encephalopathy_delirium: 敗血症性脳症・意識障害 / Encephalopathy & delirium (0=GCS15, 1=GCS13/錯乱, 2=GCS9/昏睡)",
+      "hint": "acute_diffuse_encephalopathy: 急性びまん性脳機能障害 / Acute diffuse encephalopathy (0=GCS15, 1=GCS13, 2=GCS9)",
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
     },
     {
       "slot_id": 22,
-      "hint": "gi_myocyte_injury: 消化管・筋組織障害 / GI & myocyte injury (0=無, 1=下痢・軽度CK上昇, 2=高度下痢・横紋筋融解)",
+      "hint": "gi_mucosal_injury: 消化管粘膜障害 / Gastrointestinal mucosal injury (0=無, 1=水様性下痢, 2=高度腸炎)",
       "added_on": "2026-12-13",
       "default_tau_h": 10.0,
       "deprecated": false
     },
     {
       "slot_id": 23,
-      "hint": "bacteremia_load: 菌血症・血行性播種負荷 / Bacteremia & bloodstream load (0=陰性, 1=中等度菌血症, 2=高負荷菌血症)",
+      "hint": "bacteremia_load: 菌血症負荷 / Bacteremia load (0=陰性, 1=中等度菌血症, 2=高負荷菌血症)",
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
     },
     {
       "slot_id": 24,
-      "hint": "interstitial_alveolar_damage: 肺間質・びまん性肺胞上皮障害 / Diffuse interstitial & alveolar epithelial injury (0=無, 1=びまん性GGO・LDH~360, 2=びまん性DAD/ARDS・LDH~550)",
+      "hint": "pulmonary_interstitial_inflammation: 肺間質炎症 / Pulmonary interstitial inflammation (0=無, 1=可逆性間質浸潤, 2=広範間質炎)",
       "added_on": "2026-12-13",
       "default_tau_h": 16.0,
       "deprecated": false
     },
     {
       "slot_id": 25,
-      "hint": "viral_interferon_lymphopenia: ウイルス性IFN応答・リンパ球減少 / Viral interferon & lymphocyte depletion axis (0=正常, 1=Ly~1.0k/筋肉痛・咽頭痛, 2=Ly~0.5k/高度ウイルス性全身反応)",
+      "hint": "type1_interferon_response: I型インターフェロン応答 / Type I interferon response (0=無, 1=筋肉痛・頭痛, 2=高度ウイルス全身応答)",
       "added_on": "2026-12-13",
       "default_tau_h": 12.0,
       "deprecated": false
     },
     {
       "slot_id": 26,
-      "hint": "lv_congestion_pulmonary_edema: 左心不全・肺静脈うっ血・心原性肺水腫 / Left heart failure, pulmonary venous congestion & cardiogenic pulmonary edema (0=無, 1=BNP~600/肺水腫・胸水, 2=BNP~2500/高度肺水腫・心原性ショック)",
+      "hint": "lv_systolic_dysfunction: 左室収縮機能低下 / Left ventricular systolic dysfunction (0=LVEF62%, 1=LVEF42%, 2=LVEF25%)",
       "added_on": "2026-12-13",
-      "default_tau_h": 6.0,
+      "default_tau_h": 8.0,
       "deprecated": false
     },
     {
       "slot_id": 27,
-      "hint": "pulmonary_vascular_rv_strain: 肺血管閉塞・肺高血圧・右室負荷 / Pulmonary vascular obstruction, pulmonary hypertension & RV strain (0=無, 1=D-dimer~3.5/右室負荷・頻脈, 2=広範PE・閉塞性ショック・右心不全)",
+      "hint": "pulmonary_arterial_thrombosis: 肺動脈血栓閉塞 / Pulmonary arterial thrombosis (0=無, 1=亜広範塞栓, 2=広範中枢塞栓)",
       "added_on": "2026-12-13",
       "default_tau_h": 8.0,
       "deprecated": false
     },
     {
       "slot_id": 28,
-      "hint": "chronic_granulomatous_wasting: 慢性肉芽腫性炎症・消耗 / Chronic granulomatous inflammation & constitutional wasting (0=無, 1=ESR~65/盗汗・体重減少・軽度貧血, 2=高度消耗・広範空洞・Hb~10)",
+      "hint": "chronic_granulomatous_inflammation: 慢性肉芽腫性炎症 / Chronic granulomatous inflammation (0=無, 1=局所肉芽腫, 2=広範空洞・壊死性肉芽腫)",
       "added_on": "2026-12-13",
       "default_tau_h": 48.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 29,
+      "hint": "bone_marrow_neutrophil_mobilization: 骨髄好中球動員 / Bone marrow neutrophil mobilization (0=WBC7k, 1=WBC15k, 2=WBC23k)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 30,
+      "hint": "macrophage_activation: マクロファージ活性化 / Macrophage activation (0=Fer120, 1=Fer600, 2=Fer2400)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 18.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 31,
+      "hint": "capillary_hyperpermeability: 毛細血管透過性亢進 / Capillary hyperpermeability (0=無, 1=中等度漏出, 2=高度全身漏出)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 32,
+      "hint": "anaerobic_glycolysis: 嫌気性解糖亢進 / Anaerobic glycolysis (0=Lac1.2, 1=Lac3.4, 2=Lac7.2)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 33,
+      "hint": "alveolar_collapse: 肺胞虚脱 / Alveolar collapse (0=無, 1=葉性無気肺, 2=片肺完全虚脱)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 34,
+      "hint": "intrapulmonary_shunt: 肺内シャント / Intrapulmonary shunt (0=無, 1=PF~220, 2=PF~100; 酸素抵抗性)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 35,
+      "hint": "alveolar_capillary_diffusion_impairment: 肺胞毛細血管拡散障害 / Alveolar-capillary diffusion impairment (0=無, 1=労作時低下, 2=安静時高度低下)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 36,
+      "hint": "pleural_inflammation: 胸膜炎症 / Pleural inflammation (0=無, 1=胸膜痛・滲出胸水, 2=高度胸膜炎)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 37,
+      "hint": "intrahepatic_cholestasis: 肝内胆汁排泄障害 / Intrahepatic cholestasis (0=正常, 1=Bil3.8/ALP340, 2=Bil10/ALP840)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 38,
+      "hint": "cholangiovenous_translocation: 胆道静脈逆流 / Cholangiovenous translocation (0=無, 1=中等度逆流, 2=高度敗血症性逆流)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 39,
+      "hint": "acute_renal_tubular_injury: 急性尿細管障害 / Acute renal tubular injury (0=無, 1=尿細管壊死・病的円柱, 2=高度ATN)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 18.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 40,
+      "hint": "renal_parenchymal_inflammation: 腎実質炎症 / Renal parenchymal inflammation (0=無, 1=急性腎盂腎炎, 2=重症腎実質感染)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 41,
+      "hint": "free_water_retention: 自由水貯留 / Free water retention (0=Na140, 1=Na130, 2=Na120)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 42,
+      "hint": "bicarbonate_loss: 重炭酸喪失 / Bicarbonate loss (0=正常, 1=高Cl性アシドーシスHCO3~18, 2=高度NAGMA)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 43,
+      "hint": "microvascular_platelet_consumption: 微小循環血小板消費 / Microvascular platelet consumption (0=Plt250k, 1=Plt130k, 2=Plt55k)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 44,
+      "hint": "skeletal_myocyte_injury: 骨格筋障害 / Skeletal myocyte injury (0=CK正常, 1=筋炎CK~600, 2=横紋筋融解CK~5000)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 10.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 45,
+      "hint": "diffuse_alveolar_epithelial_injury: びまん性肺胞上皮障害 / Diffuse alveolar epithelial injury (0=無, 1=ALI/LDH~400, 2=重症DAD/LDH~700)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 46,
+      "hint": "pulmonary_interstitial_fibrosis: 肺間質線維化 / Pulmonary interstitial fibrosis (0=無, 1=網状影・捻髪音, 2=広範蜂巣肺)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 72.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 47,
+      "hint": "lymphocyte_depletion: リンパ球減少 / Lymphocyte depletion (0=Ly2.0k, 1=Ly0.9k, 2=Ly0.3k)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 48,
+      "hint": "pulmonary_venous_congestion: 肺静脈うっ血 / Pulmonary venous congestion (0=無, 1=起座呼吸・BNP~600, 2=高度肺水腫・BNP~2500)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 49,
+      "hint": "systemic_venous_congestion: 体静脈うっ血 / Systemic venous congestion (0=無, 1=JVD・下腿浮腫, 2=高度全身浮腫・うっ血肝)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 10.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 50,
+      "hint": "low_cardiac_output: 心拍出量低下 / Low cardiac output (0=正常, 1=四肢冷感・軽度低下, 2=心原性または閉塞性ショック)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 51,
+      "hint": "pulmonary_hypertension: 肺動脈圧上昇 / Pulmonary hypertension (0=正常, 1=TRPG~45, 2=高度肺高血圧TRPG~75)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 10.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 52,
+      "hint": "rv_pressure_overload: 右室圧負荷 / Right ventricular pressure overload (0=無, 1=右室拡大・ストレイン, 2=右室不全・中隔圧排)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 53,
+      "hint": "chronic_constitutional_wasting: 慢性消耗状態 / Chronic constitutional wasting (0=無, 1=体重減少・ESR~60, 2=高度悪液質)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 48.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 54,
+      "hint": "alveolar_hypoventilation: 肺胞低換気 / Alveolar hypoventilation (0=PaCO2 40, 1=PaCO2 55, 2=PaCO2 75・CO2ナルコーシス)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 55,
+      "hint": "bronchoconstriction: 気管支平滑筋収縮 / Bronchoconstriction (0=無, 1=呼気性喘鳴・PEF低下, 2=高度気道閉塞・サイレントチェスト)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 3.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 56,
+      "hint": "eosinophilic_airway_inflammation: 好酸球性気道炎症 / Eosinophilic airway inflammation (0=無, 1=好酸球増多・気道過敏, 2=高度好酸球性炎症)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 57,
+      "hint": "pulmonary_emphysema: 肺気腫性破壊 / Pulmonary emphysema (0=無, 1=中等度気腫・1秒率低下, 2=高度過膨張・樽状胸郭)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 72.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 58,
+      "hint": "upper_airway_obstruction: 上気道閉塞 / Upper airway obstruction (0=無, 1=吸気性喘鳴・嗄声, 2=切迫窒息)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 2.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 59,
+      "hint": "intrapleural_air_accumulation: 胸腔内空気貯留 / Intrapleural air accumulation (0=無, 1=中等度肺虚脱, 2=高度虚脱)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 60,
+      "hint": "tension_intrapleural_pressure: 胸腔内陽圧圧迫 / Tension intrapleural pressure (0=無, 1=縦隔偏位開始, 2=高度陽圧・閉塞性ショック)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 2.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 61,
+      "hint": "intrapleural_purulent_collection: 胸腔内膿性貯留 / Intrapleural purulent collection (0=無, 1=胸水pH低下・被包化, 2=高度膿胸)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 24.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 62,
+      "hint": "alveolar_hemorrhage: 肺胞出血 / Alveolar hemorrhage (0=無, 1=喀血・びまん性陰影, 2=大量肺胞出血)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 63,
+      "hint": "neoplastic_mass_effect: 腫瘍性占拠圧迫 / Neoplastic mass effect (0=無, 1=肺腫瘤・気道狭窄, 2=広範浸潤・中枢閉塞)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 72.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 64,
+      "hint": "pulmonary_lymphatic_obstruction: 肺間質リンパ管閉塞 / Pulmonary lymphatic obstruction (0=無, 1=小葉間隔壁肥厚, 2=広範癌性リンパ管症)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 36.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 65,
+      "hint": "acute_myocardial_necrosis: 急性心筋虚血壊死 / Acute myocardial necrosis (0=正常, 1=トロポニン著増・壁運動異常, 2=広範貫壁性梗塞)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 66,
+      "hint": "myocardial_inflammation: 心筋炎症 / Myocardial inflammation (0=無, 1=急性心筋炎, 2=劇症型心筋炎)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 16.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 67,
+      "hint": "lv_diastolic_dysfunction: 左室拡張障害 / Left ventricular diastolic dysfunction (0=正常, 1=充満圧上昇, 2=高度拡張不全)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 68,
+      "hint": "acute_systemic_afterload_surge: 体血管抵抗急上昇 / Acute systemic afterload surge (0=SBP125, 1=SBP185, 2=SBP225)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 3.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 69,
+      "hint": "valvular_regurgitant_overload: 弁膜逆流容量負荷 / Valvular regurgitant overload (0=無, 1=中等度逆流, 2=急性重症逆流)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 70,
+      "hint": "lv_outflow_obstruction: 左室流出路閉塞 / Left ventricular outflow obstruction (0=無, 1=中等度狭窄, 2=高度大動脈弁狭窄)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 24.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 71,
+      "hint": "tachyarrhythmia: 頻脈性不整脈 / Tachyarrhythmia (0=洞調律, 1=HR~145不整脈, 2=HR~180血行動態破綻)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 2.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 72,
+      "hint": "severe_bradyarrhythmia: 高度徐脈 / Severe bradyarrhythmia (0=洞調律, 1=HR~42, 2=HR~30・アダムスストークス)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 2.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 73,
+      "hint": "elevated_intrapericardial_pressure: 心膜腔内圧上昇 / Elevated intrapericardial pressure (0=無, 1=奇脈・右室虚脱, 2=高度心タンポナーデ)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 4.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 74,
+      "hint": "pericardial_inflammation: 心膜炎症 / Pericardial inflammation (0=無, 1=心膜性胸痛・摩擦音, 2=高度急性心膜炎)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 75,
+      "hint": "reduced_hemoglobin_oxygen_transport: 赤血球酸素運搬能低下 / Reduced hemoglobin oxygen transport (0=Hb14, 1=Hb9.5, 2=Hb6.0)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 12.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 76,
+      "hint": "accelerated_ketogenesis: ケトン体産生亢進 / Accelerated ketogenesis (0=無, 1=ケトン陽性・血糖350, 2=高度DKA)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 6.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 77,
+      "hint": "neuromuscular_ventilatory_failure: 神経筋呼吸ポンプ不全 / Neuromuscular ventilatory failure (0=無, 1=肺活量低下・筋力低下, 2=呼吸筋麻痺)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 8.0,
+      "deprecated": false
+    },
+    {
+      "slot_id": 78,
+      "hint": "psychogenic_hyperventilation: 心因性過換気 / Psychogenic hyperventilation (0=無, 1=過換気発作・PaCO2~26, 2=高度テタニー発作)",
+      "added_on": "2026-12-14",
+      "default_tau_h": 2.0,
       "deprecated": false
     }
   ],
@@ -254,19 +604,19 @@
     },
     {
       "h_idx": 1,
-      "meaning": "肝硬変・急性期蛋白産生低下 / Cirrhosis hepatic reserve loss"
+      "meaning": "肝硬変予備能低下 / Cirrhosis hepatic reserve loss"
     },
     {
       "h_idx": 2,
-      "meaning": "慢性腎臓病・腎排泄予備能低下 / CKD renal reserve loss"
+      "meaning": "慢性腎臓病予備能低下 / CKD renal reserve loss"
     },
     {
       "h_idx": 3,
-      "meaning": "顆粒球減少・骨髄予備能低下 / Neutropenia & marrow suppression"
+      "meaning": "骨髄予備能低下 / Marrow suppression"
     },
     {
       "h_idx": 4,
-      "meaning": "高齢虚弱・脳症/AKI脆弱性 / Geriatric frailty & encephalopathy susceptibility"
+      "meaning": "高齢虚弱脆弱性 / Geriatric frailty susceptibility"
     },
     {
       "h_idx": 5,
@@ -278,7 +628,7 @@
     },
     {
       "h_idx": 7,
-      "meaning": "低Na・体液貯留脆弱性 / Hyponatremia & fluid vulnerability"
+      "meaning": "体液貯留脆弱性 / Fluid retention vulnerability"
     }
   ],
   "treatments": [
@@ -287,1458 +637,355 @@
       "waveform": "step",
       "target": "etio",
       "channel_idx": 0,
-      "effect": "β-ラクタム系抗菌薬：定型細菌病灶 z0 を抑制 / Beta-lactam antimicrobial"
+      "effect": "β-ラクタム系抗菌薬 / Beta-lactam antimicrobial"
     },
     {
       "id": "start_atypical_coverage",
       "waveform": "step",
       "target": "etio",
       "channel_idx": 2,
-      "effect": "非定型抗菌薬（マクロライド/キノロン）：細胞内病原体病灶 z0 を抑制 / Atypical antimicrobial"
+      "effect": "非定型抗菌薬（マクロライド・キノロン・テトラサイクリン） / Atypical antimicrobial"
     },
     {
       "id": "start_antibiotics",
       "waveform": "step",
       "target": "etio",
-      "channel_idx": [
-        0,
-        2
-      ],
-      "effect": "広域経験的抗菌薬：etio ch 0 & 2 同時作動 / Broad empiric antimicrobials"
+      "channel_idx": [0, 2],
+      "effect": "広域経験的抗菌薬 / Broad empiric antimicrobials"
     },
     {
       "id": "ercp_biliary_drainage / source_control_drainage",
       "waveform": "step (+36h readout ch 1 pulse for ERCP)",
       "target": "etio",
       "channel_idx": 1,
-      "effect": "胆道ドレナージ・ソースコントロール：閉塞/膿瘍 z1 と z0 を解除 / Source control drainage"
+      "effect": "胆道ドレナージ・膿瘍ドレナージ / Source control drainage"
     },
     {
       "id": "start_corticosteroids",
-      "action_ids": [
-        "start_corticosteroids"
-      ],
+      "action_ids": ["start_corticosteroids"],
       "channels": [
-        {
-          "target": "phys",
-          "channel_idx": 0,
-          "waveform": "step"
-        },
-        {
-          "target": "readout",
-          "channel_idx": 0,
-          "waveform": "step"
-        },
-        {
-          "target": "etio",
-          "channel_idx": 6,
-          "waveform": "step"
-        }
+        {"target": "phys", "channel_idx": 0, "waveform": "step"},
+        {"target": "readout", "channel_idx": 0, "waveform": "step"},
+        {"target": "etio", "channel_idx": 6, "waveform": "step"}
       ],
-      "effect": "副腎皮質ステロイド：全身炎症・発熱・間質性肺炎・COVID-19過炎症相・重症PCP炎症を抑制し WBC・血糖を軽度上昇 / Corticosteroids"
+      "effect": "副腎皮質ステロイド / Corticosteroids"
     },
     {
       "id": "iv_fluid_resuscitation",
       "waveform": "pulse (36-48h)",
       "target": "phys",
       "channel_idx": 1,
-      "effect": "輸液蘇生：有効循環血漿量不足 (slot 5) を是正し灌流・乳酸・腎血流を改善 / IV fluids"
+      "effect": "輸液蘇生 / IV fluid resuscitation"
     },
     {
       "id": "start_vasopressors",
       "waveform": "step",
-      "target": [
-        "phys",
-        "readout"
-      ],
-      "channel_idx": [
-        2,
-        3
-      ],
-      "effect": "昇圧薬（ノルアドレナリン）：SBP/MAP を直接挙上、乳酸・病灶は消去しない / Vasopressors"
+      "target": ["phys", "readout"],
+      "channel_idx": [2, 3],
+      "effect": "昇圧薬 / Vasopressors"
     },
     {
       "id": "start_tocilizumab",
       "waveform": "step",
-      "target": [
-        "phys",
-        "readout"
-      ],
-      "channel_idx": [
-        3,
-        2
-      ],
-      "effect": "トシリズマブ（抗IL-6R）：CRP 産生と発熱を強力抑制、病灶・PCT・WBC は持続 / Tocilizumab"
+      "target": ["phys", "readout"],
+      "channel_idx": [3, 2],
+      "effect": "トシリズマブ / Tocilizumab"
     },
     {
       "id": "stop_suspected_drug",
-      "action_ids": [
-        "stop_suspected_drug"
-      ],
+      "action_ids": ["stop_suspected_drug", "antigen_avoidance"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 3,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 3, "waveform": "step"}
       ],
-      "effect": "被疑薬中止：薬剤性間質性肺炎などの誘因トリガー z0 を緩和 / Discontinue suspected offending drug"
+      "effect": "被疑薬中止・抗原回避 / Discontinue suspected offending drug or antigen"
     },
     {
       "id": "start_anti_pneumocystis_therapy",
-      "action_ids": [
-        "start_anti_pneumocystis_therapy"
-      ],
+      "action_ids": ["start_anti_pneumocystis_therapy"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 4,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 4, "waveform": "step"}
       ],
-      "effect": "抗ニューモシスチス薬（ST合剤等）：ニューモシスチス肺炎病灶 z0 を抑制 / Anti-Pneumocystis therapy (TMP-SMX)"
+      "effect": "抗ニューモシスチス薬 / Anti-Pneumocystis therapy"
     },
     {
       "id": "start_antivirals",
-      "action_ids": [
-        "start_antivirals"
-      ],
+      "action_ids": ["start_antivirals"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 5,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 5, "waveform": "step"}
       ],
-      "effect": "抗ウイルス薬（オセルタミビル/レムデシビル等）：インフルエンザ・COVID-19 ウイルス複製 z0 を抑制 / Antiviral therapy"
+      "effect": "抗ウイルス薬 / Antiviral therapy"
     },
     {
       "id": "start_antituberculosis_therapy",
-      "action_ids": [
-        "start_antituberculosis_therapy",
-        "start_anti_tb_therapy"
-      ],
+      "action_ids": ["start_antituberculosis_therapy", "start_anti_tb_therapy"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 7,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 7, "waveform": "step"}
       ],
-      "effect": "抗結核薬（HRZE多剤併用）：肺結核の結核菌増殖 z0 を緩徐に抑制 / Antituberculosis therapy (HRZE)"
+      "effect": "抗結核薬 / Antituberculosis therapy"
     },
     {
       "id": "start_diuretics",
-      "action_ids": [
-        "start_diuretics",
-        "iv_diuretics",
-        "start_loop_diuretics"
-      ],
+      "action_ids": ["start_diuretics", "iv_diuretics", "start_loop_diuretics"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 8,
-          "waveform": "step"
-        },
-        {
-          "target": "phys",
-          "channel_idx": 4,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 8, "waveform": "step"},
+        {"target": "phys", "channel_idx": 4, "waveform": "step"}
       ],
-      "effect": "利尿薬（フロセミド等）：左心うっ血・心原性肺水腫 (slot 26) および心不全うっ血病灶を速やかに軽減 / Loop diuretics"
+      "effect": "ループ利尿薬 / Loop diuretics"
     },
     {
       "id": "start_vasodilators",
-      "action_ids": [
-        "start_vasodilators",
-        "start_nitrates",
-        "start_heart_failure_therapy"
-      ],
+      "action_ids": ["start_vasodilators", "start_nitrates", "start_heart_failure_therapy", "iv_antihypertensives"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 9,
-          "waveform": "step"
-        },
-        {
-          "target": "phys",
-          "channel_idx": 5,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 9, "waveform": "step"},
+        {"target": "phys", "channel_idx": 5, "waveform": "step"}
       ],
-      "effect": "血管拡張薬・心不全減負荷療法（硝酸薬等）：前負荷・後負荷軽減により心原性肺水腫を緩和 / Vasodilators & acute heart failure unloading"
+      "effect": "血管拡張薬 / Vasodilators"
     },
     {
       "id": "start_anticoagulation",
-      "action_ids": [
-        "start_anticoagulation",
-        "start_heparin"
-      ],
+      "action_ids": ["start_anticoagulation", "start_heparin"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 10,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 10, "waveform": "step"}
       ],
-      "effect": "抗凝固療法（ヘパリン・DOAC等）：肺塞栓症の血栓進展阻止・内因性線溶促進 / Anticoagulation therapy"
+      "effect": "抗凝固療法 / Anticoagulation therapy"
     },
     {
       "id": "start_thrombolysis",
-      "action_ids": [
-        "start_thrombolysis",
-        "systemic_thrombolysis"
-      ],
+      "action_ids": ["start_thrombolysis", "systemic_thrombolysis"],
       "channels": [
-        {
-          "target": "etio",
-          "channel_idx": 11,
-          "waveform": "step"
-        }
+        {"target": "etio", "channel_idx": 11, "waveform": "step"}
       ],
-      "effect": "血栓溶解療法（t-PA等）：重症肺塞栓症の肺動脈閉塞と右室負荷を急速解除 / Systemic thrombolysis"
+      "effect": "血栓溶解療法 / Systemic thrombolysis"
+    },
+    {
+      "id": "start_bronchodilators",
+      "action_ids": ["start_bronchodilators", "inhaled_beta_agonist", "nebulized_albuterol"],
+      "channels": [
+        {"target": "etio", "channel_idx": 12, "waveform": "step"},
+        {"target": "phys", "channel_idx": 6, "waveform": "step"}
+      ],
+      "effect": "気管支拡張薬 / Bronchodilator therapy"
+    },
+    {
+      "id": "start_antifungals",
+      "action_ids": ["start_antifungals", "start_voriconazole"],
+      "channels": [
+        {"target": "etio", "channel_idx": 13, "waveform": "step"}
+      ],
+      "effect": "抗真菌薬 / Antifungal therapy"
+    },
+    {
+      "id": "start_ntm_therapy",
+      "action_ids": ["start_ntm_therapy", "start_macrolide_ethambutol_rifampin"],
+      "channels": [
+        {"target": "etio", "channel_idx": 14, "waveform": "step"}
+      ],
+      "effect": "非結核性抗酸菌症多剤治療 / Nontuberculous mycobacterial therapy"
+    },
+    {
+      "id": "chest_tube_drainage",
+      "action_ids": ["chest_tube_drainage", "tube_thoracostomy", "needle_decompression", "thoracentesis"],
+      "channels": [
+        {"target": "etio", "channel_idx": 15, "waveform": "step"},
+        {"target": "phys", "channel_idx": 7, "waveform": "step"}
+      ],
+      "effect": "胸腔ドレナージ・脱気 / Chest tube drainage or decompression"
+    },
+    {
+      "id": "bronchoscopic_foreign_body_removal",
+      "action_ids": ["bronchoscopic_foreign_body_removal", "airway_foreign_body_extraction"],
+      "channels": [
+        {"target": "etio", "channel_idx": 16, "waveform": "step"}
+      ],
+      "effect": "気管支鏡下異物摘出 / Bronchoscopic foreign body removal"
+    },
+    {
+      "id": "secure_airway",
+      "action_ids": ["secure_airway", "endotracheal_intubation", "cricothyrotomy"],
+      "channels": [
+        {"target": "etio", "channel_idx": 17, "waveform": "step"},
+        {"target": "phys", "channel_idx": 8, "waveform": "step"}
+      ],
+      "effect": "気道確保・気管挿管 / Endotracheal intubation or airway securement"
+    },
+    {
+      "id": "start_immunosuppressants",
+      "action_ids": ["start_immunosuppressants", "start_cyclophosphamide", "start_rituximab"],
+      "channels": [
+        {"target": "etio", "channel_idx": 18, "waveform": "step"}
+      ],
+      "effect": "免疫抑制薬 / Immunosuppressive therapy"
+    },
+    {
+      "id": "start_antifibrotics",
+      "action_ids": ["start_antifibrotics", "start_pirfenidone", "start_nintedanib"],
+      "channels": [
+        {"target": "etio", "channel_idx": 19, "waveform": "step"}
+      ],
+      "effect": "抗線維化薬 / Antifibrotic therapy"
+    },
+    {
+      "id": "oncologic_therapy",
+      "action_ids": ["oncologic_therapy", "start_chemotherapy", "pleurodesis"],
+      "channels": [
+        {"target": "etio", "channel_idx": 20, "waveform": "step"}
+      ],
+      "effect": "抗腫瘍療法・胸膜癒着術 / Oncologic therapy or pleurodesis"
+    },
+    {
+      "id": "pulmonary_vasodilators",
+      "action_ids": ["pulmonary_vasodilators", "start_epoprostenol", "start_pde5_inhibitor"],
+      "channels": [
+        {"target": "etio", "channel_idx": 21, "waveform": "step"}
+      ],
+      "effect": "肺血管拡張薬 / Pulmonary vasodilator therapy"
+    },
+    {
+      "id": "coronary_reperfusion",
+      "action_ids": ["coronary_reperfusion", "primary_pci", "start_antiplatelet_therapy"],
+      "channels": [
+        {"target": "etio", "channel_idx": 22, "waveform": "step"}
+      ],
+      "effect": "冠動脈再灌流療法 / Coronary reperfusion therapy"
+    },
+    {
+      "id": "valve_intervention",
+      "action_ids": ["valve_intervention", "valve_surgery", "tavi"],
+      "channels": [
+        {"target": "etio", "channel_idx": 23, "waveform": "step"}
+      ],
+      "effect": "弁置換・弁形成術 / Valvular intervention"
+    },
+    {
+      "id": "rate_rhythm_control",
+      "action_ids": ["rate_rhythm_control", "iv_beta_blocker", "iv_diltiazem", "electrical_cardioversion", "iv_adenosine", "iv_amiodarone"],
+      "channels": [
+        {"target": "etio", "channel_idx": 24, "waveform": "step"},
+        {"target": "phys", "channel_idx": 9, "waveform": "step"}
+      ],
+      "effect": "心拍数・リズム制御療法 / Rate or rhythm control therapy"
+    },
+    {
+      "id": "cardiac_pacing",
+      "action_ids": ["cardiac_pacing", "transvenous_pacing", "iv_atropine"],
+      "channels": [
+        {"target": "etio", "channel_idx": 25, "waveform": "step"},
+        {"target": "phys", "channel_idx": 10, "waveform": "step"}
+      ],
+      "effect": "心臓ペーシング / Cardiac pacing"
+    },
+    {
+      "id": "pericardiocentesis",
+      "action_ids": ["pericardiocentesis", "pericardial_drainage"],
+      "channels": [
+        {"target": "etio", "channel_idx": 26, "waveform": "step"},
+        {"target": "phys", "channel_idx": 11, "waveform": "step"}
+      ],
+      "effect": "心嚢穿刺ドレナージ / Pericardiocentesis"
+    },
+    {
+      "id": "start_nsaids_colchicine",
+      "action_ids": ["start_nsaids_colchicine", "start_colchicine", "start_nsaids"],
+      "channels": [
+        {"target": "etio", "channel_idx": 27, "waveform": "step"}
+      ],
+      "effect": "NSAIDs・コルヒチン抗炎症療法 / NSAIDs or colchicine"
+    },
+    {
+      "id": "aortic_surgery_and_impulse_control",
+      "action_ids": ["aortic_surgery_and_impulse_control", "emergent_aortic_repair", "iv_esmolol_nicardipine"],
+      "channels": [
+        {"target": "etio", "channel_idx": 28, "waveform": "step"}
+      ],
+      "effect": "大動脈修復術・降圧脈拍管理 / Emergent aortic repair and impulse control"
+    },
+    {
+      "id": "intramuscular_epinephrine",
+      "action_ids": ["intramuscular_epinephrine", "im_epinephrine", "anaphylaxis_therapy"],
+      "channels": [
+        {"target": "etio", "channel_idx": 29, "waveform": "step"},
+        {"target": "phys", "channel_idx": 12, "waveform": "step"}
+      ],
+      "effect": "アドレナリン筋注 / Intramuscular epinephrine"
+    },
+    {
+      "id": "rbc_transfusion_and_hemostasis",
+      "action_ids": ["rbc_transfusion_and_hemostasis", "rbc_transfusion", "endoscopic_hemostasis"],
+      "channels": [
+        {"target": "etio", "channel_idx": 30, "waveform": "step"},
+        {"target": "phys", "channel_idx": 13, "waveform": "step"}
+      ],
+      "effect": "赤血球輸血・止血処置 / Red blood cell transfusion and hemostasis"
+    },
+    {
+      "id": "iron_supplementation",
+      "action_ids": ["iron_supplementation", "oral_iron", "iv_iron"],
+      "channels": [
+        {"target": "etio", "channel_idx": 31, "waveform": "step"}
+      ],
+      "effect": "鉄剤補充療法 / Iron supplementation"
+    },
+    {
+      "id": "insulin_therapy",
+      "action_ids": ["insulin_therapy", "iv_insulin_infusion"],
+      "channels": [
+        {"target": "etio", "channel_idx": 32, "waveform": "step"},
+        {"target": "phys", "channel_idx": 14, "waveform": "step"}
+      ],
+      "effect": "インスリン持続静注 / Intravenous insulin therapy"
+    },
+    {
+      "id": "hemodialysis_ultrafiltration",
+      "action_ids": ["hemodialysis_ultrafiltration", "emergent_hemodialysis"],
+      "channels": [
+        {"target": "etio", "channel_idx": 33, "waveform": "step"},
+        {"target": "phys", "channel_idx": 15, "waveform": "step"}
+      ],
+      "effect": "緊急血液透析・除水 / Emergent hemodialysis and ultrafiltration"
+    },
+    {
+      "id": "antithyroid_therapy",
+      "action_ids": ["antithyroid_therapy", "start_methimazole", "start_propylthiouracil"],
+      "channels": [
+        {"target": "etio", "channel_idx": 34, "waveform": "step"}
+      ],
+      "effect": "抗甲状腺薬 / Antithyroid therapy"
+    },
+    {
+      "id": "immunomodulation_ivig_plex",
+      "action_ids": ["immunomodulation_ivig_plex", "start_ivig", "plasmapheresis"],
+      "channels": [
+        {"target": "etio", "channel_idx": 35, "waveform": "step"}
+      ],
+      "effect": "免疫グロブリン静注・血漿交換 / Intravenous immunoglobulin or plasmapheresis"
+    },
+    {
+      "id": "reassurance_breathing_control",
+      "action_ids": ["reassurance_breathing_control", "anxiolytic_therapy"],
+      "channels": [
+        {"target": "etio", "channel_idx": 36, "waveform": "step"}
+      ],
+      "effect": "呼吸法指導・抗不安療法 / Breathing control reassurance"
+    },
+    {
+      "id": "noninvasive_ventilation",
+      "action_ids": ["noninvasive_ventilation", "start_nippv", "start_bipap"],
+      "channels": [
+        {"target": "etio", "channel_idx": 37, "waveform": "step"},
+        {"target": "phys", "channel_idx": 16, "waveform": "step"}
+      ],
+      "effect": "非侵襲的陽圧換気 / Noninvasive positive pressure ventilation"
+    },
+    {
+      "id": "paracentesis_albumin",
+      "action_ids": ["paracentesis_albumin", "therapeutic_paracentesis"],
+      "channels": [
+        {"target": "etio", "channel_idx": 38, "waveform": "step"}
+      ],
+      "effect": "腹水穿刺排液・アルブミン補充 / Therapeutic paracentesis and albumin"
     }
   ],
   "kinetics_source": "27 bathtub items inherit half_life_h, lag_h, (min_val, max_val) verbatim from v6/physiology.py BATHTUB_SPECS.",
-  "mechanism_subblocks_interface": [
-    {
-      "subblock_id": "mech_0_inflammation",
-      "is_feedback": false,
-      "read_slots": [
-        0,
-        23
-      ],
-      "read_lags_h": [
-        4.0,
-        2.0
-      ],
-      "drive_slots": [
-        0,
-        1,
-        2,
-        3
-      ],
-      "phys_treatment_channels": [
-        0,
-        3
-      ],
-      "write_slots": [
-        0,
-        1,
-        2,
-        3
-      ]
-    },
-    {
-      "subblock_id": "mech_1_hemodynamics",
-      "is_feedback": false,
-      "read_slots": [
-        0,
-        2,
-        4,
-        5,
-        23
-      ],
-      "read_lags_h": [
-        2.0,
-        0.0,
-        2.0,
-        0.0,
-        2.0
-      ],
-      "drive_slots": [
-        4,
-        5
-      ],
-      "phys_treatment_channels": [
-        1
-      ],
-      "write_slots": [
-        4,
-        5,
-        6,
-        7
-      ]
-    },
-    {
-      "subblock_id": "mech_2_respiratory",
-      "is_feedback": false,
-      "read_slots": [
-        2,
-        8,
-        9,
-        19
-      ],
-      "read_lags_h": [
-        0.0,
-        2.0,
-        0.0,
-        2.0
-      ],
-      "drive_slots": [
-        8,
-        9,
-        10,
-        11
-      ],
-      "phys_treatment_channels": [],
-      "write_slots": [
-        8,
-        9,
-        10,
-        11
-      ]
-    },
-    {
-      "subblock_id": "mech_3_hepatobiliary",
-      "is_feedback": false,
-      "read_slots": [
-        6,
-        12,
-        13,
-        14
-      ],
-      "read_lags_h": [
-        4.0,
-        6.0,
-        4.0,
-        2.0
-      ],
-      "drive_slots": [
-        12,
-        13,
-        14,
-        15
-      ],
-      "phys_treatment_channels": [],
-      "write_slots": [
-        12,
-        13,
-        14,
-        15
-      ]
-    },
-    {
-      "subblock_id": "mech_4_renal_electrolyte",
-      "is_feedback": false,
-      "read_slots": [
-        5,
-        6,
-        16,
-        8
-      ],
-      "read_lags_h": [
-        2.0,
-        4.0,
-        4.0,
-        6.0
-      ],
-      "drive_slots": [
-        16,
-        17,
-        18,
-        19
-      ],
-      "phys_treatment_channels": [],
-      "write_slots": [
-        16,
-        17,
-        18,
-        19
-      ]
-    },
-    {
-      "subblock_id": "mech_5_coag_neuro_bacteremia",
-      "is_feedback": false,
-      "read_slots": [
-        0,
-        6,
-        9,
-        14,
-        18
-      ],
-      "read_lags_h": [
-        4.0,
-        2.0,
-        2.0,
-        2.0,
-        4.0
-      ],
-      "drive_slots": [
-        20,
-        22,
-        23
-      ],
-      "phys_treatment_channels": [],
-      "write_slots": [
-        20,
-        21,
-        22,
-        23
-      ]
-    },
-    {
-      "subblock_id": "fb_septic_shock",
-      "is_feedback": true,
-      "read_slots": [
-        6,
-        23
-      ],
-      "read_lags_h": [
-        4.0,
-        4.0
-      ],
-      "drive_slots": [],
-      "phys_treatment_channels": [],
-      "write_slots": [
-        0,
-        4
-      ]
-    },
-    {
-      "subblock_id": "fb_hypoxemia_strain",
-      "is_feedback": true,
-      "read_slots": [
-        9,
-        19
-      ],
-      "read_lags_h": [
-        4.0,
-        4.0
-      ],
-      "drive_slots": [],
-      "phys_treatment_channels": [],
-      "write_slots": [
-        6,
-        7
-      ]
-    },
-    {
-      "subblock_id": "mech_6_interstitial_viral_chronic",
-      "is_feedback": false,
-      "read_slots": [
-        24,
-        25,
-        28
-      ],
-      "read_lags_h": [
-        2.0,
-        2.0,
-        4.0
-      ],
-      "drive_slots": [
-        24,
-        25,
-        28
-      ],
-      "phys_treatment_channels": [
-        0
-      ],
-      "write_slots": [
-        24,
-        25,
-        28,
-        9,
-        11,
-        2,
-        3
-      ]
-    },
-    {
-      "subblock_id": "mech_7_cardiopulmonary_congestion",
-      "is_feedback": false,
-      "read_slots": [
-        26
-      ],
-      "read_lags_h": [
-        2.0
-      ],
-      "drive_slots": [
-        26
-      ],
-      "phys_treatment_channels": [
-        1,
-        4,
-        5
-      ],
-      "write_slots": [
-        26,
-        9,
-        10,
-        7,
-        4,
-        6,
-        16,
-        12
-      ]
-    },
-    {
-      "subblock_id": "mech_8_pulmonary_vascular_rv",
-      "is_feedback": false,
-      "read_slots": [
-        27
-      ],
-      "read_lags_h": [
-        2.0
-      ],
-      "drive_slots": [
-        27
-      ],
-      "phys_treatment_channels": [
-        1
-      ],
-      "write_slots": [
-        27,
-        9,
-        10,
-        7,
-        4,
-        6
-      ]
-    }
-  ],
-  "readout_heads_interface": {
-    "abdominal_pain": {
-      "kind": "binary",
-      "read_slots": [
-        14,
-        22
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "absolute_neutrophil_count": {
-      "kind": "continuous",
-      "read_slots": [
-        1
-      ],
-      "readout_treatment_channels": [
-        0
-      ],
-      "half_life_h": 8.0,
-      "lag_h": 1.0
-    },
-    "altered_mental_status": {
-      "kind": "binary",
-      "read_slots": [
-        21
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "anorexia_poor_oral_intake": {
-      "kind": "binary",
-      "read_slots": [
-        0,
-        3
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "arterial_pao2": {
-      "kind": "continuous",
-      "read_slots": [
-        9
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 3.0,
-      "lag_h": 0.0
-    },
-    "arterial_ph": {
-      "kind": "continuous",
-      "read_slots": [
-        19
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 4.0,
-      "lag_h": 0.0
-    },
-    "biliary_duct_dilation": {
-      "kind": "binary",
-      "read_slots": [
-        13
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "blood_culture_positivity": {
-      "kind": "binary",
-      "read_slots": [
-        23
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "blood_urea_nitrogen": {
-      "kind": "continuous",
-      "read_slots": [
-        16,
-        5
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 4.0
-    },
-    "body_temperature": {
-      "kind": "continuous",
-      "read_slots": [
-        2
-      ],
-      "readout_treatment_channels": [
-        0,
-        2
-      ],
-      "half_life_h": 4.0,
-      "lag_h": 0.5
-    },
-    "chills_rigors": {
-      "kind": "binary",
-      "read_slots": [
-        1,
-        2
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "cough": {
-      "kind": "binary",
-      "read_slots": [
-        11,
-        8
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "crackles": {
-      "kind": "binary",
-      "read_slots": [
-        8,
-        24,
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "cva_tenderness": {
-      "kind": "binary",
-      "read_slots": [
-        17
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "d_dimer": {
-      "kind": "continuous",
-      "read_slots": [
-        20,
-        0,
-        27
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 18.0,
-      "lag_h": 4.0
-    },
-    "dark_urine": {
-      "kind": "binary",
-      "read_slots": [
-        13
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 4.0
-    },
-    "dehydration_signs": {
-      "kind": "binary",
-      "read_slots": [
-        5
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "diarrhea": {
-      "kind": "binary",
-      "read_slots": [
-        22
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "diastolic_blood_pressure": {
-      "kind": "continuous",
-      "read_slots": [
-        4,
-        5
-      ],
-      "readout_treatment_channels": [
-        3
-      ],
-      "half_life_h": 2.0,
-      "lag_h": 0.0
-    },
-    "dyspnea": {
-      "kind": "binary",
-      "read_slots": [
-        9,
-        10
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "dysuria": {
-      "kind": "binary",
-      "read_slots": [
-        17
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "fatigue_malaise": {
-      "kind": "binary",
-      "read_slots": [
-        0,
-        3
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "fever_history": {
-      "kind": "binary",
-      "read_slots": [
-        2
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "flank_pain": {
-      "kind": "binary",
-      "read_slots": [
-        17
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "glasgow_coma_scale": {
-      "kind": "continuous",
-      "read_slots": [
-        21
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 6.0,
-      "lag_h": 0.0
-    },
-    "gram_negative_bacteremia": {
-      "kind": "binary",
-      "read_slots": [
-        23,
-        14
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "heart_rate": {
-      "kind": "continuous",
-      "read_slots": [
-        7
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 2.0,
-      "lag_h": 0.0
-    },
-    "jaundice": {
-      "kind": "binary",
-      "read_slots": [
-        13
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 6.0
-    },
-    "mean_arterial_pressure": {
-      "kind": "continuous",
-      "read_slots": [
-        4,
-        5
-      ],
-      "readout_treatment_channels": [
-        3
-      ],
-      "half_life_h": 2.0,
-      "lag_h": 0.0
-    },
-    "neutrophil_fraction": {
-      "kind": "continuous",
-      "read_slots": [
-        1
-      ],
-      "readout_treatment_channels": [
-        0
-      ],
-      "half_life_h": 8.0,
-      "lag_h": 1.0
-    },
-    "oxygen_saturation": {
-      "kind": "continuous",
-      "read_slots": [
-        9
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 3.0,
-      "lag_h": 0.0
-    },
-    "pao2_fio2_ratio": {
-      "kind": "continuous",
-      "read_slots": [
-        9
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 4.0,
-      "lag_h": 0.0
-    },
-    "platelet_count": {
-      "kind": "continuous",
-      "read_slots": [
-        20
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 36.0,
-      "lag_h": 6.0
-    },
-    "prothrombin_time_inr": {
-      "kind": "continuous",
-      "read_slots": [
-        15,
-        20
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 12.0
-    },
-    "prothrombin_time_seconds": {
-      "kind": "continuous",
-      "read_slots": [
-        15,
-        20
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 12.0
-    },
-    "pulmonary_consolidation": {
-      "kind": "binary",
-      "read_slots": [
-        8
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "pulmonary_infiltrate": {
-      "kind": "binary",
-      "read_slots": [
-        8,
-        24,
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "respiratory_rate": {
-      "kind": "continuous",
-      "read_slots": [
-        10
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 3.0,
-      "lag_h": 0.0
-    },
-    "right_upper_quadrant_pain": {
-      "kind": "binary",
-      "read_slots": [
-        14
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "right_upper_quadrant_tenderness": {
-      "kind": "binary",
-      "read_slots": [
-        14
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "serum_albumin": {
-      "kind": "continuous",
-      "read_slots": [
-        3,
-        15
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 96.0,
-      "lag_h": 12.0
-    },
-    "serum_alkaline_phosphatase": {
-      "kind": "continuous",
-      "read_slots": [
-        13,
-        12
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 120.0,
-      "lag_h": 12.0
-    },
-    "serum_alt": {
-      "kind": "continuous",
-      "read_slots": [
-        12,
-        13
-      ],
-      "readout_treatment_channels": [
-        1
-      ],
-      "half_life_h": 47.0,
-      "lag_h": 2.0
-    },
-    "serum_ast": {
-      "kind": "continuous",
-      "read_slots": [
-        12,
-        13
-      ],
-      "readout_treatment_channels": [
-        1
-      ],
-      "half_life_h": 17.0,
-      "lag_h": 1.0
-    },
-    "serum_bicarbonate": {
-      "kind": "continuous",
-      "read_slots": [
-        19
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 8.0,
-      "lag_h": 0.0
-    },
-    "serum_bilirubin_direct": {
-      "kind": "continuous",
-      "read_slots": [
-        13,
-        12
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 36.0,
-      "lag_h": 6.0
-    },
-    "serum_bilirubin_total": {
-      "kind": "continuous",
-      "read_slots": [
-        13,
-        12
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 36.0,
-      "lag_h": 6.0
-    },
-    "serum_creatine_kinase": {
-      "kind": "continuous",
-      "read_slots": [
-        22
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 6.0
-    },
-    "serum_creatinine": {
-      "kind": "continuous",
-      "read_slots": [
-        16
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 18.0,
-      "lag_h": 4.0
-    },
-    "serum_crp": {
-      "kind": "continuous",
-      "read_slots": [
-        0
-      ],
-      "readout_treatment_channels": [
-        2
-      ],
-      "half_life_h": 19.0,
-      "lag_h": 6.0
-    },
-    "serum_ferritin": {
-      "kind": "continuous",
-      "read_slots": [
-        3,
-        0
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 72.0,
-      "lag_h": 12.0
-    },
-    "serum_gamma_glutamyl_transferase": {
-      "kind": "continuous",
-      "read_slots": [
-        13,
-        12
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 96.0,
-      "lag_h": 12.0
-    },
-    "serum_glucose": {
-      "kind": "continuous",
-      "read_slots": [
-        0
-      ],
-      "readout_treatment_channels": [
-        0
-      ],
-      "half_life_h": 6.0,
-      "lag_h": 0.0
-    },
-    "serum_lactate": {
-      "kind": "continuous",
-      "read_slots": [
-        6
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 4.0,
-      "lag_h": 0.5
-    },
-    "serum_ldh": {
-      "kind": "continuous",
-      "read_slots": [
-        12,
-        8,
-        6,
-        24
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 2.0
-    },
-    "serum_potassium": {
-      "kind": "continuous",
-      "read_slots": [
-        16,
-        19
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "serum_procalcitonin": {
-      "kind": "continuous",
-      "read_slots": [
-        1,
-        23
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 3.0
-    },
-    "serum_sodium": {
-      "kind": "continuous",
-      "read_slots": [
-        18
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 8.0
-    },
-    "shock": {
-      "kind": "binary",
-      "read_slots": [
-        4,
-        6
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "systolic_blood_pressure": {
-      "kind": "continuous",
-      "read_slots": [
-        4,
-        5
-      ],
-      "readout_treatment_channels": [
-        3
-      ],
-      "half_life_h": 2.0,
-      "lag_h": 0.0
-    },
-    "urine_leukocyte_esterase_positivity": {
-      "kind": "binary",
-      "read_slots": [
-        17
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "urine_nitrite_positivity": {
-      "kind": "binary",
-      "read_slots": [
-        17
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "urine_output": {
-      "kind": "continuous",
-      "read_slots": [
-        16,
-        5
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 4.0,
-      "lag_h": 0.0
-    },
-    "white_blood_cell_count": {
-      "kind": "continuous",
-      "read_slots": [
-        1
-      ],
-      "readout_treatment_channels": [
-        0
-      ],
-      "half_life_h": 8.0,
-      "lag_h": 1.0
-    },
-    "absolute_lymphocyte_count": {
-      "kind": "continuous",
-      "read_slots": [
-        25,
-        0
-      ],
-      "readout_treatment_channels": [
-        0
-      ],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "arterial_paco2": {
-      "kind": "continuous",
-      "read_slots": [
-        10
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 3.0,
-      "lag_h": 0.0
-    },
-    "brain_natriuretic_peptide": {
-      "kind": "continuous",
-      "read_slots": [
-        26,
-        27
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "cardiomegaly": {
-      "kind": "binary",
-      "read_slots": [
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 0.0
-    },
-    "chest_pain": {
-      "kind": "binary",
-      "read_slots": [
-        27,
-        26,
-        11
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "cyanosis": {
-      "kind": "binary",
-      "read_slots": [
-        9
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 6.0,
-      "lag_h": 0.0
-    },
-    "decreased_breath_sounds": {
-      "kind": "binary",
-      "read_slots": [
-        8,
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "erythrocyte_sedimentation_rate": {
-      "kind": "continuous",
-      "read_slots": [
-        28,
-        0
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 72.0,
-      "lag_h": 24.0
-    },
-    "ground_glass_opacity": {
-      "kind": "binary",
-      "read_slots": [
-        24
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 2.0
-    },
-    "headache": {
-      "kind": "binary",
-      "read_slots": [
-        25,
-        2
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "hemoglobin": {
-      "kind": "continuous",
-      "read_slots": [
-        28,
-        3
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 168.0,
-      "lag_h": 24.0
-    },
-    "hemoptysis": {
-      "kind": "binary",
-      "read_slots": [
-        28,
-        27
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "interstitial_lung_disease": {
-      "kind": "binary",
-      "read_slots": [
-        24
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 4.0
-    },
-    "jugular_venous_distension": {
-      "kind": "binary",
-      "read_slots": [
-        26,
-        27
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "left_ventricular_ejection_fraction": {
-      "kind": "continuous",
-      "read_slots": [
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 0.0
-    },
-    "lymphocyte_fraction": {
-      "kind": "continuous",
-      "read_slots": [
-        25,
-        1
-      ],
-      "readout_treatment_channels": [
-        0
-      ],
-      "half_life_h": 12.0,
-      "lag_h": 2.0
-    },
-    "myalgia": {
-      "kind": "binary",
-      "read_slots": [
-        25,
-        22
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "night_sweats": {
-      "kind": "binary",
-      "read_slots": [
-        28
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 0.0
-    },
-    "nt_pro_bnp": {
-      "kind": "continuous",
-      "read_slots": [
-        26,
-        27,
-        16
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 18.0,
-      "lag_h": 2.0
-    },
-    "peripheral_edema": {
-      "kind": "binary",
-      "read_slots": [
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 0.0
-    },
-    "pleural_effusion": {
-      "kind": "binary",
-      "read_slots": [
-        26,
-        8,
-        11
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 4.0
-    },
-    "pleuritic_chest_pain": {
-      "kind": "binary",
-      "read_slots": [
-        11,
-        27
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "pulmonary_edema": {
-      "kind": "binary",
-      "read_slots": [
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 1.0
-    },
-    "pulmonary_embolus_on_cta": {
-      "kind": "binary",
-      "read_slots": [
-        27
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 24.0,
-      "lag_h": 0.0
-    },
-    "pulmonary_hypertension_on_echo": {
-      "kind": "binary",
-      "read_slots": [
-        27,
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 1.0
-    },
-    "right_ventricular_dysfunction": {
-      "kind": "binary",
-      "read_slots": [
-        27,
-        26
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 1.0
-    },
-    "serum_il6": {
-      "kind": "continuous",
-      "read_slots": [
-        0
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 4.0,
-      "lag_h": 1.0
-    },
-    "serum_troponin": {
-      "kind": "continuous",
-      "read_slots": [
-        26,
-        27,
-        6
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 18.0,
-      "lag_h": 3.0
-    },
-    "sore_throat": {
-      "kind": "binary",
-      "read_slots": [
-        25
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "syncope": {
-      "kind": "binary",
-      "read_slots": [
-        27,
-        6
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 12.0,
-      "lag_h": 0.0
-    },
-    "weight_loss": {
-      "kind": "binary",
-      "read_slots": [
-        28,
-        3
-      ],
-      "readout_treatment_channels": [],
-      "half_life_h": 72.0,
-      "lag_h": 24.0
-    }
-  },
   "patient_block_interface": {
     "description": "Maps 7-dim patient static feature vector x (see patient_feature_channels) to initial state s0, 8-dim host modulation vector h = tanh(h_net(x)) (see host_vector_h_meaning), and personal baseline lab Δz shifts.",
     "input_layout": [

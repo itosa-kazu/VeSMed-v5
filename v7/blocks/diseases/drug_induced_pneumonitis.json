@@ -1,0 +1,76 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "drug_induced_pneumonitis",
+  "parent_group": "non_infectious_parenchymal",
+  "name_ja": "薬剤性肺障害",
+  "name_en": "Drug-induced pneumonitis",
+  "differentials": [
+    "pneumocystis_pneumonia",
+    "covid19_pneumonia",
+    "acute_eosinophilic_pneumonia",
+    "hypersensitivity_pneumonitis",
+    "cryptogenic_organizing_pneumonia",
+    "acute_exacerbation_of_ipf"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 11, 24, 35, 45, 56],
+  "tau_z_h": [16.0, 30.0],
+  "etio_treatment_channels": [3, 6],
+  "onset_grid_h": [-504, -240, -96, -24],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.86, 0.0, -2.4, -3.2],
+        [0.16, 0.0, 0.86, 0.0, -2.4, -3.2],
+        [0.90, 0.10, 0.0, 0.0, -0.45, -1.2],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.4, 0.6, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.55, 0.35, 0.0],
+        [0.0, 0.0, 0.0, 0.48, 0.25, 0.0],
+        [0.0, 0.0, 0.0, 0.35, 0.45, 0.0],
+        [0.0, 0.0, 0.0, 0.35, 0.92, 0.0],
+        [0.0, 0.0, 0.0, 0.20, 0.65, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.90],
+        [0.0, 0.0, 0.0, 0.45, 0.25, 0.0]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0, -0.95],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [4, 5],
+    "film_w_gamma": [[0.08, 0.10], [0.08, 0.10], [0.08, 0.10], [0.0, 0.0], [0.0, 0.0], [0.12, 0.10]],
+    "film_w_beta": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+  },
+  "focal_heads": {
+    "ground_glass_opacity": {
+      "item_id": "ground_glass_opacity", "kind": "binary", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.35, 1.45, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "fine_crackles": {
+      "item_id": "fine_crackles", "kind": "binary", "lag_h": 2.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.3, 0.0, 0.0]], [[7.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dry_cough": {
+      "item_id": "dry_cough", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.6, 1.2, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "rash": {
+      "item_id": "rash", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 0.5, 0.0, 0.0]], [[4.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "被疑薬誘発免疫・細胞毒性トリガー / Offending drug pulmonary immune-cytotoxic trigger",
+      "z1": "薬剤性間質炎・肺胞障害負荷 / Drug-induced interstitial and alveolar injury burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

@@ -1,0 +1,75 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "pulmonary_arterial_hypertension",
+  "parent_group": "pulmonary_vascular",
+  "name_ja": "肺動脈性肺高血圧症",
+  "name_en": "Pulmonary arterial hypertension",
+  "differentials": [
+    "chronic_thromboembolic_pulmonary_hypertension",
+    "pulmonary_embolism",
+    "idiopathic_pulmonary_fibrosis",
+    "severe_aortic_stenosis",
+    "diastolic_heart_failure_decompensation"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [49, 50, 51, 52],
+  "tau_z_h": [96.0, 168.0],
+  "etio_treatment_channels": [21, 8],
+  "onset_grid_h": [-2160, -1440, -720, -336],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.86, 0.0, -2.2, -0.30],
+        [0.14, 0.0, 0.86, 0.0, -2.2, -0.30],
+        [0.92, 0.08, 0.0, 0.0, -0.60, -0.80],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.15, 0.72],
+        [0.0, 0.0, 0.0, 0.10, 0.55],
+        [0.0, 0.0, 0.0, 0.85, 0.60],
+        [0.0, 0.0, 0.0, 0.35, 0.90]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "pulmonary_hypertension_on_echo": {
+      "item_id": "pulmonary_hypertension_on_echo", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 1.1, 0.0, 0.0]], [[9.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "right_ventricular_dilation": {
+      "item_id": "right_ventricular_dilation", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.5, 0.0, 0.0]], [[8.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "ecg_rv_strain": {
+      "item_id": "ecg_rv_strain", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[0.6, 1.4, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "exertional_dyspnea": {
+      "item_id": "exertional_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[1.0, 1.2, 0.0, 0.0]], [[8.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "true_syncope": {
+      "item_id": "true_syncope", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.1, 0.0, 0.0]], [[6.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "肺細動脈リモデリング・肺血管抵抗上昇負荷 / Pulmonary arteriolar remodeling and PVR load",
+      "z1": "慢性右室圧負荷・右心不全負荷 / Chronic RV overload and right heart failure burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

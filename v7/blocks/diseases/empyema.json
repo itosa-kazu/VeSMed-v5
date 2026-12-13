@@ -1,0 +1,88 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "empyema",
+  "parent_group": "pleural_disease",
+  "name_ja": "膿胸",
+  "name_en": "Empyema",
+  "differentials": [
+    "bacterial_pleuritis",
+    "tuberculous_pleuritis",
+    "malignant_pleuritis",
+    "bacterial_pneumonia",
+    "lung_abscess"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 1, 2, 3, 29, 33, 36, 61],
+  "tau_z_h": [12.0, 28.0],
+  "etio_treatment_channels": [0, 15],
+  "onset_grid_h": [-336, -168, -96, -36],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        [0.0, -0.50, 0.0, 0.0, 1.0, 0.0]
+      ],
+      [
+        [0.85, -0.28, 0.0, 0.30, -0.45, -1.20],
+        [1.05, -0.40, 0.0, 0.0, -3.20, 0.0],
+        [0.0, 0.0, 0.65, 0.55, 0.0, 0.0],
+        [0.0, 0.0, 0.65, 0.35, 0.0, 0.0],
+        [0.0, 0.0, 0.58, 0.35, 0.0, 0.0],
+        [0.0, 0.0, 0.20, 0.55, 0.0, 0.0],
+        [0.0, 0.0, 0.65, 0.45, 0.0, 0.0],
+        [0.0, 0.0, 0.10, 0.65, 0.0, 0.0],
+        [0.0, 0.0, 0.35, 0.72, 0.0, 0.0],
+        [0.0, 0.0, 0.30, 1.15, 0.0, 0.0]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.25, 0.0, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [4],
+    "film_w_gamma": [[0.0], [0.0], [0.12], [0.10], [0.0], [0.0]],
+    "film_w_beta": [[0.0], [0.0], [0.0], [0.0], [0.0], [0.0]]
+  },
+  "focal_heads": {
+    "purulent_pleural_fluid": {
+      "item_id": "purulent_pleural_fluid", "kind": "binary", "lag_h": 0.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.5, 0.0, 0.0]], [[9.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_fluid_culture_positivity": {
+      "item_id": "pleural_fluid_culture_positivity", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 1.0, 0.0, 0.0]], [[8.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "loculated_pleural_effusion": {
+      "item_id": "loculated_pleural_effusion", "kind": "binary", "lag_h": 6.0, "half_life_h": 72.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.5, 0.0, 0.0]], [[9.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "unilateral_pleural_effusion": {
+      "item_id": "unilateral_pleural_effusion", "kind": "binary", "lag_h": 2.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.5, 0.0, 0.0]], [[9.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_thickening": {
+      "item_id": "pleural_thickening", "kind": "binary", "lag_h": 12.0, "half_life_h": 96.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.4, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "pleural_fluid_neutrophil_fraction": {
+      "item_id": "pleural_fluid_neutrophil_fraction", "kind": "continuous", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "relu", "weights": [[[0.5, 1.0, 0.0, 0.0], [0.5, 1.0, 0.0, 0.0]], [[72.0, -30.0], [9.0, -4.0]]], "biases": [[0.0, -1.1], [0.0, -5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dullness_percussion": {
+      "item_id": "dullness_percussion", "kind": "binary", "lag_h": 4.0, "half_life_h": 36.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.3, 0.0, 0.0]], [[7.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "胸腔内細菌増殖感染負荷 / Intrapleural bacterial replication load (抗菌薬単独では隔壁膿液に阻まれ難治)",
+      "z1": "隔壁形成を伴う胸腔内膿性貯留負荷 / Loculated intrapleural purulent collection burden (胸腔ドレナージ必須)"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

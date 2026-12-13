@@ -1,0 +1,79 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "acute_aortic_dissection",
+  "parent_group": "pericardial_vascular",
+  "name_ja": "急性大動脈解離",
+  "name_en": "Acute aortic dissection",
+  "differentials": [
+    "acute_myocardial_infarction",
+    "pulmonary_embolism",
+    "cardiac_tamponade",
+    "hypertensive_emergency",
+    "spontaneous_pneumothorax"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [7, 20, 48, 50, 68, 69, 73],
+  "tau_z_h": [2.0, 8.0],
+  "etio_treatment_channels": [28, 9],
+  "onset_grid_h": [-24, -8, -3, -1],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.92, 0.0, -3.8, -0.80],
+        [0.16, 0.0, 0.92, 0.0, -3.8, -0.80],
+        [0.90, 0.10, 0.0, 0.0, -2.4, -0.35],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.65, 0.35, 0.0],
+        [0.0, 0.0, 0.0, 0.95, 0.85, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.45, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 1.15],
+        [0.0, 0.0, 0.0, 0.95, 0.20, -0.95],
+        [0.0, 0.0, 0.0, 0.25, 0.55, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.95]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0, -1.10],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "tearing_chest_pain": {
+      "item_id": "tearing_chest_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.6, 0.8, 0.0, 0.0]], [[9.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "aortic_intimal_flap_on_cta": {
+      "item_id": "aortic_intimal_flap_on_cta", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[1.6, 1.0, 0.0, 0.0]], [[9.8]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "inter_arm_bp_differential": {
+      "item_id": "inter_arm_bp_differential", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.8, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "early_diastolic_murmur": {
+      "item_id": "early_diastolic_murmur", "kind": "binary", "lag_h": 0.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.6, 1.1, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "back_pain": {
+      "item_id": "back_pain", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[1.3, 0.7, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "大動脈内膜裂孔・偽腔進展負荷 / Acute aortic intimal tear and false lumen propagation",
+      "z1": "大動脈弁逆流・心膜血腫合併負荷 / Secondary aortic regurgitation and hemopericardium burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

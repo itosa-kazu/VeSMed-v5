@@ -1,0 +1,70 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "acute_epiglottitis",
+  "parent_group": "airway_disease",
+  "name_ja": "急性喉頭蓋炎",
+  "name_en": "Acute epiglottitis",
+  "differentials": [
+    "anaphylaxis",
+    "foreign_body_aspiration",
+    "acute_asthma_exacerbation"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 1, 2, 29, 58],
+  "tau_z_h": [4.0, 10.0],
+  "etio_treatment_channels": [0, 17],
+  "onset_grid_h": [-36, -18, -6, -2],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.18, 0.0, 0.88, 0.0, -3.4, 0.0],
+        [0.18, 0.0, 0.88, 0.0, -3.4, 0.0],
+        [0.92, 0.08, 0.0, 0.0, -0.30, -2.8],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.72, 0.25],
+        [0.0, 0.0, 0.0, 0.70, 0.15],
+        [0.0, 0.0, 0.0, 0.65, 0.20],
+        [0.0, 0.0, 0.0, 0.65, 0.20],
+        [0.0, 0.0, 0.0, 0.25, 1.15]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "inspiratory_stridor": {
+      "item_id": "inspiratory_stridor", "kind": "binary", "lag_h": 0.0, "half_life_h": 4.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.4, 0.0, 0.0]], [[9.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "sore_throat": {
+      "item_id": "sore_throat", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.2, 0.9, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dysphagia": {
+      "item_id": "dysphagia", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[1.0, 1.0, 0.0, 0.0]], [[8.2]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "hoarseness": {
+      "item_id": "hoarseness", "kind": "binary", "lag_h": 0.0, "half_life_h": 12.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.1, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "喉頭蓋細菌感染負荷 / Supraglottic bacterial infection load",
+      "z1": "喉頭蓋急性浮腫閉塞負荷 / Acute supraglottic edema obstruction burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

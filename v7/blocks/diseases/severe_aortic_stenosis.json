@@ -1,0 +1,75 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "severe_aortic_stenosis",
+  "parent_group": "cardiac_disease",
+  "name_ja": "重症大動脈弁狭窄症",
+  "name_en": "Severe aortic stenosis",
+  "differentials": [
+    "diastolic_heart_failure_decompensation",
+    "ischemic_cardiomyopathy_decompensation",
+    "acute_myocardial_infarction",
+    "pulmonary_arterial_hypertension",
+    "complete_av_block"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [48, 50, 67, 70],
+  "tau_z_h": [48.0, 120.0],
+  "etio_treatment_channels": [23, 8],
+  "onset_grid_h": [-2160, -1008, -336, -72],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.14, 0.0, 0.86, 0.0, -3.6, -0.35],
+        [0.14, 0.0, 0.86, 0.0, -3.6, -0.35],
+        [0.92, 0.08, 0.0, 0.0, -2.4, -0.80],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.25, 0.72],
+        [0.0, 0.0, 0.0, 0.20, 0.65],
+        [0.0, 0.0, 0.0, 0.35, 0.75],
+        [0.0, 0.0, 0.0, 0.90, 0.65]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [4],
+    "film_w_gamma": [[0.10], [0.10], [0.12], [0.0], [0.0]],
+    "film_w_beta": [[0.0], [0.0], [0.0], [0.0], [0.0]]
+  },
+  "focal_heads": {
+    "aortic_stenosis_on_echo": {
+      "item_id": "aortic_stenosis_on_echo", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 1.0, 0.0, 0.0]], [[9.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "systolic_ejection_murmur": {
+      "item_id": "systolic_ejection_murmur", "kind": "binary", "lag_h": 0.0, "half_life_h": 168.0,
+      "net": {"activation": "tanh", "weights": [[[1.4, 0.9, 0.0, 0.0]], [[9.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "true_syncope": {
+      "item_id": "true_syncope", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.0, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "chest_pressure": {
+      "item_id": "chest_pressure", "kind": "binary", "lag_h": 0.0, "half_life_h": 48.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 0.9, 0.0, 0.0]], [[6.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "exertional_dyspnea": {
+      "item_id": "exertional_dyspnea", "kind": "binary", "lag_h": 0.0, "half_life_h": 120.0,
+      "net": {"activation": "tanh", "weights": [[[0.9, 1.2, 0.0, 0.0]], [[8.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "大動脈弁口狭小・左室流出路圧較差負荷 / Severe aortic valve orifice obstruction load",
+      "z1": "左室求心性肥大・うっ血性代償不全負荷 / Concentric LVH and decompensation burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

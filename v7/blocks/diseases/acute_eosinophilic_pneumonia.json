@@ -1,0 +1,74 @@
+{
+  "schema_version": "v7_disease_block_v1",
+  "disease_id": "acute_eosinophilic_pneumonia",
+  "parent_group": "non_infectious_parenchymal",
+  "name_ja": "急性好酸球性肺炎",
+  "name_en": "Acute eosinophilic pneumonia",
+  "differentials": [
+    "bacterial_pneumonia",
+    "drug_induced_pneumonitis",
+    "covid19_pneumonia",
+    "pneumocystis_pneumonia",
+    "cryptogenic_organizing_pneumonia"
+  ],
+  "read_global_slots": [],
+  "write_drive_slots": [0, 2, 24, 29, 34, 45, 56],
+  "tau_z_h": [10.0, 20.0],
+  "etio_treatment_channels": [6, 3],
+  "onset_grid_h": [-168, -96, -48, -18],
+  "core_net": {
+    "activation": "relu",
+    "weights": [
+      [
+        [0.16, 0.0, 0.88, 0.0, -4.0, -0.60],
+        [0.16, 0.0, 0.88, 0.0, -4.0, -0.60],
+        [0.90, 0.10, 0.0, 0.0, -1.6, 0.0],
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+      ],
+      [
+        [1.0, -0.35, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.72, 0.35],
+        [0.0, 0.0, 0.0, 0.65, 0.25],
+        [0.0, 0.0, 0.0, 0.40, 0.85],
+        [0.0, 0.0, 0.0, 0.45, 0.20],
+        [0.0, 0.0, 0.0, 0.25, 0.62],
+        [0.0, 0.0, 0.0, 0.35, 0.75],
+        [0.0, 0.0, 0.0, 0.85, 0.95]
+      ]
+    ],
+    "biases": [
+      [0.0, -1.45, 0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ],
+    "film_h_indices": [],
+    "film_w_gamma": null,
+    "film_w_beta": null
+  },
+  "focal_heads": {
+    "ground_glass_opacity": {
+      "item_id": "ground_glass_opacity", "kind": "binary", "lag_h": 2.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.5, 1.4, 0.0, 0.0]], [[8.4]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "bilateral_pleural_effusion": {
+      "item_id": "bilateral_pleural_effusion", "kind": "binary", "lag_h": 4.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.3, 1.2, 0.0, 0.0]], [[7.0]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "interlobular_septal_thickening": {
+      "item_id": "interlobular_septal_thickening", "kind": "binary", "lag_h": 4.0, "half_life_h": 24.0,
+      "net": {"activation": "tanh", "weights": [[[0.4, 1.3, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    },
+    "dry_cough": {
+      "item_id": "dry_cough", "kind": "binary", "lag_h": 0.0, "half_life_h": 18.0,
+      "net": {"activation": "tanh", "weights": [[[0.8, 1.1, 0.0, 0.0]], [[7.6]]], "biases": [[0.0], [-5.0]], "film_h_indices": [], "film_w_gamma": null, "film_w_beta": null}
+    }
+  },
+  "unit_notes": {
+    "lesion_states": {
+      "z0": "急性好酸球性肺胞動員トリガー / Acute eosinophilic alveolar recruitment trigger",
+      "z1": "びまん性好酸球性肺障害・胸水貯留負荷 / Diffuse eosinophilic lung injury burden"
+    }
+  },
+  "notes": {"round_tag": "step6b_split_expansion"}
+}

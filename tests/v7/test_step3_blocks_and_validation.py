@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from v6.schema import V6ActionEvent, V6Patient, load_v6_vocab
+from v7.vocab_overlay import load_v7_vocab
 from v7.block_io import DEFAULT_BLOCKS_DIR, load_v7_system, verify_v7_blocks_manifest
 from v7.build_and_validate_diseases import run_disease_pharmacology_checks
 from v7.engine_blocks import (
@@ -25,7 +26,7 @@ from v7.validate_block import run_four_health_tables
 class TestStep3FilledBlocks(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.vocab = load_v6_vocab()
+        cls.vocab = load_v7_vocab(DEFAULT_BLOCKS_DIR)
         cls.blocks_dir = DEFAULT_BLOCKS_DIR
         cls.system = load_v7_system(cls.blocks_dir)
 
@@ -41,15 +42,29 @@ class TestStep3FilledBlocks(unittest.TestCase):
             self.assertIn(did, raw["disease_blocks"])
 
     def test_block_dimensions_and_input_limits(self) -> None:
-        # 第五步：格只许往后加（>= 24），名单是 FOREMAN_LIST 的十个病加急性胆管炎
+        # 第六步之二：格编号不删不重排（>= 24）；名单 = Gemini 照业主点头的拆法方案铺的 66 张（急性心不全、間質性肺炎 两张解体）
         self.assertGreaterEqual(self.system.manual.state_dim, 24)
         self.assertEqual(self.system.manual.dt_h, 2.0)
         self.assertEqual(
             set(self.system.disease_blocks.keys()),
             {
-                "bacterial_pneumonia", "legionella_pneumonia", "influenza_pneumonia", "covid19_pneumonia",
-                "aspiration_pneumonia", "pneumocystis_pneumonia", "interstitial_pneumonia", "pulmonary_tuberculosis",
-                "acute_heart_failure", "pulmonary_embolism", "acute_cholangitis",
+                "acute_aortic_dissection", "acute_asthma_exacerbation", "acute_bronchitis", "acute_cholangitis",
+                "acute_eosinophilic_pneumonia", "acute_epiglottitis", "acute_exacerbation_of_copd", "acute_exacerbation_of_ipf",
+                "acute_hemorrhagic_anemia", "acute_mitral_regurgitation", "acute_myocardial_infarction", "acute_myocarditis",
+                "acute_pericarditis", "acute_pyelonephritis", "anaphylaxis", "aspiration_pneumonia",
+                "aspiration_pneumonitis", "bacterial_pleuritis", "bacterial_pneumonia", "cardiac_tamponade",
+                "chronic_thromboembolic_pulmonary_hypertension", "complete_av_block", "covid19_pneumonia", "cryptogenic_organizing_pneumonia",
+                "ctd_interstitial_lung_disease", "decompensated_liver_cirrhosis", "diabetic_ketoacidosis", "diastolic_heart_failure_decompensation",
+                "diffuse_alveolar_hemorrhage", "dilated_cardiomyopathy_decompensation", "drug_induced_pneumonitis", "empyema",
+                "end_stage_renal_disease", "foreign_body_aspiration", "guillain_barre_syndrome", "hemolytic_anemia",
+                "hypersensitivity_pneumonitis", "hypertensive_emergency", "hyperventilation_syndrome", "idiopathic_pulmonary_fibrosis",
+                "influenza_pneumonia", "invasive_pulmonary_aspergillosis", "iron_deficiency_anemia", "ischemic_cardiomyopathy_decompensation",
+                "legionella_pneumonia", "lung_abscess", "malignant_pleuritis", "myasthenic_crisis",
+                "mycoplasma_pneumonia", "nontuberculous_mycobacterial_disease", "paroxysmal_supraventricular_tachycardia", "pneumocystis_pneumonia",
+                "primary_lung_cancer", "pulmonary_arterial_hypertension", "pulmonary_embolism", "pulmonary_lymphangitic_carcinomatosis",
+                "pulmonary_sarcoidosis", "pulmonary_tuberculosis", "rapid_atrial_fibrillation", "severe_aortic_stenosis",
+                "spontaneous_pneumothorax", "tension_pneumothorax", "thyrotoxicosis", "tuberculous_pleuritis",
+                "ventricular_tachycardia", "viral_pleuritis",
             },
         )
         for sb in self.system.mechanism_block.subblocks:
