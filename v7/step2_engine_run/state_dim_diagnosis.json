@@ -1,0 +1,298 @@
+{
+  "generated_at_utc": "2026-12-13T00:52:19Z",
+  "train_cases": [
+    "PNEUMONIA_BACTERIAL_CAP_PMC13402538",
+    "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482",
+    "DILI_AZITHROMYCIN_PMC13578465"
+  ],
+  "val_holdout_cases": [
+    "PNEUMONIA_VIRAL_COVID19_PMC7008073",
+    "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164"
+  ],
+  "out_of_deck_excluded_from_ste": [
+    "NSTI_GROUP_A_STREP_PMC13398231"
+  ],
+  "quarantine_dir": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out",
+  "production_untouched_verified": true,
+  "plateau_selected_dim": 48,
+  "best_val_dim": 48,
+  "conclusion": "Holdout val future STE across dims=[16, 24, 48]: {16: 2.5604, 24: 2.5571, 48: 2.4042}; min_val_dim=48, plateau_selected_dim=48 (tolerance 0.05 STE). Note: only 5 in-deck cases (3 train / 2 holdout val); confidence is low-to-moderate and serves as an engineering sizing check only.",
+  "dims": [
+    {
+      "entry_id": "DIAG-20261213-D16",
+      "state_dim": 16,
+      "n_mech_subblocks": 3,
+      "n_shared_plus_train_params": 3690,
+      "optimizer": "SPSA_Adam_NumPy",
+      "train_steps": 180,
+      "val_steps_per_case": 90,
+      "train_elapsed_s": 56.33,
+      "val_elapsed_s": 14.64,
+      "total_elapsed_s": 71.3,
+      "train_all_ste_final": 4.0731,
+      "train_future_ste_mean": 3.4947,
+      "val_holdout_early_ste_mean": 4.2272,
+      "val_holdout_future_ste_mean": 2.5604,
+      "train_trace": [
+        4.8772,
+        4.8658,
+        4.8367,
+        4.769,
+        4.6976,
+        4.5868,
+        4.4763,
+        4.4086,
+        4.3168,
+        4.2314,
+        4.1605,
+        4.133,
+        4.1218,
+        4.1059,
+        4.0986,
+        4.0907,
+        4.0855,
+        4.0779,
+        4.0731
+      ],
+      "train_per_case": {
+        "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+          "early_ste": 6.4732,
+          "future_ste": 5.6928
+        },
+        "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+          "early_ste": 4.0989,
+          "future_ste": 2.5717
+        },
+        "DILI_AZITHROMYCIN_PMC13578465": {
+          "early_ste": 3.3684,
+          "future_ste": 2.2196
+        }
+      },
+      "val_per_case": {
+        "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+          "early_fit_ste_day_le_1": 2.1111,
+          "holdout_future_ste_day_gt_1": 2.8136,
+          "fitted_onset_h": -27.76,
+          "fitted_severity": 1.218,
+          "fitted_host_z": -0.716,
+          "early_trace": [
+            2.2394,
+            2.1922,
+            2.1553,
+            2.1553,
+            2.1516,
+            2.1315,
+            2.1238,
+            2.1155,
+            2.1134,
+            2.1111
+          ]
+        },
+        "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+          "early_fit_ste_day_le_1": 6.3433,
+          "holdout_future_ste_day_gt_1": 2.3072,
+          "fitted_onset_h": -93.49,
+          "fitted_severity": 0.835,
+          "fitted_host_z": -1.5,
+          "early_trace": [
+            6.6078,
+            6.5871,
+            6.5871,
+            6.4693,
+            6.3864,
+            6.3492,
+            6.3433,
+            6.3433,
+            6.3433,
+            6.3433
+          ]
+        }
+      },
+      "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\DIAG-20261213-D16.npz"
+    },
+    {
+      "entry_id": "DIAG-20261213-D24",
+      "state_dim": 24,
+      "n_mech_subblocks": 4,
+      "n_shared_plus_train_params": 3950,
+      "optimizer": "SPSA_Adam_NumPy",
+      "train_steps": 180,
+      "val_steps_per_case": 90,
+      "train_elapsed_s": 52.14,
+      "val_elapsed_s": 19.83,
+      "total_elapsed_s": 72.3,
+      "train_all_ste_final": 4.0065,
+      "train_future_ste_mean": 3.5597,
+      "val_holdout_early_ste_mean": 4.2752,
+      "val_holdout_future_ste_mean": 2.5571,
+      "train_trace": [
+        4.8852,
+        4.7763,
+        4.7119,
+        4.635,
+        4.5401,
+        4.4517,
+        4.3454,
+        4.3156,
+        4.2695,
+        4.2135,
+        4.165,
+        4.1377,
+        4.1066,
+        4.085,
+        4.0644,
+        4.046,
+        4.0312,
+        4.0183,
+        4.0065
+      ],
+      "train_per_case": {
+        "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+          "early_ste": 6.2345,
+          "future_ste": 5.7312
+        },
+        "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+          "early_ste": 3.7448,
+          "future_ste": 2.2378
+        },
+        "DILI_AZITHROMYCIN_PMC13578465": {
+          "early_ste": 3.6386,
+          "future_ste": 2.7102
+        }
+      },
+      "val_per_case": {
+        "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+          "early_fit_ste_day_le_1": 2.0456,
+          "holdout_future_ste_day_gt_1": 2.6419,
+          "fitted_onset_h": -29.75,
+          "fitted_severity": 0.903,
+          "fitted_host_z": -0.885,
+          "early_trace": [
+            2.1196,
+            2.1032,
+            2.0841,
+            2.0674,
+            2.0599,
+            2.0548,
+            2.0507,
+            2.0484,
+            2.0471,
+            2.0456
+          ]
+        },
+        "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+          "early_fit_ste_day_le_1": 6.5049,
+          "holdout_future_ste_day_gt_1": 2.4722,
+          "fitted_onset_h": -89.59,
+          "fitted_severity": 1.032,
+          "fitted_host_z": 1.31,
+          "early_trace": [
+            6.6809,
+            6.5887,
+            6.5395,
+            6.519,
+            6.5099,
+            6.5067,
+            6.5056,
+            6.5052,
+            6.505,
+            6.5049
+          ]
+        }
+      },
+      "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\DIAG-20261213-D24.npz"
+    },
+    {
+      "entry_id": "DIAG-20261213-D48",
+      "state_dim": 48,
+      "n_mech_subblocks": 8,
+      "n_shared_plus_train_params": 4886,
+      "optimizer": "SPSA_Adam_NumPy",
+      "train_steps": 180,
+      "val_steps_per_case": 90,
+      "train_elapsed_s": 56.35,
+      "val_elapsed_s": 15.62,
+      "total_elapsed_s": 72.35,
+      "train_all_ste_final": 4.2485,
+      "train_future_ste_mean": 3.7144,
+      "val_holdout_early_ste_mean": 4.0808,
+      "val_holdout_future_ste_mean": 2.4042,
+      "train_trace": [
+        4.8926,
+        4.8085,
+        4.7813,
+        4.735,
+        4.6813,
+        4.6112,
+        4.5421,
+        4.498,
+        4.4613,
+        4.4189,
+        4.3823,
+        4.3439,
+        4.3194,
+        4.2992,
+        4.2908,
+        4.2839,
+        4.2705,
+        4.2583,
+        4.2485
+      ],
+      "train_per_case": {
+        "PNEUMONIA_BACTERIAL_CAP_PMC13402538": {
+          "early_ste": 6.377,
+          "future_ste": 5.6524
+        },
+        "CHOLANGITIS_CHOLEDOCHOLITHIASIS_PMC10956482": {
+          "early_ste": 4.0875,
+          "future_ste": 2.2923
+        },
+        "DILI_AZITHROMYCIN_PMC13578465": {
+          "early_ste": 4.126,
+          "future_ste": 3.1985
+        }
+      },
+      "val_per_case": {
+        "PNEUMONIA_VIRAL_COVID19_PMC7008073": {
+          "early_fit_ste_day_le_1": 2.0049,
+          "holdout_future_ste_day_gt_1": 2.7606,
+          "fitted_onset_h": -17.58,
+          "fitted_severity": 0.879,
+          "fitted_host_z": 1.212,
+          "early_trace": [
+            2.0808,
+            2.0479,
+            2.0214,
+            2.0054,
+            2.0054,
+            2.0054,
+            2.0053,
+            2.005,
+            2.0049,
+            2.0049
+          ]
+        },
+        "PYELONEPHRITIS_NONOBSTRUCTIVE_ECOLI_BACTEREMIA_PMC13482164": {
+          "early_fit_ste_day_le_1": 6.1567,
+          "holdout_future_ste_day_gt_1": 2.0477,
+          "fitted_onset_h": -110.16,
+          "fitted_severity": 0.837,
+          "fitted_host_z": -1.5,
+          "early_trace": [
+            6.4699,
+            6.4025,
+            6.3184,
+            6.2367,
+            6.1717,
+            6.1567,
+            6.1567,
+            6.1567,
+            6.1567,
+            6.1567
+          ]
+        }
+      },
+      "artifact_quarantine_path": "C:\\Users\\wangw\\.yakuai\\scratch\\vesmed_step2_20261213\\diag_out\\DIAG-20261213-D48.npz"
+    }
+  ]
+}
