@@ -34,8 +34,8 @@
     22
   ],
   "tau_z_h": [
-    12.0,
-    32.0
+    6.0,
+    20.0
   ],
   "etio_treatment_channels": [
     2,
@@ -73,8 +73,8 @@
           0.08
         ],
         [
-          0.55,
-          0.45,
+          0.72,
+          0.28,
           0.0,
           0.0,
           0.0,
@@ -91,8 +91,8 @@
           0.0
         ],
         [
-          0.55,
-          0.45,
+          0.65,
+          0.35,
           0.0,
           0.0,
           0.0,
@@ -100,8 +100,8 @@
           0.0
         ],
         [
-          0.55,
-          0.45,
+          0.65,
+          0.35,
           0.0,
           0.0,
           0.0,
@@ -147,17 +147,17 @@
           0.0,
           0.0,
           0.0,
-          -0.7
+          -0.95
         ],
         [
           0.0,
           0.0,
           0.0,
-          0.8,
+          0.86,
           0.0,
           0.0,
           0.0,
-          0.35
+          0.55
         ],
         [
           0.0,
@@ -206,8 +206,8 @@
           0.0,
           0.0,
           0.0,
-          0.58,
-          0.1
+          0.52,
+          0.05
         ],
         [
           0.0,
@@ -427,8 +427,8 @@
           ],
           [
             [
-              6.0,
-              -5.2
+              4.2,
+              -3.6
             ]
           ]
         ],
@@ -537,7 +537,7 @@
     "heart_rate": {
       "item_id": "heart_rate",
       "kind": "continuous",
-      "lag_h": 0.0,
+      "lag_h": 4.0,
       "half_life_h": 2.0,
       "n_params": 16,
       "net": {
@@ -545,22 +545,22 @@
         "weights": [
           [
             [
-              1.0,
-              0.0,
+              0.1,
+              0.9,
               0.0,
               0.0
             ],
             [
-              1.0,
-              0.0,
+              0.1,
+              0.9,
               0.0,
               0.0
             ]
           ],
           [
             [
-              -17.0,
-              22.0
+              -16.0,
+              20.0
             ],
             [
               0.0,
@@ -570,7 +570,7 @@
         ],
         "biases": [
           [
-            0.0,
+            -0.25,
             -1.15
           ],
           [
@@ -772,8 +772,8 @@
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "肺胞マクロファージ内レジオネラ増殖負荷 / Intracellular Legionella pulmonary replication (tau_z_h[0] = 12.0h; 細胞内除菌の緩徐さと定型肺炎より遅い解熱経過に対応)",
-      "z1": "肺胞・肺外炎症負荷 / Alveolar & extrapulmonary inflammatory burden (tau_z_h[1] = 32.0h; 有効抗菌薬開始後 24–48h の一過性画像・酸素化悪化と遷延改善に対応)"
+      "z0": "肺胞マクロファージ内レジオネラ増殖負荷 / Intracellular Legionella pulmonary replication (tau_z_h[0] = 6.0h; 定型肺炎 5.0h よりやや緩徐な細胞内除菌・解熱経過を保ちつつ 12–24h の急性発症を再現)",
+      "z1": "肺胞・肺外炎症負荷 / Alveolar & extrapulmonary inflammatory burden (tau_z_h[1] = 20.0h; 定型肺炎 16.0h より緩徐な酸素化・画像改善に対応)"
     },
     "etio_treatment_channels": {
       "a0_ch2": "非定型抗菌薬（マクロライド/キノロン） / Atypical antimicrobial (macrolide / fluoroquinolone; z0 を 0 へ抑制し、z1 が遅れて緩徐寛解；β-ラクタム ch 0 は無効)",
@@ -815,7 +815,7 @@
     "focal_heads_summary": "肺外・画像二値ヘッド (6 頭): crackles, diarrhea, ground_glass_opacity, headache, myalgia, pulmonary_consolidation; 局所連続ヘッド (3 頭): heart_rate (相対的徐脈 / Faget sign), serum_creatine_kinase (rhabdomyolysis lag 6h), serum_sodium (SIADH 補助 lag 12h)"
   },
   "notes": {
-    "round_tag": "diseases_pass1",
-    "authoring_mode": "aligned_with_shared_pass1_and_legionella_textbook"
+    "round_tag": "round1_textbook_check",
+    "authoring_mode": "aligned_with_shared_round1_and_legionella_textbook"
   }
 }
