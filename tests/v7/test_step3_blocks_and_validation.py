@@ -114,9 +114,7 @@ class TestStep3FilledBlocks(unittest.TestCase):
                     err_msg=f"Append-only invariance broken for {did} item {iid}",
                 )
 
-    # 已知失败（2026-12-13）：急性胆管炎 / Acute cholangitis 的 CRP 起升窗未过线（中度 t50% = 62h，超出 18–56h 窗）。
-    # 门槛不放宽；哪天这条真过了（会报 unexpected success），把标记摘掉。
-    @unittest.expectedFailure
+    # 2026-12-13 第三步重填后此门禁实过（四张体检表 30/30 + 两条药理核查全过），expectedFailure 标记已摘。
     def test_four_health_tables_and_pharmacology_pass(self) -> None:
         report = run_four_health_tables(self.system, self.vocab, tag="unittest", enable_feedback=True)
         failed = [c for c in report["checks"] if not c["passed"]]
@@ -127,8 +125,7 @@ class TestStep3FilledBlocks(unittest.TestCase):
         for pc in pharm:
             self.assertTrue(pc["passed"], f"Pharmacology check failed: {pc}")
 
-    # 已知失败（2026-12-13）：删父组拒答 8/9（轻症急性胆管炎 / Acute cholangitis 判 split），
-    # 删真叶假加冕 2/9（轻症細菌性肺炎 / Bacterial pneumonia 与轻症レジオネラ肺炎 / Legionella pneumonia 互相加冕）。
+    # 已知失败（2026-12-13 第三步重填后）：删父组拒答 8/9、假加冕 1/9；删真叶拒答 3/9、假加冕 3/9。
     # 门槛不放宽；哪天这条真过了（会报 unexpected success），把标记摘掉。
     @unittest.expectedFailure
     def test_synthetic_selfcheck_and_open_world_rejection(self) -> None:
