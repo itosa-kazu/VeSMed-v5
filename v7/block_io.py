@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from .engine_blocks import (
     SlotSpec,
     SparseMLPBlock,
     StateManual,
+    TreatmentChannelSpec,
     V7System,
 )
 
@@ -111,7 +113,45 @@ def load_state_manual(path: Path) -> StateManual:
         dt_h=float(obj.get("dt_h", 2.0)),
         max_lag_h=float(obj.get("max_lag_h", 48.0)),
         h_dim=int(obj.get("h_dim", 8)),
+        treatment_table=parse_treatment_table(obj.get("treatments") or ()),
     )
+
+
+def parse_treatment_table(entries: Any) -> dict[str, tuple[TreatmentChannelSpec, ...]]:
+    """读手册 treatments 里的新写法条目（带 action_ids 与 channels 的）；旧写法条目（无 action_ids）不在这里，照代码原对照走。
+
+    同一个动作名出现在几条新写法条目里时，各条的信号合在一起（按条目次序）。
+    """
+    table: dict[str, list[TreatmentChannelSpec]] = {}
+    for idx, ent in enumerate(entries):
+        if not isinstance(ent, dict) or "action_ids" not in ent:
+            continue
+        aids = ent.get("action_ids")
+        chans = ent.get("channels")
+        if not isinstance(aids, list) or not all(isinstance(a, str) and a for a in aids):
+            raise ValueError(f"treatments[{idx}] ({ent.get('id')!r}): action_ids must be a list of non-empty strings")
+        if not isinstance(chans, list) or not chans:
+            raise ValueError(f"treatments[{idx}] ({ent.get('id')!r}): channels must be a non-empty list")
+        specs: list[TreatmentChannelSpec] = []
+        for c in chans:
+            if not isinstance(c, dict):
+                raise ValueError(f"treatments[{idx}] ({ent.get('id')!r}): each channel must be an object")
+            tgt = str(c.get("target"))
+            if tgt not in ("etio", "phys", "readout"):
+                raise ValueError(f"treatments[{idx}] ({ent.get('id')!r}): channel target must be etio/phys/readout, got {tgt!r}")
+            ch = c.get("channel_idx")
+            if isinstance(ch, bool) or not isinstance(ch, int) or ch < 0:
+                raise ValueError(f"treatments[{idx}] ({ent.get('id')!r}): channel_idx must be an int >= 0, got {ch!r}")
+            wf = str(c.get("waveform", "step"))
+            if wf not in ("step", "pulse"):
+                raise ValueError(f"treatments[{idx}] ({ent.get('id')!r}): waveform must be step/pulse, got {wf!r}")
+            dur = float(c.get("pulse_duration_h", 24.0))
+            if not math.isfinite(dur) or dur <= 0.0:
+                raise ValueError(f"treatments[{idx}] ({ent.get('id')!r}): pulse_duration_h must be finite and > 0")
+            specs.append(TreatmentChannelSpec(target=tgt, channel_idx=int(ch), waveform=wf, pulse_duration_h=dur))
+        for a in aids:
+            table.setdefault(a, []).extend(specs)
+    return {a: tuple(v) for a, v in table.items()}
 
 
 def save_patient_block(pb: PatientBlock, path: Path, *, notes: dict[str, Any] | None = None) -> str:
@@ -254,6 +294,7 @@ def save_disease_block(
         "write_drive_slots": list(db.write_drive_slots),
         "tau_z_h": list(db.tau_z_h),
         "etio_treatment_channels": list(db.etio_treatment_channels),
+        **({"onset_grid_h": list(db.onset_grid_h)} if db.onset_grid_h is not None else {}),
         "core_net": serialize_mlp(db.core_net),
         "focal_heads": {
             iid: {
@@ -300,6 +341,7 @@ def load_disease_block(path: Path) -> DiseaseBlock:
         etio_treatment_channels=(int(obj["etio_treatment_channels"][0]), int(obj["etio_treatment_channels"][1])),
         focal_heads=fheads,
         differentials=tuple(str(x) for x in raw_diffs),
+        onset_grid_h=(tuple(float(v) for v in obj["onset_grid_h"]) if obj.get("onset_grid_h") is not None else None),
     )
 
 

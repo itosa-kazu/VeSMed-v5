@@ -41,11 +41,16 @@ class TestStep3FilledBlocks(unittest.TestCase):
             self.assertIn(did, raw["disease_blocks"])
 
     def test_block_dimensions_and_input_limits(self) -> None:
-        self.assertEqual(self.system.manual.state_dim, 24)
+        # 第五步：格只许往后加（>= 24），名单是 FOREMAN_LIST 的十个病加急性胆管炎
+        self.assertGreaterEqual(self.system.manual.state_dim, 24)
         self.assertEqual(self.system.manual.dt_h, 2.0)
         self.assertEqual(
             set(self.system.disease_blocks.keys()),
-            {"bacterial_pneumonia", "legionella_pneumonia", "acute_cholangitis"},
+            {
+                "bacterial_pneumonia", "legionella_pneumonia", "influenza_pneumonia", "covid19_pneumonia",
+                "aspiration_pneumonia", "pneumocystis_pneumonia", "interstitial_pneumonia", "pulmonary_tuberculosis",
+                "acute_heart_failure", "pulmonary_embolism", "acute_cholangitis",
+            },
         )
         for sb in self.system.mechanism_block.subblocks:
             self.assertLessEqual(sb.net.n_in, 8)
@@ -58,12 +63,13 @@ class TestStep3FilledBlocks(unittest.TestCase):
                 self.assertLessEqual(fh.net.n_in, 8)
 
     def test_append_only_slot_invariance_on_real_blocks(self) -> None:
-        """在真实填好的 D=24 成品块末尾加第 25 格（旧块不碰新格），三张病块逐时刻轨迹与 D=24 完全一致。"""
+        """在真实填好的成品块末尾再加一格（旧块不碰新格），各病块逐时刻轨迹与加格前完全一致（第五步起 D 不再写死 24）。"""
+        d0 = self.system.manual.state_dim
         manual_25 = StateManual(
             slots=self.system.manual.slots
             + (
                 SlotSpec(
-                    slot_id=24,
+                    slot_id=d0,
                     hint="test_future_slot_24",
                     added_on="2026-12-13",
                     default_tau_h=12.0,
@@ -72,9 +78,10 @@ class TestStep3FilledBlocks(unittest.TestCase):
             dt_h=self.system.manual.dt_h,
             max_lag_h=self.system.manual.max_lag_h,
             h_dim=self.system.manual.h_dim,
+            treatment_table=self.system.manual.treatment_table,
         )
         t_h = np.arange(-24.0, 96.0 + 1e-6, 2.0, dtype=np.float64)
-        pat_feat = np.asarray([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=np.float64)
+        pat_feat = np.zeros((1, self.system.patient_block.s0_net.n_in), dtype=np.float64)
         tx = (TreatmentEvent("abx", 24.0, None, "step", 1.0, "etio", 0),)
 
         for did, db in self.system.disease_blocks.items():
@@ -106,34 +113,51 @@ class TestStep3FilledBlocks(unittest.TestCase):
                 treatments=tx,
                 enable_feedback=True,
             )
-            np.testing.assert_allclose(fw25.state_history[:, :24, :], fw24.state_history, rtol=0.0, atol=1e-12)
-            np.testing.assert_allclose(fw25.state_history[:, 24, :], 0.0, rtol=0.0, atol=1e-12)
+            np.testing.assert_allclose(fw25.state_history[:, :d0, :], fw24.state_history, rtol=0.0, atol=1e-12)
+            np.testing.assert_allclose(fw25.state_history[:, d0, :], 0.0, rtol=0.0, atol=1e-12)
             for iid in fw24.readout_expected:
                 np.testing.assert_allclose(
                     fw25.readout_expected[iid], fw24.readout_expected[iid], rtol=0.0, atol=1e-12,
                     err_msg=f"Append-only invariance broken for {did} item {iid}",
                 )
 
-    # 2026-12-13 第三步重填后此门禁实过（四张体检表 30/30 + 两条药理核查全过），expectedFailure 标记已摘。
-    def test_four_health_tables_and_pharmacology_pass(self) -> None:
-        report = run_four_health_tables(self.system, self.vocab, tag="unittest", enable_feedback=True)
-        failed = [c for c in report["checks"] if not c["passed"]]
-        self.assertEqual(failed, [], f"Health table checks failed: {failed}")
+    # 2026-12-13 第五步拆开（业主 22:03「别让程序插手语意的事」）：
+    # 原来这一条把「没病保持正常」和一串医学期望（CRP 半程窗、AST 先于 ALT、药效多快、宿主背景……）混在一起断言。
+    # 现在只断言机械的（读得了、格式和格数对、数有限、算得动、没病保持正常、接线），
+    # 带医学含义的拆进下一条：照旧门槛算、只报告、不断言（门槛的数原样留在 v7/medical_expectations.py 的报告里）。
+    def test_mechanical_gate_passes(self) -> None:
+        from v7.mechanical_check import run_mechanical_checks
 
-        pharm = run_disease_pharmacology_checks(self.system, self.vocab)
-        self.assertEqual(len(pharm), 2)
-        for pc in pharm:
-            self.assertTrue(pc["passed"], f"Pharmacology check failed: {pc}")
+        problems, n_checks = run_mechanical_checks(self.blocks_dir, self.vocab)
+        self.assertGreater(n_checks, 0)
+        self.assertEqual(problems, [], f"Mechanical gate problems: {problems}")
 
-    # 已知失败（2026-12-13 第三步重填后）：删父组拒答 8/9、假加冕 1/9；删真叶拒答 3/9、假加冕 3/9。
-    # 门槛不放宽；哪天这条真过了（会报 unexpected success），把标记摘掉。
-    @unittest.expectedFailure
-    def test_synthetic_selfcheck_and_open_world_rejection(self) -> None:
+    def test_medical_expectations_report_only(self) -> None:
+        """只报告、不断言：每条旧期望都算出来并写下对不对得上；对不上不让测试失败。"""
+        from v7.medical_expectations import build_report, render_markdown
+
+        rep = build_report(self.blocks_dir, with_selfcheck=False)
+        med = [r for r in rep["rows"] if r["kind"] == "medical"]
+        self.assertGreater(len(med), 0)
+        for r in med:
+            self.assertIsInstance(r["matches_old"], bool)
+            self.assertTrue(r["old_expectation"])
+        md = render_markdown(rep)
+        self.assertIn("对不上", md)
+        n_off = sum(1 for r in med if not r["matches_old"])
+        print(f"\n[medical expectations, report only] {len(med)} rows, off old expectation: {n_off}")
+
+    # 第五步：合成互认、删父组拒答的门槛也是带医学含义的旧期望，改成只报告（门槛原样在 v7/medical_expectations.py 的
+    # selfcheck_* 三行里，照旧算、写进报告）；这里只断言自检跑得完、报告结构齐全。原来的 expectedFailure 标记随之摘掉。
+    def test_synthetic_selfcheck_runs_report_only(self) -> None:
         rep = run_synthetic_selfcheck(self.system, self.vocab)
         s = rep["summary"]
-        self.assertTrue(s["all_in_deck_top1_pass"], f"In-deck selfcheck failed: {s}")
-        self.assertTrue(s["all_leave_parent_rejected_pass"], f"Leave-parent-out rejection failed: {s}")
-        self.assertEqual(s["leave_leaf_out_false_coronation"], "0/9", f"Leave-leaf-out false coronation: {s}")
+        for k in ("n_synthetic_cases", "full_deck_leaf_top1", "leave_leaf_out_rejected", "leave_leaf_out_false_coronation",
+                  "leave_parent_out_rejected", "leave_parent_out_false_coronation", "all_in_deck_top1_pass",
+                  "all_leave_parent_rejected_pass"):
+            self.assertIn(k, s)
+        self.assertGreater(s["n_synthetic_cases"], 0)
+        print(f"\n[synthetic selfcheck, report only] {s}")
 
     def test_post_cutoff_actions_change_predictions_unless_channel_already_active(self) -> None:
         """锁住截止后治疗行为（任务 B）：

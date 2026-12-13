@@ -28,6 +28,7 @@ DEFAULT_H_DIM: int = 8
 STATE_CLIP_MIN: float = 0.0
 STATE_CLIP_MAX: float = 4.0
 ALLOWED_ACTIVATIONS: tuple[str, ...] = ("relu", "softplus", "tanh")
+ONSET_GRID_MIN_H: float = -2160.0  # 卡上 onset_grid_h 的下限（90 天）：倒推时间轴的计算量上限
 
 
 def _apply_activation(x: np.ndarray, activation: str) -> np.ndarray:
@@ -89,11 +90,24 @@ class SlotSpec:
 
 
 @dataclass(frozen=True)
+class TreatmentChannelSpec:
+    """手册治疗表新写法里的一路信号（第五步起：病例动作 -> 治疗信号的对照由手册声明，不再只靠代码）。"""
+
+    target: str               # "etio" | "phys" | "readout"
+    channel_idx: int
+    waveform: str = "step"    # "step" | "pulse"
+    pulse_duration_h: float = 24.0
+
+
+@dataclass(frozen=True)
 class StateManual:
     slots: tuple[SlotSpec, ...]
     dt_h: float = DEFAULT_DT_H
     max_lag_h: float = DEFAULT_MAX_LAG_H
     h_dim: int = DEFAULT_H_DIM
+    # 手册 treatments 里带 action_ids + channels 的条目：动作名 -> 该动作触发的各路信号。
+    # 空 = 全部动作走 engine_inference.map_v6_actions_to_v7_treatments 里原有的对照（与第五步之前逐字节一致）。
+    treatment_table: Mapping[str, tuple[TreatmentChannelSpec, ...]] = field(default_factory=dict, compare=False, hash=False)
 
     def __post_init__(self) -> None:
         if len(self.slots) == 0:
@@ -129,6 +143,7 @@ class StateManual:
             dt_h=self.dt_h,
             max_lag_h=self.max_lag_h,
             h_dim=self.h_dim,
+            treatment_table=self.treatment_table,
         )
 
 
@@ -442,6 +457,8 @@ class DiseaseBlock:
     etio_treatment_channels: tuple[int, int] = (0, 1)
     focal_heads: dict[str, FocalHead] = field(default_factory=dict)
     differentials: tuple[str, ...] = ()    # 仅给人和填数上下文看的鉴别对象病卡 id 列表，不进前向/倒推、不计参数量
+    # 第五步起：这张卡自己声明的倒推起病时刻网格（小时，相对第一个所见，<= 0）；None = 用 infer_v7 的默认网格。
+    onset_grid_h: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         if len(self.read_global_slots) > 2:
@@ -456,6 +473,14 @@ class DiseaseBlock:
             raise ValueError(
                 f"{self.disease_id}: core_net.n_out={self.core_net.n_out} != expected {expected_out} (2 + {len(self.write_drive_slots)})"
             )
+        if self.onset_grid_h is not None:
+            if len(self.onset_grid_h) == 0:
+                raise ValueError(f"{self.disease_id}: onset_grid_h must be non-empty when given")
+            for v in self.onset_grid_h:
+                if not math.isfinite(v) or v > 0.0 or v < ONSET_GRID_MIN_H:
+                    raise ValueError(
+                        f"{self.disease_id}: onset_grid_h values must be finite and in [{ONSET_GRID_MIN_H}, 0], got {self.onset_grid_h}"
+                    )
 
     def n_params(self) -> int:
         return self.core_net.n_params() + sum(fh.n_params() for fh in self.focal_heads.values())

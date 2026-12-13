@@ -138,19 +138,28 @@ class TestStep3ForecastAlignmentC1C2(unittest.TestCase):
             )
 
     def test_c2_unmodeled_item_persistent_offset_matches_gaussian_conditional_expectation(self) -> None:
-        """C2：卡与读数头都不动的项（hemoglobin 恒为 10.6），未来预测落在 10.6 一侧且精确等于 cov_base 条件期望。"""
-        base_pat = _synthesize_patient(self.system, self.vocab, "bacterial_pneumonia", 1.0)
-        self.assertNotIn("hemoglobin", self.system.readout_block.heads)
-        for db in self.system.disease_blocks.values():
-            self.assertNotIn("hemoglobin", db.focal_heads)
+        """C2：卡与读数头都不动的项（恒为健康范围下方的同一个值），未来预测落在观测值一侧且精确等于 cov_base 条件期望。
 
-        hb_obs_val = 10.6
+        第五步起不再写死 hemoglobin（填数那场给它加了读数头）：从现有块里挑第一个「没有读数头、也没有任何卡的焦点头」的
+        非对数连续项来测——测的是预测代码，不是块的内容。
+        """
+        base_pat = _synthesize_patient(self.system, self.vocab, "bacterial_pneumonia", 1.0)
+        modeled = set(self.system.readout_block.heads) | {i for db in self.system.disease_blocks.values() for i in db.focal_heads}
+        modeled |= set(self.system.patient_block.baseline_item_ids)
+        cands = sorted(
+            it.id for it in self.vocab.items.values()
+            if it.kind == "continuous" and not it.log_scale and it.healthy_range is not None and it.id not in modeled
+        )
+        self.assertTrue(cands, "no unmodeled non-log continuous item left in the vocabulary")
+        iid = cands[0]
+        lo, hi = self.vocab.items[iid].healthy_range
+        hb_obs_val = float(lo - 0.35 * (hi - lo))
         extra_obs = (
-            V6Observation(t_h=0.0, item_id="hemoglobin", value=hb_obs_val),
-            V6Observation(t_h=24.0, item_id="hemoglobin", value=hb_obs_val),
+            V6Observation(t_h=0.0, item_id=iid, value=hb_obs_val),
+            V6Observation(t_h=24.0, item_id=iid, value=hb_obs_val),
         )
         pat = V6Patient(
-            case_id="SYN_C2_HB_OFFSET",
+            case_id="SYN_C2_UNMODELED_OFFSET",
             observations=base_pat.observations + extra_obs,
             actions=base_pat.actions,
             modifiers=base_pat.modifiers,
@@ -159,7 +168,7 @@ class TestStep3ForecastAlignmentC1C2(unittest.TestCase):
             reported_onset_h=base_pat.reported_onset_h,
             onset_inquired=base_pat.onset_inquired,
         )
-        fc_targets = (("hemoglobin", 3.0), ("hemoglobin", 5.0))
+        fc_targets = ((iid, 3.0), (iid, 5.0))
         res = infer_v7(
             self.system,
             pat,
@@ -168,9 +177,10 @@ class TestStep3ForecastAlignmentC1C2(unittest.TestCase):
             top_k_coarse=len(self.system.disease_blocks),
             forecast_targets=fc_targets,
         )
+        # 各卡那几份都走同一条基线条件期望；「都不像」那一份走的是另一条回归式，所以要它的后验可以忽略
         self.assertLess(res.p_unknown, 1e-4)
 
-        hb_item = self.vocab.items["hemoglobin"]
+        hb_item = self.vocab.items[iid]
         mid = float(hb_item.healthy_mid_log())
         # 手算 m=2 观测在 cov_base = (0.75*sig)^2 * 1 + (0.66*sig)^2 * I 下的精确高斯条件期望
         shrink_m2 = (2.0 * (0.75 ** 2)) / (2.0 * (0.75 ** 2) + (0.66 ** 2))
@@ -178,7 +188,7 @@ class TestStep3ForecastAlignmentC1C2(unittest.TestCase):
 
         for key in fc_targets:
             pred = res.predicted_future_labs[key]
-            self.assertLess(abs(pred - hb_obs_val), abs(pred - mid), f"{key}: pred={pred} not closer to 10.6 than mid={mid}")
+            self.assertLess(abs(pred - hb_obs_val), abs(pred - mid), f"{key}: pred={pred} not closer to obs={hb_obs_val} than mid={mid}")
             self.assertAlmostEqual(pred, expected_hb, places=3, msg=f"{key}: pred={pred} != exact conditional mean {expected_hb}")
 
     def test_c3_unobserved_early_items_use_constant_prior_or_baseline(self) -> None:

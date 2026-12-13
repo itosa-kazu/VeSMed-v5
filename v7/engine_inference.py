@@ -84,7 +84,10 @@ def extract_patient_static_features(patient: V6Patient, n_in: int = 7, host_z: f
     return vec
 
 
-def map_v6_actions_to_v7_treatments(patient: V6Patient) -> tuple[TreatmentEvent, ...]:
+def map_v6_actions_to_v7_treatments(
+    patient: V6Patient,
+    treatment_table: Mapping[str, Sequence[Any]] | None = None,
+) -> tuple[TreatmentEvent, ...]:
     """将病例中的动作统一转换为 V7 的带时刻脉冲/阶跃 TreatmentEvent（零病名特判，纯药理通道映射）。
 
     通道约定（写入 v7/blocks/state_manual.json）：
@@ -95,10 +98,29 @@ def map_v6_actions_to_v7_treatments(patient: V6Patient) -> tuple[TreatmentEvent,
     - phys ch 1: 輸液蘇生 (iv_fluid_resuscitation)
     - phys ch 2 / readout ch 3: 昇圧薬 (start_vasopressors)
     - phys ch 3 / readout ch 2: 抗IL-6受容体抗体トシリズマブ (start_tocilizumab)
+
+    第五步起：手册 treatments 里用新写法（action_ids + channels）声明过的动作名，一律按手册发信号，
+    下面写死的对照只管手册没声明的动作名（手册不声明任何新写法条目时，结果与第五步之前逐字节一致）。
     """
     out: list[TreatmentEvent] = []
+    table = treatment_table or {}
     for act in patient.actions:
         aid = act.action_id
+        if aid in table:
+            for j, spec in enumerate(table[aid]):
+                out.append(
+                    TreatmentEvent(
+                        f"{aid}#{j}",
+                        act.t_h,
+                        None,
+                        waveform=spec.waveform,
+                        dose_scale=1.0,
+                        target=spec.target,
+                        channel_idx=int(spec.channel_idx),
+                        pulse_duration_h=float(spec.pulse_duration_h),
+                    )
+                )
+            continue
         if aid == "start_antibiotics":
             out.append(TreatmentEvent(aid, act.t_h, None, waveform="step", dose_scale=1.0, target="etio", channel_idx=0))
             out.append(TreatmentEvent(aid + "_atyp", act.t_h, None, waveform="step", dose_scale=1.0, target="etio", channel_idx=2))
@@ -1486,6 +1508,7 @@ def infer_v7(
     enable_feedback: bool = True,
     use_batched_mech: bool = True,
     mech_dtype: str | None = None,
+    patient_feature_overrides: Mapping[int, float] | None = None,
 ) -> V7InferenceResult:
     """通用两阶段倒推诊断：阶段 1 稀疏粗筛 -> 阶段 2 Top-K 状态线递推细算（中网格预筛 + 全网格精算）-> 开放世界归一化与未来预测。"""
     t_total0 = time.perf_counter()
@@ -1494,33 +1517,70 @@ def infer_v7(
     scr = screener if screener is not None else CoarseScreener.build(system, vocab)
     top_candidates, _, coarse_ms = scr.screen(patient, vocab, top_k=top_k_coarse, return_all_scores=False)
 
+    # 第五步起：病人特征里手册已定义、但 V6Patient 带不进来的几路（如免疫抑制 idx 5、粒细胞缺乏 idx 4），
+    # 调用方可按特征下标直接给值；None = 与第五步之前完全一致。
+    def _pat_feat(hz_: float) -> np.ndarray:
+        vec_ = extract_patient_static_features(patient, n_in=n_pat_in, host_z=float(hz_))
+        if patient_feature_overrides:
+            for k_, v_ in patient_feature_overrides.items():
+                if 0 <= int(k_) < n_pat_in - 1:
+                    vec_[int(k_)] = float(v_)
+        return vec_
+
+    n_pat_in = system.patient_block.s0_net.n_in
+
     # 构建离散候选隐变量笛卡尔积网格 (onset × severity × host_z)
-    on_arr = np.asarray(onset_grid_h, dtype=np.float64)
+    # 第五步起：卡上声明了 onset_grid_h 的用卡自己的起病网格，其余用本函数参数里的默认网格（网格形状与次序不变）。
     sv_arr = np.asarray(severity_grid, dtype=np.float64)
     hz_arr = np.asarray(host_z_grid, dtype=np.float64)
+    default_on_arr = np.asarray(onset_grid_h, dtype=np.float64)
+
+    def _card_onset_arr(did_: str) -> np.ndarray:
+        og = system.disease_blocks[did_].onset_grid_h
+        return default_on_arr if og is None else np.asarray(og, dtype=np.float64)
+
+    def _card_grid(did_: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        on_d = _card_onset_arr(did_)
+        m_on, m_sv, m_hz = np.meshgrid(on_d, sv_arr, hz_arr, indexing="ij")
+        return on_d, m_on.ravel(), m_sv.ravel(), m_hz.ravel()
+
+    on_arr = default_on_arr
     mesh_on, mesh_sv, mesh_hz = np.meshgrid(on_arr, sv_arr, hz_arr, indexing="ij")
     flat_on = mesh_on.ravel()
     flat_sv = mesh_sv.ravel()
     flat_hz = mesh_hz.ravel()
     g_len = len(flat_on)
+    earliest_onset = min(
+        [float(np.min(flat_on))] + [float(np.min(_card_onset_arr(d))) for d in top_candidates]
+    )
 
     # 统一时间轴覆盖最早起病至最晚观测/预测视野
     obs_ts = [o.t_h for o in patient.observations] or [0.0]
     fc_ts = [d * 24.0 for _iid, d in forecast_targets]
-    min_t = min(float(np.min(flat_on)), min(obs_ts), 0.0)
+    min_t = min(earliest_onset, min(obs_ts), 0.0)
     max_t = max(max(obs_ts), max(fc_ts) if fc_ts else 0.0, patient.current_time_h())
     dt_h = system.manual.dt_h
     t_start = math.floor(min_t / dt_h) * dt_h
     t_end = math.ceil(max_t / dt_h) * dt_h + dt_h
     t_h = np.arange(t_start, t_end + 1e-6, dt_h, dtype=np.float64)
 
+    # 第五步起：每张卡用自己的时间轴（从它自己最早的起病时刻起），卡上起病网格很长的病（如慢性病）不拖慢别的卡；
+    # 没声明 onset_grid_h 的卡的时间轴与第五步之前完全相同。
+    def _card_t_axis(did_: str) -> np.ndarray:
+        if system.disease_blocks[did_].onset_grid_h is None:
+            mt_ = min(float(np.min(default_on_arr)), min(obs_ts), 0.0)
+        else:
+            mt_ = min(float(np.min(_card_onset_arr(did_))), min(obs_ts), 0.0)
+        ts_ = math.floor(mt_ / dt_h) * dt_h
+        return np.arange(ts_, t_end + 1e-6, dt_h, dtype=np.float64)
+
     # 患者基础特征矩阵 (G, n_pat_in)
     n_pat_in = system.patient_block.s0_net.n_in
     pat_feats = np.stack(
-        [extract_patient_static_features(patient, n_in=n_pat_in, host_z=float(hz)) for hz in flat_hz],
+        [_pat_feat(float(hz)) for hz in flat_hz],
         axis=0,
     )
-    treatments = map_v6_actions_to_v7_treatments(patient)
+    treatments = map_v6_actions_to_v7_treatments(patient, system.manual.treatment_table)
 
     obs_item_ids = {o.item_id for o in patient.observations if o.item_id in vocab.items}
     fc_item_ids = {iid for iid, _day in forecast_targets if iid in vocab.items}
@@ -1569,16 +1629,17 @@ def infer_v7(
 
     use_two_step_fine = (top_k_fine > 0) and (len(top_candidates) > top_k_fine) and (g_len > 6)
     if use_two_step_fine:
-        med_on_vals = (float(on_arr[0]), float(on_arr[len(on_arr) // 2]), float(on_arr[-1])) if len(on_arr) >= 3 else tuple(float(v) for v in on_arr)
         med_sv_vals = (float(sv_arr[0]), float(sv_arr[-1])) if len(sv_arr) >= 2 else tuple(float(v) for v in sv_arr)
-        m_on, m_sv = np.meshgrid(np.asarray(med_on_vals, dtype=np.float64), np.asarray(med_sv_vals, dtype=np.float64), indexing="ij")
-        med_flat_on = m_on.ravel()
-        med_flat_sv = m_sv.ravel()
-        g_med = len(med_flat_on)
-        med_pat_feats = np.repeat(extract_patient_static_features(patient, n_in=n_pat_in, host_z=0.0)[None, :], g_med, axis=0)
 
         for did in top_candidates:
             db = system.disease_blocks[did]
+            on_arr_d = _card_onset_arr(did)
+            med_on_vals = (float(on_arr_d[0]), float(on_arr_d[len(on_arr_d) // 2]), float(on_arr_d[-1])) if len(on_arr_d) >= 3 else tuple(float(v) for v in on_arr_d)
+            m_on, m_sv = np.meshgrid(np.asarray(med_on_vals, dtype=np.float64), np.asarray(med_sv_vals, dtype=np.float64), indexing="ij")
+            med_flat_on = m_on.ravel()
+            med_flat_sv = m_sv.ravel()
+            g_med = len(med_flat_on)
+            med_pat_feats = np.repeat(_pat_feat(0.0)[None, :], g_med, axis=0)
             tf0 = time.perf_counter()
             fw_med = forward_simulate(
                 manual=system.manual,
@@ -1587,7 +1648,7 @@ def infer_v7(
                 readout_block=system.readout_block,
                 diseases=(db,),
                 vocab=vocab,
-                t_h=t_h,
+                t_h=_card_t_axis(did),
                 patient_features=med_pat_feats,
                 onset_h_per_disease=(med_flat_on,),
                 severity_per_disease=(med_flat_sv,),
@@ -1622,6 +1683,15 @@ def infer_v7(
 
     for did in fine_candidates:
         db = system.disease_blocks[did]
+        if db.onset_grid_h is None:
+            flat_on_d, flat_sv_d, pat_feats_d, g_len_d = flat_on, flat_sv, pat_feats, g_len
+        else:
+            _on_d, flat_on_d, flat_sv_d, flat_hz_d = _card_grid(did)
+            g_len_d = len(flat_on_d)
+            pat_feats_d = np.stack(
+                [_pat_feat(float(hz)) for hz in flat_hz_d],
+                axis=0,
+            )
         tf0 = time.perf_counter()
         fw = forward_simulate(
             manual=system.manual,
@@ -1630,10 +1700,10 @@ def infer_v7(
             readout_block=system.readout_block,
             diseases=(db,),
             vocab=vocab,
-            t_h=t_h,
-            patient_features=pat_feats,
-            onset_h_per_disease=(flat_on,),
-            severity_per_disease=(flat_sv,),
+            t_h=_card_t_axis(did),
+            patient_features=pat_feats_d,
+            onset_h_per_disease=(flat_on_d,),
+            severity_per_disease=(flat_sv_d,),
             treatments=treatments,
             explicit_baseline_labs=explicit_baseline_labs,
             only_readout_items=needed_items,
@@ -1651,7 +1721,7 @@ def infer_v7(
         c_star = float(c_grid[g_star])
         gof_p_star = _chi2_sf_approx(float(q_grid[g_star]), int(df_grid[g_star]))
         gof_excess = max(0.0, (u_star + c_star) - GOF_ALLOWANCE_NATS)
-        log_marg_raw = float(_logsumexp(ll_grid) - math.log(g_len))
+        log_marg_raw = float(_logsumexp(ll_grid) - math.log(g_len_d))
         log_marg = log_marg_raw - gof_excess
         log_marginals[did] = float(log_marg)
         cand_gof_info[did] = (gof_p_star, u_star, c_star)
