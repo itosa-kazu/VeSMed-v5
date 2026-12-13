@@ -18,6 +18,10 @@ Gemini 在一场对话里俯看整张鉴别表、凭直觉来回改（可以回�
 - `mechanical_gate_*.txt`：机械关卡（`python -m v7.mechanical_check`）的输出。
 - `medical_expectations.md`：带医学含义的旧期望照跑的结果（只记录，不当关卡，不给 Gemini）。
 - `FROZEN_step5.md`：冻结指纹。
+- 冻结后（不动块、卡、提示、引擎参数）：
+  - `medical_expectations.md/.json`：在冻结的十一张卡上重出（63 条，对不上 7 条）。
+  - `practice6_internal_ste.json`、`practice6_internal.txt`：往后化验误差（因果截止，只当内部参考，不当成败、不回灌）。`v7.evaluate_step3_pilot` 写死了「V7 三张卡对 V6 同三张卡」，十一张卡跑不了；`internal_ste.py` 调它同一个逐例函数 `_run_v7_on_case`，只算 V7 这一路。跑法：`PYTHONPATH=. python v7/step5_ten_diseases_run/internal_ste.py <out.json> <bundle_sha256>`。
+  - 业主看的「真实病例它怎么想的」那份只放草稿夹，不进仓库。
 
 ## 本步加的代码（引擎外为主）
 - `v7/ask.py`：丢病例进来看思路的入口。
