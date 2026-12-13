@@ -30,8 +30,8 @@
     23
   ],
   "tau_z_h": [
-    3.0,
-    16.0
+    8.0,
+    24.0
   ],
   "etio_treatment_channels": [
     0,
@@ -47,7 +47,7 @@
           0.82,
           0.05,
           -3.6,
-          -0.28
+          0.0
         ],
         [
           0.16,
@@ -55,7 +55,7 @@
           0.82,
           0.05,
           -3.6,
-          -0.28
+          0.0
         ],
         [
           0.95,
@@ -63,7 +63,7 @@
           0.0,
           0.0,
           0.0,
-          -0.3
+          -0.1
         ],
         [
           1.0,
@@ -109,7 +109,7 @@
       [
         [
           1.0,
-          -0.4,
+          -0.35,
           0.0,
           0.0,
           0.0,
@@ -128,53 +128,53 @@
           0.0
         ],
         [
-          0.25,
-          -0.1,
-          0.0,
-          0.68,
-          0.16,
           0.0,
           0.0,
-          -0.16
-        ],
-        [
-          0.15,
-          -0.06,
           0.0,
-          0.78,
-          0.08,
+          0.76,
+          0.4,
           0.0,
           0.0,
-          -0.15
-        ],
-        [
-          0.15,
-          -0.06,
-          0.0,
-          0.68,
-          0.12,
-          0.0,
-          0.0,
-          -0.22
+          -0.6
         ],
         [
           0.0,
           0.0,
           0.0,
-          0.1,
+          0.8,
+          0.3,
+          0.0,
+          0.0,
+          -0.35
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.65,
+          0.3,
+          0.0,
+          0.0,
+          -0.4
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
           0.05,
-          0.25,
-          0.18,
+          0.03,
+          0.28,
+          0.12,
           0.0
         ],
         [
           0.0,
           0.0,
           0.0,
-          0.14,
-          0.74,
+          0.12,
+          0.66,
           0.0,
-          0.18,
+          0.85,
           0.0
         ],
         [
@@ -193,7 +193,7 @@
           0.0,
           0.0,
           0.0,
-          0.75,
+          1.55,
           0.0,
           0.0
         ]
@@ -202,13 +202,13 @@
     "biases": [
       [
         0.0,
-        -1.35,
+        -1.5,
         0.0,
         0.0,
         0.0,
-        -0.65,
-        -0.8,
-        -1.1
+        -0.85,
+        -0.85,
+        -1.15
       ],
       [
         0.0,
@@ -351,7 +351,7 @@
           ],
           [
             [
-              6.8
+              7.2
             ]
           ]
         ],
@@ -423,7 +423,7 @@
           ],
           [
             [
-              5.9
+              5.6
             ]
           ]
         ],
@@ -459,7 +459,7 @@
           ],
           [
             [
-              6.2
+              5.6
             ]
           ]
         ],
@@ -551,12 +551,12 @@
   },
   "unit_notes": {
     "lesion_states": {
-      "z0": "肺胞内細菌増殖負荷 / Alveolar bacterial replication load (tau_z_h[0] = 3.0h)",
-      "z1": "大葉性実変・好中球性滲出負荷 / Lobar consolidation & neutrophilic exudate burden (tau_z_h[1] = 16.0h)"
+      "z0": "肺胞内細菌増殖負荷 / Alveolar bacterial replication load (tau_z_h[0] = 8.0h; 抗菌薬投与後の溶菌・PAMP 残存と 24–48h 解熱経過に対応)",
+      "z1": "大葉性実変・好中球性滲出負荷 / Lobar consolidation & neutrophilic exudate burden (tau_z_h[1] = 24.0h; 48–72h 臨床安定化と遅発性吸収に対応)"
     },
     "etio_treatment_channels": {
-      "a0_ch0": "β-ラクタム系抗菌薬 / Beta-lactam antimicrobial (u0/z0 を 0 に抑え完全寛解)",
-      "a1_ch1": "ドレナージ / Source control drainage (滲出・実変の補助減衰)"
+      "a0_ch0": "β-ラクタム系抗菌薬 / Beta-lactam antimicrobial (u0/z0 を 0 に抑え、z1 の緩徐な吸収とともに完全寛解)",
+      "a1_ch1": "ドレナージ / Source control drainage (肺胞細菌増殖 z0 には無効、随伴胸水・滲出負荷 z1 のみ極軽度 -0.10 緩和)"
     },
     "core_net_inputs": [
       "0: z0",
@@ -567,30 +567,30 @@
       "5: a1 (etio ch 1)"
     ],
     "core_net_hidden_units": [
-      "u0: alveolar bacterial replication drive (suppressed to 0 by beta-lactam a0=1.0; FiLM h[3] neutropenia, h[4] frailty)",
-      "u1: carrying-capacity saturation knee for z0 (bias -1.35)",
-      "u2: lobar consolidation / neutrophilic exudate drive from z0",
+      "u0: alveolar bacterial replication drive (suppressed to 0 by beta-lactam a0=1.0; unaffected by drainage a1; FiLM h[3] neutropenia +0.22, h[4] frailty +0.10)",
+      "u1: carrying-capacity saturation knee for z0 (bias -1.50)",
+      "u2: lobar consolidation / neutrophilic exudate drive from z0 (FiLM h[3] neutropenia -0.15 blunts alveolar exudate)",
       "u3: active bacterial burden passthrough (z0)",
       "u4: active consolidation burden passthrough (z1)",
-      "u5: high-burden alveolar-capillary spillover knee (z0 > 0.65 -> bacteremia & hypovolemia)",
-      "u6: extensive consolidation knee (z1 > 0.80 -> severe shunt & hypovolemia)",
-      "u7: systemic inflammatory saturation knee (0.60*z0 + 0.40*z1 > 1.10)"
+      "u5: high-burden alveolar-capillary spillover knee (z0 > 0.85 -> bacteremia & severe septic shock; FiLM h[3] +0.20, h[4] +0.15)",
+      "u6: extensive multilobar consolidation knee (z1 > 0.85 -> severe shunt / ARDS & hypovolemia; FiLM h[4] +0.15)",
+      "u7: systemic inflammatory saturation knee (0.60*z0 + 0.40*z1 > 1.15)"
     ],
     "core_net_outputs": [
       "0: z0_target",
       "1: z1_target",
-      "2: du[0] il6_acute_phase",
+      "2: du[0] il6_acute_phase (z0 + z1 双方から駆動し、抗菌薬開始後 24–48h の CRP ピークと緩徐低下を再現)",
       "3: du[1] bacterial_pamp_neutrophil",
       "4: du[2] hypothalamic_fever",
       "5: du[5] hypovolemia",
-      "6: du[8] alveolar_consolidation",
+      "6: du[8] alveolar_consolidation (u6 により重症多葉浸潤・P/F<200 ARDS へ進展)",
       "7: du[11] airway_pleural_irritation",
-      "8: du[23] bacteremia_load"
+      "8: du[23] bacteremia_load (u5 により重症肺炎球菌菌血症・敗血症性ショックを駆動)"
     ],
-    "focal_heads_summary": "局所二値ヘッド: purulent_sputum, pulmonary_consolidation, pulmonary_infiltrate, crackles, decreased_breath_sounds, pleuritic_chest_pain, pleural_effusion, chills_rigors"
+    "focal_heads_summary": "局所二値ヘッド (7 頭): chills_rigors, crackles, decreased_breath_sounds, pleural_effusion, pleuritic_chest_pain, pulmonary_consolidation, purulent_sputum"
   },
   "notes": {
-    "round_tag": "diseases_round4",
-    "authoring_mode": "isolated_textbook_physiology_zero_patch"
+    "round_tag": "diseases_pass1",
+    "authoring_mode": "aligned_with_shared_pass1_and_cap_textbook"
   }
 }
