@@ -180,6 +180,14 @@ def gmres_columns(A, d: np.ndarray, B: np.ndarray, rtol: float = GMRES_RTOL, kma
     return X, iters, bool(np.all(np.linalg.norm(R, axis=0) <= goal))
 
 
+class LinearMiss(Exception):
+    """A sparse LU solve whose residual is above the line GMRES converges to: the walk stops here by name."""
+
+    def __init__(self, worst: float, columns: int):
+        super().__init__(worst, columns)
+        self.worst, self.columns = worst, columns
+
+
 class Linear:
     """One W per step, solved for any number of right-hand sides: sparse LU or batched Jacobi-GMRES."""
 
@@ -196,17 +204,34 @@ class Linear:
                 self.lu = splu(W, **LU_OPTIONS)
             except RuntimeError:          # exactly singular
                 return False
+            self.W, self.d = W, W.diagonal()      # for the residual of every solve (``residual``)
         else:
             self.W, self.d = W.tocsr(), W.diagonal()
             if not np.all(self.d != 0):
                 return False
         return True
 
+    def residual(self, B: np.ndarray, X: np.ndarray) -> None:
+        """The LU's answer measured as ``gmres_columns`` measures its own: per column, |(B - W X) / d| against
+        GMRES_RTOL x |B / d| (d = W's diagonal), one sparse product.  Above that line (or not a number) in any column
+        whose B is finite: ``LinearMiss``, and the walk stops by name; nothing else is tried.  A column whose B is not
+        finite is left to the walk's own finite checks, as before."""
+        B2, X2 = B.reshape(len(B), -1), X.reshape(len(X), -1)
+        with np.errstate(all="ignore"):
+            res = np.linalg.norm((B2 - self.W @ X2) / self.d[:, None], axis=0)
+            goal = GMRES_RTOL * np.linalg.norm(B2 / self.d[:, None], axis=0)
+            ratio = res / np.linalg.norm(B2 / self.d[:, None], axis=0)
+        bad = np.all(np.isfinite(B2), axis=0) & ~(res <= goal)
+        if np.any(bad):
+            raise LinearMiss(float(np.max(np.where(np.isnan(ratio[bad]), np.inf, ratio[bad]))), int(np.sum(bad)))
+
     def solve(self, B: np.ndarray) -> np.ndarray:
         one = B.ndim == 1
         self.stats["linear_columns"] += 1 if one else B.shape[1]
         if self.kind == "lu":
-            return self.lu.solve(B)
+            X = self.lu.solve(B)
+            self.residual(B, X)
+            return X
         X, iters, ok = gmres_columns(self.W, self.d, B)
         self.stats["gmres_iterations"] += iters
         self.stats["gmres_not_converged"] += int(not ok)
@@ -470,7 +495,10 @@ class Walk:
             land = min([t_b] + [o for o in outs if o > t])
             h_free = self.h
             h = min(h_free, land - t)
-            st = self.attempt(t, y, f0, J, T, h)
+            try:
+                st = self.attempt(t, y, f0, J, T, h)
+            except LinearMiss as miss:
+                return t, y, S, self.unsolved(t, h, miss, "这一步")
             if st is None or st.err > 1.0:
                 self.stats["rejected"] += 1
                 cut = SHRINK if st is None else max(SHRINK, SAFETY * st.err ** (-1.0 / 3.0))
@@ -505,7 +533,10 @@ class Walk:
                 n, top = self.snaps.get(self.c.cells[i], (0, 0.0))
                 self.snaps[self.c.cells[i]] = (n + 1, max(top, amount))
             self.stats["steps"] += 1
-            S_new, K1, K2 = self.sens(st, y, S, J) if self.m else (S, None, None)
+            try:
+                S_new, K1, K2 = self.sens(st, y, S, J) if self.m else (S, None, None)
+            except LinearMiss as miss:
+                return t, y, S, self.unsolved(t, h, miss, "这一步的灵敏度")
             grow = GROW if not rejected else 1.0
             self.h = h * min(grow, SAFETY * st.err ** (-1.0 / 3.0) if st.err > 0 else grow)
             if h < h_free:            # the step was cut to land on an output or a breakpoint
@@ -547,6 +578,12 @@ class Walk:
         ev = self.rhs.evaluate(t, y)
         return [Problem("(积分)", None, "", f"t = {t:.10g} h: 步长缩到不能再缩（最后试的 h = {h:.3g} h），"
                                            f"带灵敏度的前推走不下去：{why}")] + guard.check(self.c, ev, y, self.present)
+
+    def unsolved(self, t: float, h: float, miss: LinearMiss, what: str) -> list[Problem]:
+        return [Problem("(积分)", None, "", f"t = {t:.10g} h（试的 h = {h:.3g} h）：{what}的线性方程 W x = b 用稀疏 LU 解出来，"
+                                           f"残差照 GMRES 的量法（W 的对角缩放、相对右端）最大 {miss.worst:.3g}"
+                                           f"（{miss.columns} 列），超过 GMRES 的收敛线 {GMRES_RTOL:g}；"
+                                           f"带灵敏度的前推停在这里，不换解法")]
 
     # ------------------------------------------------------------ systems ---
     def given(self, t: float, given: Mapping, first: bool = False) -> list[Problem]:

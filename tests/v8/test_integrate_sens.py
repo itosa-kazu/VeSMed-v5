@@ -66,6 +66,49 @@ class LinearSolve(unittest.TestCase):
         self.assertNotEqual(isens.splu(W).solve(b)[0], 0.0)   # the default pivoting does lose it here
         self.assertEqual(isens.LINEAR, "lu")
 
+    def test_lu_residual_above_the_gmres_line_is_named(self):
+        """Every LU solve is measured as GMRES measures its own (Jacobi-scaled residual against GMRES_RTOL x the scaled
+        right-hand side).  Diagonal pivots on [[1, 1e10], [1e10, 1]] leave a residual near 2e-7 of b = (1, 1): that
+        solve raises LinearMiss (one column of two); the same W with partial pivoting, and a W whose diagonal
+        dominates, pass.  Arbitrary numbers, no medical content."""
+        stats = {"linear_columns": 0, "gmres_iterations": 0, "gmres_not_converged": 0}
+        lin = isens.Linear("lu", stats)
+        self.assertTrue(lin.factor(sp.csc_matrix(np.array([[1.0, 1e10], [1e10, 1.0]]))))
+        with self.assertRaises(isens.LinearMiss) as got:
+            lin.solve(np.array([[1.0, 1.0], [1.0, 0.0]]))
+        self.assertGreater(got.exception.worst, integrate.GMRES_RTOL)
+        self.assertEqual(got.exception.columns, 1)
+        ok = isens.Linear("lu", stats)
+        self.assertTrue(ok.factor(sp.csc_matrix(np.array([[4.0, 1.0], [1.0, 3.0]]))))
+        ok.solve(np.array([[1.0, 0.0], [1.0, 0.0]]))                 # a zero column passes too (0 <= 0)
+        with np.errstate(all="ignore"):
+            x = ok.solve(np.array([np.nan, 1.0]))                    # not finite: left to the walk's own checks
+        self.assertTrue(np.isnan(x).all())
+
+    def test_a_missed_solve_stops_the_walk_by_name(self):
+        """The walk does not try another solver when an LU solve misses: it stops there with the problem named."""
+        from unittest import mock
+        a, m = linear_system()
+        c = compiled(m)
+        y, present = start(c, {f"d.s{i}": float(i + 1) for i in range(4)})
+        full = isens.run(c, y, present, 0.0, 10.0, S0=np.eye(4), t_out=[10.0], linear="lu", **FD)
+        self.assertEqual(full.stopped, [])
+        calls = []
+
+        def miss(B, X):
+            calls.append(1)
+            if len(calls) == 40:
+                raise isens.LinearMiss(3e-7, 1)
+
+        with mock.patch.object(isens.Linear, "residual", side_effect=miss):
+            r = isens.run(c, y, present, 0.0, 10.0, S0=np.eye(4), t_out=[10.0], linear="lu", **FD)
+        self.assertEqual(len(calls), 40)
+        self.assertEqual(len(r.stopped), 1)
+        self.assertIn("稀疏 LU", r.stopped[0].message)
+        self.assertIn("不换解法", r.stopped[0].message)
+        self.assertLess(r.stats["steps"], full.stats["steps"])
+        self.assertEqual(r.stats["gmres_iterations"], 0)
+
 
 class ClosedForm(unittest.TestCase):
     def test_linear_system_and_its_sensitivity_match_the_matrix_exponential(self):
