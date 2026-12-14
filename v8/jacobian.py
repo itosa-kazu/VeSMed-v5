@@ -332,6 +332,16 @@ class AnalyticJacobian:
             return lay.matrix(vals)
         return self._inputs_scipy(rows, cols, vals)
 
+    def inputs_csc(self, t: float, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``inputs`` as its csc arrays (indptr, indices, data), without making the scipy matrix: the same arrays
+        that matrix would hold."""
+        rows, cols, vals = self.entries(t, y)
+        lay = self._layout("inputs", rows, cols, vals)
+        if lay.ok:
+            return lay.indptr, lay.indices, lay.data(vals)
+        m = self._inputs_scipy(rows, cols, vals)
+        return m.indptr, m.indices, m.data
+
     def _inputs_scipy(self, rows, cols, vals) -> sp.csc_matrix:
         sel = cols >= self.n
         out = sp.csc_matrix((vals[sel], (rows[sel], cols[sel] - self.n)), shape=(self.n, len(self.c.inputs)))

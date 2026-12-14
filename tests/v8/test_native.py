@@ -60,6 +60,36 @@ class AgainstPython(unittest.TestCase):
             np.testing.assert_array_equal(got_e[0], want_e[0])
             np.testing.assert_array_equal(got_e[1], want_e[1])
             np.testing.assert_allclose(got_e[2], want_e[2], rtol=1e-12, atol=1e-15)
+            rhs.memo.clear()
+            rhs.evaluate(t, y)                       # kept with its machine-code evaluation: the Jacobian starts there
+            self.assertIsNotNone(getattr(next(iter(rhs.memo.values())), "native", None))
+            kept = plan.entries(jac, t, y)
+            self.assertEqual([a.tobytes() for a in kept], [a.tobytes() for a in got_e])
+
+    def test_add_row_z_gives_add_rows_bits(self):
+        """add_row_z (only the unit entry or a derived row's entries that are not 0) against add_row (every column) on
+        accumulators built from +0 by adds: rows holding -0, nan and inf, scales negative, inf and nan.  Arbitrary
+        numbers, no medical content."""
+        K = native.kernel()
+        rng = np.random.default_rng(11)
+        width, nd = 7, 3
+        for trial in range(300):
+            G = np.where(rng.random((nd, width)) < 0.5, 0.0, rng.normal(size=(nd, width)))
+            G[rng.random((nd, width)) < 0.15] = -0.0
+            G[rng.random((nd, width)) < 0.05] = rng.choice([np.nan, np.inf, -np.inf])
+            gdone = np.ones(nd, dtype=np.int64)
+            nzc, nzn = np.empty((nd, width), dtype=np.int64), np.zeros(nd, dtype=np.int64)
+            for d in range(nd):
+                K.mark_nz(G, d, nzc, nzn, width)
+            a, b = np.zeros(width), np.zeros(width)
+            for _ in range(6):
+                slot = int(rng.integers(0, width + nd))
+                scale = float(rng.choice([rng.normal(), -abs(rng.normal()), 0.0, -0.0, np.inf, -np.inf, np.nan],
+                                         p=[0.4, 0.3, 0.1, 0.05, 0.05, 0.05, 0.05]))
+                with np.errstate(all="ignore"):
+                    K.add_row(a, slot, scale, G, gdone, width)
+                    K.add_row_z(b, slot, scale, G, gdone, width, nzc, nzn)
+                self.assertEqual(a.tobytes(), b.tobytes(), (trial, slot, scale))
 
     def test_fluxes_with_an_absent_cell_and_inputs_with_slopes(self):
         c = tj.flux_model()
@@ -152,6 +182,38 @@ class AgainstPython(unittest.TestCase):
             out[on] = r
         self.assertTrue(native.attach(c) is not None)
         np.testing.assert_allclose(out[True].y_end, out[False].y_end, rtol=1e-9, atol=1e-12)
+
+
+@unittest.skipUnless(HAS_NUMBA, "numba not installed")
+class SparseProducts(unittest.TestCase):
+    def test_the_walks_products_give_scipys_bits(self):
+        """integrate_sens.times and native_lu.csc_mv_cols / csc_mv1 against scipy's J @ S, J[:, cols] @ X[cols] and
+        J @ x, byte for byte, with repeated rows, explicit zeros, nan and inf.  Arbitrary numbers, no medical content."""
+        import scipy.sparse as sp
+        from v8 import integrate_sens as isens, native_lu
+        keep = native.ON
+        native.ON = True
+        try:
+            rng = np.random.default_rng(5)
+            for trial in range(60):
+                n, k, m = int(rng.integers(1, 30)), int(rng.integers(1, 12)), int(rng.integers(1, 5))
+                J = sp.random(n, k, density=float(rng.uniform(0.05, 0.6)), random_state=rng, format="csc")
+                J.data[rng.random(len(J.data)) < 0.1] = 0.0
+                J.data[rng.random(len(J.data)) < 0.03] = rng.choice([np.nan, np.inf, -np.inf])
+                X = rng.normal(size=(k, m))
+                X[rng.random((k, m)) < 0.1] = -0.0
+                cols = np.flatnonzero(rng.random(k) < 0.5).astype(np.int64)
+                with np.errstate(all="ignore"):
+                    if n == k:
+                        self.assertEqual(isens.times(J, X).tobytes(), (J @ X).tobytes())
+                    self.assertEqual(native_lu.csc_mv(n, J.indptr, J.indices, J.data, X).tobytes(), (J @ X).tobytes())
+                    got = native_lu.csc_mv_cols(n, J.indptr, J.indices, J.data, cols, X)
+                    self.assertEqual(got.tobytes(), np.asarray(J[:, cols.tolist()] @ X[cols]).tobytes())
+                    x = np.ascontiguousarray(X[:, 0])
+                    self.assertEqual(native_lu.csc_mv1(n, J.indptr, J.indices, J.data, x).tobytes(),
+                                     np.asarray(J @ x).ravel().tobytes())
+        finally:
+            native.ON = keep
 
 
 def _python(jac):

@@ -203,7 +203,7 @@ def act_slope(code, a):
 
 # --------------------------------------------------------------- algebra ---
 
-@njit(**OPT)
+@njit(inline="always", **OPT)   # inlined: a call would pass (and count references to) every table
 def factor_value(fi, v, absent, TI, TF, TP, afin, afval, afkey):
     """algebra.Evaluator.factor: (value, stop).  stop = 1 when a strict factor reads an absent value or a curve
     reads outside its domain (the caller then takes the Python evaluation, which names it)."""
@@ -249,7 +249,7 @@ def factor_value(fi, v, absent, TI, TF, TP, afin, afval, afkey):
     return value, stop
 
 
-@njit(**OPT)
+@njit(inline="always", **OPT)   # inlined: a call would pass (and count references to) every table
 def layer_forward(l, h, TI, TF):
     """neural.activate: act(W h + b), plus h when residual."""
     ly_nin, ly_nout, ly_w, ly_b, ly_act, ly_res, ly_gw, ly_gb = TI[54], TI[55], TI[56], TI[57], TI[58], TI[59], \
@@ -539,7 +539,41 @@ def add_block(acc, slot, scale, G, width):
 
 
 @njit(**OPT)
-def factor_row_parts(fi, scale, outer, acc, mode, v, absent, TI, TF, TP, G, gdone, width):
+def add_row_z(acc, slot, scale, G, gdone, width, nzc, nzn):
+    """``add_row`` into an accumulator that started at +0 and has only been added to, so it holds no -0: there
+    adding scale x 0 (= +-0, scale finite) leaves every entry as it was, and only the unit entry, or the entries of
+    the derived row that are not 0 (``mark_nz``), are added.  A scale that is not finite (scale x 0 = nan) takes
+    ``add_row``'s full loop.  The same bits as ``add_row``."""
+    if slot < width:
+        if scale != 0.0:
+            if math.isfinite(scale):
+                acc[slot] += scale * 1.0
+            else:
+                add_row(acc, slot, scale, G, gdone, width)
+    else:
+        d = slot - width
+        if gdone[d] != 0 and scale != 0.0:
+            if math.isfinite(scale):
+                for r in range(nzn[d]):
+                    q = nzc[d, r]
+                    acc[q] += scale * G[d, q]
+            else:
+                add_row(acc, slot, scale, G, gdone, width)
+
+
+@njit(**OPT)
+def mark_nz(G, d, nzc, nzn, width):
+    """The columns where derived row d is not 0 (nan counts as not 0), for ``add_row_z``."""
+    r = 0
+    for q in range(width):
+        if G[d, q] != 0.0:
+            nzc[d, r] = q
+            r += 1
+    nzn[d] = r
+
+
+@njit(inline="always", **OPT)   # inlined: a call would pass (and count references to) every table
+def factor_row_parts(fi, scale, outer, acc, mode, v, absent, TI, TF, TP, G, gdone, width, nzc, nzn):
     af_p0, af_p1, ap_slot, ap_curve = TI[38], TI[39], TI[43], TI[44]
     ap_weight = TF[11]
     ap_params = TP[4]
@@ -554,12 +588,14 @@ def factor_row_parts(fi, scale, outer, acc, mode, v, absent, TI, TF, TP, G, gdon
         sc = scale * outer * ap_weight[q] * inner
         if mode == 0:
             add_row(acc, s, sc, G, gdone, width)
+        elif mode == 2:
+            add_row_z(acc, s, sc, G, gdone, width, nzc, nzn)
         else:
             add_block(acc, s, sc, G, width)
 
 
-@njit(**OPT)
-def do_factor_row(fi, scale, acc, mode, v, absent, afin, afkey, TI, TF, TP, G, gdone, width):
+@njit(inline="always", **OPT)   # inlined: a call would pass (and count references to) every table
+def do_factor_row(fi, scale, acc, mode, v, absent, afin, afkey, TI, TF, TP, G, gdone, width, nzc, nzn):
     if afkey[fi] != 0:
         return
     af_curve, af_params = TI[40], TP[3]
@@ -567,7 +603,7 @@ def do_factor_row(fi, scale, acc, mode, v, absent, afin, afkey, TI, TF, TP, G, g
     cf = af_curve[fi]
     outer = 1.0 if cf < 0 else slope(cf, total, af_params[fi, 0], af_params[fi, 1], af_params[fi, 2],
                                      af_params[fi, 3])
-    factor_row_parts(fi, scale, outer, acc, mode, v, absent, TI, TF, TP, G, gdone, width)
+    factor_row_parts(fi, scale, outer, acc, mode, v, absent, TI, TF, TP, G, gdone, width, nzc, nzn)
 
 
 @njit(**OPT)
@@ -579,8 +615,8 @@ def prod_except(afval, f0, f1, skip):
     return p
 
 
-@njit(**OPT)
-def output_row(h, g0, g1, dh_k, mode, v, absent, afin, afval, afkey, TI, TF, TP, G, gdone, width):
+@njit(inline="always", **OPT)   # inlined: a call would pass (and count references to) every table
+def output_row(h, g0, g1, dh_k, mode, v, absent, afin, afval, afkey, TI, TF, TP, G, gdone, width, nzc, nzn):
     """AnalyticJacobian.output_row: d(output)/d(cells) = gates * dh + h * d(gates)."""
     allp = prod_except(afval, g0, g1, -1)
     acc = np.empty(width)
@@ -588,11 +624,11 @@ def output_row(h, g0, g1, dh_k, mode, v, absent, afin, afval, afkey, TI, TF, TP,
         acc[q] = allp * dh_k[q]
     for m in range(g0, g1):
         other = prod_except(afval, g0, g1, m)
-        do_factor_row(m, h * other, acc, mode, v, absent, afin, afkey, TI, TF, TP, G, gdone, width)
+        do_factor_row(m, h * other, acc, mode, v, absent, afin, afkey, TI, TF, TP, G, gdone, width, nzc, nzn)
     return acc
 
 
-@njit(**OPT)
+@njit(inline="always", **OPT)   # inlined: a call would pass (and count references to) every table
 def network_jacobian(b, z, TI, TF):
     """jacobian.network_jacobian: d(last layer)/d(input vector)."""
     blk_l0, blk_l1 = TI[47], TI[48]
@@ -645,9 +681,15 @@ def network_jacobian(b, z, TI, TF):
 @njit(**OPT)
 def jac_values(t, y, in_value, in_slope, since, present, TI, TF, TP):
     """AnalyticJacobian.compute_entries' values, in the order of the entries native.py lays out; (values, stop)."""
+    return jac_from(y, forward(t, y, in_value, in_slope, since, present, TI, TF, TP), TI, TF, TP)
+
+
+@njit(**OPT)
+def jac_from(y, fw, TI, TF, TP):
+    """``jac_values`` from the evaluation ``forward`` gave at the same point (``native.Plan.compute`` keeps it with
+    the right-hand side's evaluation, so the Jacobian at a point just evaluated does not evaluate it again)."""
     (part_in, factor_in, part_absent, factor_absent, factor, product, tau, base, target, flux, flux_off,
-     contribution, dy, v, absent, out_value, out_rate, reg, afin, afval, afkey, Z, H, stop) = \
-        forward(t, y, in_value, in_slope, since, present, TI, TF, TP)
+     contribution, dy, v, absent, out_value, out_rate, reg, afin, afval, afkey, Z, H, stop) = fw
     sizes = TI[85]
     if stop != 0:
         return np.empty(0), stop
@@ -755,11 +797,14 @@ def jac_values(t, y, in_value, in_slope, since, present, TI, TF, TP):
     ln10 = consts[CS_LN10]
     G = np.zeros((nd, width))
     gdone = np.zeros(nd, dtype=np.int64)
+    nzc = np.empty((nd, width), dtype=np.int64)       # mark_nz: columns of each finished row that are not 0
+    nzn = np.zeros(nd, dtype=np.int64)
     DH = np.zeros((sizes[SZ_NDH], width))
     for i in range(node_kind.shape[0]):
         kind = node_kind[i]
         if kind == 0:
-            acc = np.zeros(width)
+            dslot = node_slot[i] - width
+            acc = G[dslot]                     # the row itself (+0 until now: every derived row is written once)
             s0, s1 = node_s0[i], node_s1[i]
             n0, n1 = node_n0[i], node_n1[i]
             if not absent[node_slot[i]]:
@@ -811,38 +856,58 @@ def jac_values(t, y, in_value, in_slope, since, present, TI, TF, TP):
                         adj[ra] += g * slope(st_code[r], reg[st_a[r]], st_params[r, 0], st_params[r, 1],
                                              st_params[r, 2], st_params[r, 3])
                 for q in range(n1 - n0):
-                    add_row(acc, nm_slot[n0 + q], grads[q], G, gdone, width)
-            dslot = node_slot[i] - width
-            for q in range(width):
-                G[dslot, q] = acc[q]
+                    add_row_z(acc, nm_slot[n0 + q], grads[q], G, gdone, width, nzc, nzn)
             gdone[dslot] = 1
+            mark_nz(G, dslot, nzc, nzn, width)
         elif kind == 1:
-            acc = np.zeros(width)
+            dslot = node_slot[i] - width
+            acc = G[dslot]
             if not absent[node_slot[i]]:
                 f0, f1 = node_s0[i], node_s1[i]
                 for fi in range(f0, f1):
                     other = prod_except(afval, f0, f1, fi)
-                    do_factor_row(fi, other, acc, 0, v, absent, afin, afkey, TI, TF, TP, G, gdone, width)
-            dslot = node_slot[i] - width
-            for q in range(width):
-                G[dslot, q] = acc[q]
+                    do_factor_row(fi, other, acc, 2, v, absent, afin, afkey, TI, TF, TP, G, gdone, width, nzc, nzn)
             gdone[dslot] = 1
+            mark_nz(G, dslot, nzc, nzn, width)
         else:
             b = node_s0[i]
             nin0 = blk_in1[b] - blk_in0[b]
             dz = np.zeros((nin0, width))
             for k in range(nin0):
-                do_factor_row(blk_in0[b] + k, 1.0, dz[k], 0, v, absent, afin, afkey, TI, TF, TP, G, gdone, width)
+                do_factor_row(blk_in0[b] + k, 1.0, dz[k], 2, v, absent, afin, afkey, TI, TF, TP, G, gdone, width,
+                              nzc, nzn)
             z0 = blk_z[b]
             NJ = network_jacobian(b, Z[z0:z0 + nin0].copy(), TI, TF)
             nout = NJ.shape[0]
             dh0 = blk_dh[b]
+            # dz holds no -0 (added to from +0 only): where every row of dz is 0 a finite row of NJ gives +0, which
+            # DH already holds; only the other columns are summed (in the same order)
+            ucol = np.empty(width, dtype=np.int64)
+            nu = 0
+            for q in range(width):
+                for k in range(nin0):
+                    if dz[k, q] != 0.0:
+                        ucol[nu] = q
+                        nu += 1
+                        break
             for o in range(nout):
-                for q in range(width):
-                    acc_v = 0.0
-                    for k in range(nin0):
-                        acc_v += NJ[o, k] * dz[k, q]
-                    DH[dh0 + o, q] = acc_v
+                fin = True
+                for k in range(nin0):
+                    if not math.isfinite(NJ[o, k]):
+                        fin = False
+                if fin:
+                    for r in range(nu):
+                        q = ucol[r]
+                        acc_v = 0.0
+                        for k in range(nin0):
+                            acc_v += NJ[o, k] * dz[k, q]
+                        DH[dh0 + o, q] = acc_v
+                else:
+                    for q in range(width):
+                        acc_v = 0.0
+                        for k in range(nin0):
+                            acc_v += NJ[o, k] * dz[k, q]
+                        DH[dh0 + o, q] = acc_v
             for dd in range(blk_d0[b], blk_d1[b]):
                 slot = do_slot[dd]
                 dslot = slot - width
@@ -851,10 +916,11 @@ def jac_values(t, y, in_value, in_slope, since, present, TI, TF, TP):
                         G[dslot, q] = 0.0
                 else:
                     row = output_row(H[blk_h[b] + do_unit[dd]], do_g0[dd], do_g1[dd], DH[dh0 + do_unit[dd]], 0, v,
-                                     absent, afin, afval, afkey, TI, TF, TP, G, gdone, width)
+                                     absent, afin, afval, afkey, TI, TF, TP, G, gdone, width, nzc, nzn)
                     for q in range(width):
                         G[dslot, q] = row[q]
                 gdone[dslot] = 1
+                mark_nz(G, dslot, nzc, nzn, width)
     # carried through derived quantities (through_derived), then block outputs' rows (block_entries)
     ntot = sizes[SZ_NENT]
     out = np.empty(ntot)
@@ -866,7 +932,7 @@ def jac_values(t, y, in_value, in_slope, since, present, TI, TF, TP):
     for j in range(co_blk.shape[0]):
         b = co_blk[j]
         do = output_row(H[blk_h[b] + co_unit[j]], co_g0[j], co_g1[j], DH[blk_dh[b] + co_unit[j]], 1, v, absent,
-                        afin, afval, afkey, TI, TF, TP, G, gdone, width)
+                        afin, afval, afkey, TI, TF, TP, G, gdone, width, nzc, nzn)
         o_val, u = out_value[j], y[co_cell[j]]
         if co_eq[j] != 0:
             scale = co_rate[j] / co_tau[j] / (o_val if co_logphys[j] != 0 else 1.0)

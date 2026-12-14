@@ -68,7 +68,7 @@ NOT_STORED: dict[str, dict[str, str]] = {
         "c", "rhs", "n", "rows", "cols", "first_derived", "width", "part_groups", "factor_groups", "derived_cols",
         "block_cols", "order", "at_pos", "not_last", "pair_contrib", "pair_part", "eq_contrib", "add_gate_term",
         "eq_ln")} | {"memo": MEMO, "native": NATIVE, "layouts": LAYOUT, "shifts": LAYOUT},
-    "Linear": {"kind": FIXED, "stats": SHARED, "lu": FACTOR, "W": FACTOR, "d": FACTOR},
+    "Linear": {"kind": FIXED, "stats": SHARED, "lu": FACTOR, "W": FACTOR, "d": FACTOR, "fac": FACTOR},
     "Feeds": {"c": BUILT, "k_flux": BUILT, "k_cell": BUILT},
 }
 WRITTEN = (MEMO, FACTOR, SHARED, TAPE, LAYOUT)   # reasons under which a walk may write an attribute it does not keep
