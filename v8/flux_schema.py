@@ -624,6 +624,8 @@ def later_file(fs: FluxSchema, display: str, doc: YMap, dir_name: str) -> None:
             fs.problems.append(Problem(display, doc.key_lines[key], str(key),
                                        f"{dir_name}/ 的文件里认不出的顶层段 {key!r}（约定 {'8' if dir_name == 'treatments' else '9'}："
                                        f"这类文件只写 {'、'.join(known)}）" + (f"（最像：{hint}）" if hint else "")))
+    if dir_name == "observations":   # checked by observe.py (约定 9)
+        return
     kept = [str(k) for k in doc if k in known and k != "module_id"]
     if kept:
         fs.not_checked.append(f"{display}: {', '.join(kept)}")
