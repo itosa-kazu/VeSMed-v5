@@ -154,18 +154,28 @@ class Plan:
         """``rhs.compute(t, y)`` in machine code; the Python one where a stop has to be named."""
         from .algebra import AlgEval
         from .rhs import Eval
+        fw = kernel().forward(*self._args(rhs, t, y))
         (part_in, factor_in, part_absent, factor_absent, factor, product, tau, base, target, flux, flux_off,
-         contribution, dy, v, absent, out_value, out_rate, stop) = kernel().rhs_arrays(*self._args(rhs, t, y))
-        if stop:
+         contribution, dy, v, absent, out_value, out_rate) = fw[:17]
+        if fw[23]:
             return rhs.compute(t, y)
         alg = AlgEval(v, absent, {}, {}, {}, {}, {}, {}, out_value, out_rate, [], []) if self.has_alg else None
-        return Eval(t=t, part_in=part_in, factor_in=factor_in, part_absent=part_absent, factor_absent=factor_absent,
-                    factor=factor, product=product, tau=tau, base=base, target=target, flux=flux, flux_off=flux_off,
-                    contribution=contribution, dy=dy, algebra=alg)
+        ev = Eval(t=t, part_in=part_in, factor_in=factor_in, part_absent=part_absent, factor_absent=factor_absent,
+                  factor=factor, product=product, tau=tau, base=base, target=target, flux=flux, flux_off=flux_off,
+                  contribution=contribution, dy=dy, algebra=alg)
+        ev.native = fw           # the whole evaluation, for the Jacobian at the same point (``entries``); not a field
+        return ev
 
     def entries(self, jac, t, y):
-        """``jac.compute_entries(t, y)`` in machine code; None where the Python one has to name a stop."""
-        vals, stop = kernel().jac_values(*self._args(jac.rhs, t, y))
+        """``jac.compute_entries(t, y)`` in machine code; None where the Python one has to name a stop.  At a point
+        the right-hand side has just evaluated (kept in its memo, as a step's points are) the Jacobian starts from
+        that evaluation (``native_kernel.jac_from``) instead of evaluating it again: the same numbers."""
+        ev = jac.rhs.memo.get(jac.rhs.state_key(t, y))
+        fw = None if ev is None else getattr(ev, "native", None)
+        if fw is not None:
+            vals, stop = kernel().jac_from(np.ascontiguousarray(y, dtype=np.float64), fw, self.TI, self.TF, self.TP)
+        else:
+            vals, stop = kernel().jac_values(*self._args(jac.rhs, t, y))
         if stop:
             return None
         keep = jac.rhs.present[self.rows] & self.col_ok
