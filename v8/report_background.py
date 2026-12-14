@@ -59,13 +59,15 @@ def scenario_section(m: Model, root: Path, sc: dict, args) -> list[str]:
         if g is None:
             return [f"## {sc['title']}", "", "走不了：", render(found)]
         groups[side] = g
+        print(f"{sc['title']} / {side}: {g.seconds:.1f} 秒，停下 {len(g.stopped)} 人", flush=True)
     out = [f"## {sc['title']}", "", f"出处：{sc.get('source', '—')}；就诊年龄 {sc['age_years']} 岁；"
            f"每团 {args.people} 人，随机种子 {args.seed}。", ""]
     for side, label in (("with", "带这些背景"), ("without", "对照（同龄、不带）")):
         g = groups[side]
         out.append(f"- {label}：报告的背景 {json.dumps(sc[side], ensure_ascii=False, sort_keys=True)}；"
                    f"用时 {g.seconds:.1f} 秒{'（缓存）' if g.from_cache else ''}；走到就诊的 {int(g.ok.sum())} 人，"
-                   f"中途停下的 {len(g.stopped)} 人")
+                   f"中途停下的 {len(g.stopped)} 人；积分步 {g.stats.get('steps', 0)}、拒步 {g.stats.get('rejected', 0)}、"
+                   f"解法重起 {g.stats.get('solver_starts', 0)}")
         for k in sorted(g.stopped):
             out += [f"    {line}" for line in g.stopped[k]]
     a, b = summary(groups["with"], c), summary(groups["without"], c)
