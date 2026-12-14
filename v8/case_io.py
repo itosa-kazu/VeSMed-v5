@@ -5,7 +5,8 @@ The structured result is one JSON object:
     {"t0_text": the words of the original that place presentation (t0 = 0 h),
      "age_years": number or null, "age_source": the sentence,
      "findings":   [{"observation_id", "time": TIME, "value", "unit", "unit_text", "source"}],
-     "background": [{"name", "present": true / false, <the kind's WHEN field>: SPAN, "segments": [...], "source"}],
+     "background": [{"name", "present": true / false, <the kind's WHEN field>: SPAN, "segments": [...],
+                     "pack_years": number, "source"}],
      "treatments": [{"treatment_id", "start": TIME, "stop": TIME or null, "dose", "dose_unit", "dose_text",
                      "route", "source"}],
      "unmatched":  [{"what", "text", "reason"}]}
@@ -17,8 +18,9 @@ Reading (written here, applied literally, nothing else):
 - TIME: hours from presentation.  {"hour": h} is h; {"day": d} is d x 24 h (day 0 = the day of presentation,
   the same clock time on day d).  Exactly one of the two.
 - SPAN and segments: a WHEN field (``background.WHEN``) in its own unit (``case_names.WHEN_UNIT``: years or
-  hours), the length taken at ``case_names.TIME_UNITS`` (约定 0.4: 1 year = 8766 h).  Segments are passed as
-  written (``background.check_reported`` checks them).
+  hours), the length taken at ``case_names.TIME_UNITS`` (约定 0.4: 1 year = 8766 h).  Segments and a
+  time_course's ``pack_years`` (``background.CARRIED``, t6 6.4 第 2 条) are passed as written
+  (``background.check_reported`` checks them; pack_years is carried, not read by the walk: ``background.not_used``).
 - finding value by the observation's kind (§9): continuous a number, or "<x" / ">x" / "<" / ">" (§9 rule 2);
   binary true / false (false = the original says it is not there: a negative finding); ordinal one of the
   level names.  ``unit``: continuous only, the file's main unit, one of its ``alt_units``, or null when the
@@ -232,7 +234,9 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
     name = e.get("name")
     inp = names.model.background.inputs.get(name) if isinstance(name, str) else None
     when = background.WHEN.get(inp.kind) if inp is not None else None
-    allowed = BACKGROUND + ((when,) if when else ()) + ((SEGMENTS,) if inp is not None and inp.kind == "time_course" else ())
+    carried = background.CARRIED.get(inp.kind, ()) if inp is not None else ()
+    allowed = BACKGROUND + ((when,) if when else ()) + ((SEGMENTS,) if inp is not None and inp.kind == "time_course" else ()) \
+        + carried
     why = unknown_keys(e, allowed) if inp is not None else []
     if inp is None:
         why.append(f"背景表里没有 name {name!r}")
@@ -249,6 +253,9 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
         reported[when] = value
     if SEGMENTS in e and inp is not None and inp.kind == "time_course":
         reported[SEGMENTS] = e[SEGMENTS]
+    for key in carried:                  # pack_years: passed as written; background.check_reported checks it
+        if key in e:
+            reported[key] = e[key]
     if inp is not None and not why:
         why += [p.message if p.where == name else f"{p.where}: {p.message}"
                 for p in background.check_reported(names.model.background, {name: reported})]

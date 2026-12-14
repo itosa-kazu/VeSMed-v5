@@ -2,8 +2,9 @@
 
 What was read, by the model files' names (日本語 / English, the id after them): findings in time order with the
 value and unit as written and the original's sentence; the reported background; the treatments.  Then what was
-not used: entries refused by the shape check (which, why, the sentence), and the original's sentences that
-matched no name, as the extraction listed them.  The reading rules of ``case_io`` (day -> hours, lengths of
+not used: entries refused by the shape check (which, why, the sentence), the original's sentences that
+matched no name, as the extraction listed them, and the numbers taken but not read by the walk
+(``background.not_used``: a time_course's pack_years).  The reading rules of ``case_io`` (day -> hours, lengths of
 time) are printed with it.  Nothing here judges a value.
 """
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .background import not_used
 from .case_io import CaseInput, Refused
 from .case_names import TIME_UNITS, Names
 
@@ -88,6 +90,9 @@ def lines(ci: CaseInput, names: Names) -> list[str]:
     out.append(f"  2. 对不上名字的原文 {len(ci.unmatched)} 条（抽取照列，没硬凑到相近的名字上）")
     for u in ci.unmatched:
         out.append(f"    - {u.get('what') or '?'}：{_quote(u.get('text'))}" + (f"（{u['reason']}）" if u.get("reason") else ""))
+    carried = not_used(names.model.background, ci.reported())
+    out.append(f"  3. 收下了、前推没读的数 {len(carried)} 条")
+    out += [f"    - {line}" for line in carried]
     if ci.notes:
         out += ["", "附：读入时的记注"] + [f"  - {n}" for n in ci.notes]
     return out

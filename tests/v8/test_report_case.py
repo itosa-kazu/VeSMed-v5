@@ -33,8 +33,16 @@ class Text(unittest.TestCase):
                       "1. 核不过的 1 条", "findings[3] cre：检查表里没有 observation_id 'cre'", "← 「bad id」",
                       "2. 对不上名字的原文 1 条", "痰グラム染色：「Gram stain: diplococci」（表里没有）"):
             self.assertIn(piece, t)
+        self.assertIn("3. 收下了、前推没读的数 0 条", t)
         self.assertLess(t.index("-6 h"), t.index("0 h（第 0 天）"))
         self.assertLess(t.index("0 h（第 0 天）"), t.index("24 h（第 1 天）"))
+
+    def test_pack_years_shown_and_named_as_not_used(self):
+        ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "source": "20 pack-years"}])
+        t = report_case.text(ci, N)
+        self.assertIn("[bg.smoke]：有，pack_years = 20  ← 「20 pack-years」", t)
+        self.assertIn("3. 收下了、前推没读的数 1 条", t)
+        self.assertIn("    - bg.smoke.pack_years = 20：收下、原样带着，没用上", t)
 
 
 if __name__ == "__main__":
