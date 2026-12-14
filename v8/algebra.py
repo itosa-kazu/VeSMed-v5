@@ -12,9 +12,10 @@
   value contributes its own ``when_absent`` (0.0 when not written) and the other
   summands count as usual.  When every summand is absent, a gate (an output
   gate of a block) takes its ``when_absent`` (default 0.0, inv_hill 1.0), as
-  every gate does; §1.3 does not say what a derived quantity's ``product`` item,
-  a formula or a block input is then: its value is nan and marked, and
-  ``guard`` stops the walk by name.
+  every gate does.  A derived quantity's ``product`` item or formula (§4) and a
+  block input (§3 point 4) reading an absent value stop: the value is nan and
+  marked, and ``guard`` stops the walk by name (file:line, which block or
+  quantity, which cell), whether one summand or all of them are absent.
 - Rates of block outputs (§3 point 3): ``rate_per_h`` adds the output to the
   cell's rate (``space: physical`` on a log / log_capacity cell: times e^-u;
   ``rate_unit: per_year``: / 8766); ``target_equilibrium`` adds
@@ -41,7 +42,7 @@ HOURS_PER_YEAR = 8766.0   # 约定 0.4 (the same calendar number as flux_compile
 DOMAIN_CODE = {None: 0, FREE: 0, NONNEG: 1, UNIT: 2}
 # Why reading an absent cell stops (shown in the stop message).
 ABSENT_DERIVED = "约定 4：代数量输入读到 absent 的 log 格时停下报错"
-ABSENT_UNSTATED = "约定 1.3 说了通路、门、add_terms 和检查读不在的格时取什么，没说小网络输入（整组都不在时）取什么"
+ABSENT_BLOCK = "约定 3 第 4 条：小网络输入读到 absent 的 log 格时报错停下"
 
 
 @dataclass
@@ -246,21 +247,19 @@ class Evaluator:
         self.c, self.p = c, c.algebra
         self.names = tuple(c.cells) + tuple(c.inputs) + tuple(c.derived)
 
-    def factor(self, f: CFactor, v, absent, key, ev: AlgEval, who: str, strict: bool = False) -> tuple[float, bool]:
-        """(value, read something absent and stopped).  An absent part contributes its when_absent; all parts
-        absent: a gate takes its absent value, anything else is marked.  ``strict`` (a derived ``product`` item,
-        约定 4): any absent part is marked."""
+    def factor(self, f: CFactor, v, absent, key, ev: AlgEval, who: str, strict: str | None = None
+               ) -> tuple[float, bool]:
+        """(value, read something absent and stopped).  A gate: an absent part contributes its when_absent, all
+        parts absent take the gate's absent value.  ``strict`` (the reason: a derived ``product`` item, 约定 4; a
+        block input, 约定 3 第 4 条): any absent part is marked."""
         hit = [s for s, *_ in f.parts if absent[s]]
         if strict and hit:
-            ev.absent_reads.append((who, f.place, self.names[hit[0]], ABSENT_DERIVED))
+            ev.absent_reads.append((who, f.place, self.names[hit[0]], strict))
             return np.nan, True
         if len(hit) == len(f.parts) and f.absent_value is not None:
             ev.factor_in[key], ev.factor_val[key] = np.nan, f.absent_value
             ev.absent_keys.add(key)
             return f.absent_value, False
-        if len(hit) == len(f.parts):
-            ev.absent_reads.append((who, f.place, self.names[hit[0]], ABSENT_UNSTATED))
-            return np.nan, True
         total = 0.0
         for s, w, cname, params, when_absent in f.parts:
             if absent[s]:
@@ -308,7 +307,7 @@ class Evaluator:
             elif node.kind == "product":
                 value, marked = 1.0, False
                 for k, f in enumerate(node.factors):
-                    fv, m = self.factor(f, v, absent, (i, k), ev, node.name, strict=True)
+                    fv, m = self.factor(f, v, absent, (i, k), ev, node.name, strict=ABSENT_DERIVED)
                     value, marked = value * fv, marked or m
                 v[node.slot], absent[node.slot] = (np.nan, True) if marked else (value, False)
             else:
@@ -321,7 +320,7 @@ class Evaluator:
     def block(self, i: int, node: Node, v, absent, ev: AlgEval) -> None:
         z, marked = np.empty(len(node.factors)), False
         for k, f in enumerate(node.factors):
-            z[k], m = self.factor(f, v, absent, (i, k), ev, f"小网络 {node.name}")
+            z[k], m = self.factor(f, v, absent, (i, k), ev, f"小网络 {node.name}", strict=ABSENT_BLOCK)
             marked = marked or m
         ev.z[i] = z
         ev.h[i] = np.full(len(node.block.outputs), np.nan) if marked else forward(node.block, z)

@@ -141,6 +141,34 @@ class Walk(unittest.TestCase):
         rhs.present = present2
         self.assertAlmostEqual(rhs.evaluate(0.0, y).dy[c.cells.index("a.x")], 3.0 + 2.0, places=14)
 
+    def block_model(self, first_input: str) -> Model:
+        m = Model().cell("a.x", mean=1.0).cell("a.b", scale="log", category="load", absent=True)
+        m.files["mechanisms/n.yaml"] = (
+            "neural_blocks:\n  - block_id: nn_q\n    inputs:\n      - " + first_input + "\n"
+            "      - {var: a.x}\n    outputs:\n      - {var: a.x, as: rate_per_h}\n"
+            "    layers:\n      - {weights: [[0.5, 0.25]], bias: [0.0], activation: linear}\n")
+        m.mech("  - {target: a.b, role: clearance, weight: 1.0}\n", ["a.b"])
+        m.files["mechanisms/n.yaml"] = "variables_written: [a.x]\n" + m.files["mechanisms/n.yaml"]
+        return m
+
+    def test_a_block_input_reading_an_absent_log_cell_stops_by_name(self):
+        """约定 3 第 4 条 (t5c): a block input reading an absent log cell stops, named by file, block and cell; a
+        weighted-sum input stops on any absent summand, not only when all are absent."""
+        for first in ("{var: a.b, transform: exp}", "{vars: [{var: a.b, transform: exp}, {var: a.x, weight: 2.0}]}"):
+            with self.subTest(first=first):
+                c = compiled(self.block_model(first))
+                y, present = start(c, {"a.x": 1.0})
+                r = integrate.run(c, y, present, 0.0, 1.0)
+                text = "\n".join(p.text() for p in r.stopped)
+                self.assertIn("model/mechanisms/n.yaml:5: ", text)
+                self.assertIn("小网络 nn_q 读的 a.b 现在不在（absent）；约定 3 第 4 条：小网络输入读到 absent 的 log 格时报错停下",
+                              text)
+                y[c.cells.index("a.b")], everyone = math.log(3.0), np.ones(c.n, dtype=bool)
+                rhs = Rhs(c)
+                rhs.present = everyone
+                want = 0.5 * 3.0 + 0.25 * 1.0 if first.startswith("{var:") else 0.5 * (3.0 + 2.0) + 0.25 * 1.0
+                self.assertAlmostEqual(rhs.evaluate(0.0, y).dy[c.cells.index("a.x")], want, places=14)
+
     def test_twice_and_under_every_hash_seed(self):
         digests = {walk_digest() for _ in range(2)}
         env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO), str(REPO / "tests" / "v8")]))
