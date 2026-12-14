@@ -202,6 +202,22 @@ class Assembled(unittest.TestCase):
         self.check_states(c, states, present)
 
 
+class AgainstFdjac(unittest.TestCase):
+    def test_entry_by_entry_against_the_grouped_forward_difference(self):
+        from v8.fdjac import GroupedDifference
+        for c, start, inputs in ((flux_model(), {n: 0.5 * sum(RANGES[n]) for n in RANGES}, np.array([0.8])),
+                                 (compiled_algebra(), fx.START, np.zeros(0))):
+            y, present, _ = absent.initial_state(c, start)
+            rhs = Rhs(c)
+            rhs.present = present
+            rhs.inputs = Inputs(inputs, np.zeros(len(inputs)), 0.0)
+            got = AnalyticJacobian(c, rhs)(0.0, y)
+            ref = GroupedDifference(c, rhs)(0.0, y)
+            self.assertEqual(got.shape, ref.shape)
+            a, b = got.toarray()[c.jac_rows, c.jac_cols], ref.toarray()[c.jac_rows, c.jac_cols]
+            np.testing.assert_allclose(a, b, rtol=1e-5, atol=1e-6 * max(1.0, float(np.abs(b).max())))
+
+
 class Walk(unittest.TestCase):
     def test_analytic_walk_matches_the_default(self):
         for c, start, inputs in ((flux_model(), {n: 0.5 * sum(RANGES[n]) + 0.1 for n in RANGES}, {"bg.dose": 0.8}),
