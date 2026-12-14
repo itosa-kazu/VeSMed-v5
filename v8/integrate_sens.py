@@ -216,14 +216,16 @@ class Linear:
         GMRES_RTOL x |B / d| (d = W's diagonal), one sparse product.  Above that line (or not a number) in any column
         whose B is finite: ``LinearMiss``, and the walk stops by name; nothing else is tried.  A column whose B is not
         finite is left to the walk's own finite checks, as before."""
-        B2, X2 = B.reshape(len(B), -1), X.reshape(len(X), -1)
+        B2, X2, d = B.reshape(len(B), -1), X.reshape(len(X), -1), self.d[:, None]
         with np.errstate(all="ignore"):
-            res = np.linalg.norm((B2 - self.W @ X2) / self.d[:, None], axis=0)
-            goal = GMRES_RTOL * np.linalg.norm(B2 / self.d[:, None], axis=0)
-            ratio = res / np.linalg.norm(B2 / self.d[:, None], axis=0)
-        bad = np.all(np.isfinite(B2), axis=0) & ~(res <= goal)
-        if np.any(bad):
-            raise LinearMiss(float(np.max(np.where(np.isnan(ratio[bad]), np.inf, ratio[bad]))), int(np.sum(bad)))
+            Bs = B2 / d
+            R = Bs - (self.W @ X2) / d
+            res = np.sqrt(np.einsum("ij,ij->j", R, R))            # the 2-norm per column, as np.linalg.norm
+            size = np.sqrt(np.einsum("ij,ij->j", Bs, Bs))
+            bad = ~(res <= GMRES_RTOL * size) & np.isfinite(B2).all(axis=0)
+            if np.any(bad):
+                ratio = res[bad] / size[bad]
+                raise LinearMiss(float(np.max(np.where(np.isnan(ratio), np.inf, ratio))), int(np.sum(bad)))
 
     def solve(self, B: np.ndarray) -> np.ndarray:
         one = B.ndim == 1
