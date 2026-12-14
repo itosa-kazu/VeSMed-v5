@@ -12,8 +12,10 @@ Pairs, without any walk: each pair's evidence is bounded by  log p_sat + log m_H
 perfectly, log p_sat ≈ loglik + D at a pass-1 fit, D = ½ Σ_t g_tᵀ (R_tᵀR_t)⁺ g_t what the likelihood's own quadratic
 model could still gain by moving the state freely; m_H the prior probability that the onsets fall in the window, from
 the hypothesis builder, 0 = not known = no pruning).  A pair whose bound matters is refined by superposition at v̄:
-course ≈ course_A + course_B − course_∅ around the pass-1 maxima, with their sensitivities (exact for linear systems),
-then Laplace over the 4 event unknowns → an approximate evidence, again without a walk.
+course ≈ course_∅ + (course_A − course_∅,A) + (course_B − course_∅,B) around the pass-1 maxima, with their sensitivities
+(exact for linear systems), then Laplace over the 4 event unknowns → an approximate evidence, again without a walk.
+course_∅,X is the background alone walked from the start X was walked from (pass 1 walks it once, at v̄), so X's
+difference is 0 before X's onset; course_∅ is the background from the pair's own start (its earliest member's).
 
 Pass 2: the hypothesis with the largest outstanding estimate (approximate evidence + the largest
 full − approximate offset seen so far; or a pair's bound) is refined: a bound becomes a superposition estimate, an
@@ -86,6 +88,9 @@ class Record:
     approx_how: str = ""
     approx_peaks: list[Peak] = field(default_factory=list)
     courses: list[Course] = field(default_factory=list)    # at each distinct approx peak (pass 1 only), v̄
+    start_t: float | None = None           # where pass 1 walked from (None: not known)
+    start_course: Course | None = None     # pass 1: the background alone from that start at v̄ (None: the problem's own
+                                           # start, i.e. the background record's course)
     loglik: float | None = None            # at the best approx peak
     deficit: float | None = None           # D there (nats the quadratic model could still gain)
     bound: float | None = None
@@ -271,17 +276,27 @@ def first_pass(problem: Problem, cand: Candidate, tol: float) -> Record:
             r.loglik, r.deficit = float(reading.logp), deficit(reading)
     r.approx = z if (z is not None and distinct) else None
     r.walks["第一遍"] = fwd.n
+    r.start_t = getattr(fwd, "t0", None)
+    own = getattr(problem, "forward_background", None)
+    bg = own(cand.hypothesis, np.asarray(problem.v_mean, dtype=float)) if (own is not None and cand.key) else None
+    if bg is not None:          # the background alone from this start, for the pairs' superposition
+        r.start_course = bg(np.zeros(0))
+        r.walks["同起点背景"] = 1
     r.seconds["第一遍"] = time.perf_counter() - t0
     return r
 
 
-def superpose(base: Course, parts: Sequence[tuple[Course, np.ndarray]]) -> laplace.Forward:
-    """events -> course_∅ + Σ (course_X − course_∅ + S_X (e_X − e_X*)): the pair's walk without walking."""
+def superpose(base: Course, parts: Sequence[tuple[Course, np.ndarray]],
+              owns: Sequence[Course | None] | None = None) -> laplace.Forward:
+    """events -> course_∅ + Σ (course_X − course_∅,X + S_X (e_X − e_X*)): the pair's walk without walking.  ``base``
+    is the background from the pair's start; ``owns[k]`` the background from the start part k was walked from (None
+    or not given: base's start), so each difference is 0 before its own onset."""
     def forward(e: np.ndarray) -> Course:
         ys, present, S, off = base.ys.copy(), base.present.copy(), [], 0
-        for course, star in parts:
+        for j, (course, star) in enumerate(parts):
+            own = base if owns is None or owns[j] is None else owns[j]
             k = len(star)
-            ys += course.ys - base.ys + np.einsum("tnp,p->tn", course.S, e[off:off + k] - star)
+            ys += course.ys - own.ys + np.einsum("tnp,p->tn", course.S, e[off:off + k] - star)
             present |= course.present
             S.append(course.S)
             off += k
@@ -320,12 +335,16 @@ def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, me
                   tol: float) -> None:
     t0 = time.perf_counter()
     parts_for = [list(zip(m.courses, [pk.theta for pk in m.approx_peaks])) for m in members]
+    owns = [m.start_course for m in members]
+    # the pair walks from its earliest member's start (WalkProblem.start_for): its background is that member's own
+    first = min(range(len(members)), key=lambda k: (math.inf if members[k].start_t is None else members[k].start_t, k))
+    pair_base = base.courses[0] if owns[first] is None else owns[first]
     starts, fwds = [], []
     for combo in itertools.product(*parts_for):
-        if any(c.stopped for c, _ in combo):
+        if any(c.stopped for c, _ in combo) or any(o is not None and o.stopped for o in owns):
             continue
         star = np.concatenate([s for _, s in combo])
-        fwds.append((star, superpose(base.courses[0], combo)))
+        fwds.append((star, superpose(pair_base, combo, owns)))
     prior = laplace.joint(no_prior, 0, cand.hypothesis)
     names = laplace.names_of(0, cand.hypothesis)
     perms = exchangeable(cand.key)
@@ -568,6 +587,16 @@ class WalkProblem:
                                 hypothesis, **args)
         return laplace.walk(self.c, centre, basis, present, t0, times, hypothesis, **args)
 
+    def forward_background(self, hypothesis, v_fixed):
+        """θ = () -> the background alone (no onset), v held at ``v_fixed``, walked from the start ``hypothesis`` is
+        walked from, at the likelihood's times; None when that start is the problem's own (the background hypothesis'
+        own walk).  For the pairs' superposition (``superpose``)."""
+        if getattr(hypothesis, "walk_start", None) is None:
+            return None
+        t0, centre, basis, present, args = self.origin(hypothesis)
+        return laplace.walk(self.c, centre + basis @ np.asarray(v_fixed, dtype=float), np.zeros((self.c.n, 0)), present,
+                            t0, self.likelihood.times, None, **args)
+
     def forward_at(self, hypothesis, times, sens: bool = True):
         """θ = (v, events) walked to the given times (posterior: now, the days ahead, a probe's time); ``sens=False``
         values only."""
@@ -649,9 +678,20 @@ def lag_starts(d) -> list[tuple[float, float]]:
                                        if s > 0 else [])
 
 
-def onset_log_mass(time_prior: Callable[[float], tuple[float, float, float]], lo: float, hi: float,
-                   tol: float = TOL) -> float:
-    """log ∫_lo^hi p(onset at t) dt by adaptive quadrature (relative error ``tol``; the stop rule's own budget)."""
+def onset_log_mass(log_density: Callable[[float], float], lo: float, hi: float, tol: float = TOL) -> float:
+    """log ∫_lo^hi exp(log_density(t)) dt by adaptive quadrature (relative error ``tol``, the stop rule's own budget)
+    in u = ln(hi − t), so a density piled up within minutes of ``hi`` and one spread over years in a window of
+    either length are resolved alike; u runs down to where hi − t is the window's width times the double's epsilon
+    (what is closer to ``hi`` than that is not told apart from it at the window's scale)."""
     from scipy.integrate import quad
-    val = quad(lambda t: math.exp(time_prior(t)[0]), lo, hi, epsabs=0.0, epsrel=tol)[0]
-    return math.log(val) if val > 0 else -math.inf
+    if not lo < hi:
+        return -math.inf
+    top = math.log(hi - lo)
+    bottom = top + math.log(np.finfo(float).eps)
+    us = np.linspace(bottom, top, int(math.ceil(top - bottom)) + 1)
+    ref = max(log_density(hi - math.exp(u)) + u for u in us)      # the scale only: exp below neither under- nor overflows
+    if not math.isfinite(ref):
+        return -math.inf
+    val = quad(lambda u: math.exp(log_density(hi - math.exp(u)) + u - ref), bottom, top, epsabs=0.0, epsrel=tol,
+               limit=200)[0]
+    return math.log(val) + ref if val > 0 else -math.inf

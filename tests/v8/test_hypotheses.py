@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 import numpy as np
@@ -259,6 +260,32 @@ class EarlierStart(unittest.TestCase):
         self.assertEqual(r.level, "failed")
         self.assertIn("建不起来：起点 -4 h 上没有状态：早于这团人的起点 -3 h", r.why)
         self.assertEqual(res.unassessed, [(toy.name,)])
+
+    def test_a_pair_is_superposed_on_the_background_of_its_members_start(self):
+        """乙1: the members walk from an earlier start than the given one, and the given state there is not what walking
+        from the earlier start gives (a group's mean at t0 is not its mean person walked there): each member's
+        difference is taken against the background walked from its own start, so at the expansion point the
+        superposition is the pair's own walk (effects add in this linear system)."""
+        toy = EarlyToy()
+        toy.mu["tb"], toy.cov["tb"], toy.log_mass["tb"] = np.array([-1.0, 0.0]), np.eye(2), math.log(0.05)
+        centre, basis, present = toy.walked(0.0)
+        p = hy.WalkProblem(toy.c, centre + np.array([0.0, 0.0, 1.0, 0.5]), basis, present, 0.0, toy.likelihood,
+                           np.zeros(1), np.eye(1), hypothesis_for=lambda key: (toy.hyp(key), []),
+                           starts_for=lambda d: [(-1.0, 0.3)], log_mass_for=toy.log_mass.get, rtol=1e-5, atol=1e-7,
+                           linear="lu", earliest_for=lambda d: -2.5, start_at=toy.state_at)
+        base = hy.first_pass(p, p.candidate(()), hy.TOL)
+        members = [hy.first_pass(p, p.candidate((k,)), hy.TOL) for k in ("ta", "tb")]
+        key = ("ta", "tb")
+        cand = p.candidate(key)
+        made, real = [], hy.superpose
+        with mock.patch.object(hy, "superpose", lambda *a, **k: made.append(real(*a, **k)) or made[-1]):
+            hy.superposition(p, cand, hy.Record(key, False, 0.0), base, members, hy.TOL)
+        star = np.concatenate([m.approx_peaks[0].theta for m in members])
+        walked = p.forward(cand.hypothesis, np.zeros(1))(star)
+        self.assertEqual(walked.stopped, [])
+        np.testing.assert_allclose(made[0](star).ys, walked.ys, rtol=0.0, atol=1e-4)
+        self.assertEqual([(m.start_t, m.walks["同起点背景"]) for m in members], [(-2.5, 1), (-2.5, 1)])
+        self.assertIsNone(base.start_course)               # the background alone needs none
 
     def test_a_start_no_earlier_than_the_given_one_is_the_given_one(self):
         toy = EarlyToy()
