@@ -145,7 +145,14 @@ def check_fluxes(c: Compiled, ev: Eval, active: np.ndarray, present: np.ndarray)
     eq, transfer = ROLE_CODE["target_equilibrium"], ROLE_CODE["transfer"]
     one_way = np.isin(c.x_role, (ROLE_CODE["production"], ROLE_CODE["clearance"]))
     absent = ~present & c.absent_log
-    for j in np.flatnonzero(active).tolist():
+    # the fluxes where any check below can fire, found over all fluxes at once; the checks themselves run only on
+    # those (the same checks in the same order, so the same problems)
+    with np.errstate(invalid="ignore"):
+        f_all, is_eq = ev.flux, c.x_role == eq
+        maybe = ~np.isfinite(f_all) | (f_all < 0) | (is_eq & ~(ev.tau > 0)) | (is_eq & ~(ev.target > 0))
+        base = c.x_base_slot
+        maybe |= is_eq & (base >= 0) & (base < c.n) & absent[np.clip(base, 0, c.n - 1)]
+    for j in np.flatnonzero(active & maybe).tolist():
         role = int(c.x_role[j])
         f = ev.flux[j]
         if role == eq and not ev.tau[j] > 0:

@@ -151,6 +151,9 @@ class AnalyticJacobian:
         self.width = self.first_derived          # columns carried: cells, then the outside inputs
         self._groups()
         self._pairs()
+        # entries of each curve (parts: curve ids >= 0; factors: every id, as the loop over np.unique read them)
+        self.part_groups = [(int(k), np.flatnonzero(c.p_curve == k)) for k in np.unique(c.p_curve).tolist() if k >= 0]
+        self.factor_groups = [(int(k), np.flatnonzero(c.f_curve == k)) for k in np.unique(c.f_curve).tolist()]
         if c.algebra is not None:
             from .algebra import dependencies
             self.derived_cols, self.block_cols = dependencies(c, inputs=True)
@@ -257,13 +260,10 @@ class AnalyticJacobian:
         c = self.c
         with np.errstate(all="ignore"):
             dpv = np.ones(len(c.p_curve))
-            for cid in np.unique(c.p_curve).tolist():
-                if cid >= 0:
-                    idx = np.flatnonzero(c.p_curve == cid)
-                    dpv[idx] = curve_slopes(curves.NAMES[cid], ev.part_in[idx], c.p_params[idx])
+            for cid, idx in self.part_groups:
+                dpv[idx] = curve_slopes(curves.NAMES[cid], ev.part_in[idx], c.p_params[idx])
             dfac = np.zeros(len(c.f_curve))
-            for cid in np.unique(c.f_curve).tolist():
-                idx = np.flatnonzero(c.f_curve == cid)
+            for cid, idx in self.factor_groups:
                 dfac[idx] = curve_slopes(curves.NAMES[cid], ev.factor_in[idx], c.f_params[idx])
             dfac[ev.factor_absent] = 0.0
             others = self.others(ev.factor)
@@ -332,7 +332,12 @@ class AnalyticJacobian:
             if r is not None and scale != 0.0:
                 acc += scale * r
 
-        for i, node in enumerate(p.nodes):
+        for what, i in self.rhs.algebra.plan:
+            if what == "run":
+                R, skip = alg.runs[id(i)]
+                i.rows(R, skip, curve_slopes, n, G)
+                continue
+            node = p.nodes[i]
             if node.kind == "expr":
                 acc = np.zeros(n)
                 if not alg.absent[node.slot]:
