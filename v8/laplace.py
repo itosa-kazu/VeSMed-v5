@@ -24,6 +24,18 @@ The evidence step walks one notch tighter: a forward built by ``walk`` carries `
 rtol and atol × EVIDENCE_TIGHTEN; once LM stops, L, g and A at θ* are taken again from it (the error control is on
 the state only, so the columns of S, hence A and its log det, are good to fewer digits than the state; b7a 第 19 行).
 
+The walk's start bounds the onset times: an onset before it cannot be walked (``walk``'s forward stops by name
+instead of leaving it out).  The search puts the start where every disease's onset_lag_h leaves at most the search
+tolerance of its mass earlier (``hypotheses``).  An LM trial that takes an onset time before the start is not walked;
+instead the point where the step meets the start is walked once: if L there is no lower than at the current point,
+L rises all the way to the boundary and the fit stops by name, ``PEAK_AT_WALK_START``, not converged and without a
+Laplace evidence (the maximum is on the boundary, where the approximation does not hold).  Otherwise the trial counts
+as failed (damping up).
+
+An onset that falls exactly on a finding's time is a kink of the course in t (the reading sees the state just before
+the jump on one side and after it on the other): there the derivative in t is one-sided.  Starts avoid it; LM lands
+on it with probability 0; nothing is done about it.
+
 Several starts (numerical, against local maxima): each start is fitted; maxima closer than one
 posterior standard deviation (Mahalanobis² < 1 under the better one's A) are one peak; the
 evidences of distinct peaks add (log-sum-exp).
@@ -31,7 +43,7 @@ evidences of distinct peaks add (log-sum-exp).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping, Protocol, Sequence
 
 import numpy as np
@@ -50,6 +62,7 @@ LAMBDA_STEP = 10.0     # damping up after a failed trial, down after a good one
 LAMBDA_MAX = 1e16      # damping at which no step can improve L any more: stop and report
 SAME_PEAK = 1.0        # Mahalanobis² below which two maxima are one peak for the Gaussian approximation
 EVIDENCE_TIGHTEN = 0.1  # the evidence step's tolerances relative to the search's: one notch (a decade) tighter
+PEAK_AT_WALK_START = "PEAK_AT_WALK_START"   # the name a fit stops by when its maximum sits on the walk's start
 
 
 @dataclass
@@ -117,23 +130,29 @@ def joint(v_prior: Prior, d: int, hypothesis: Hypothesis | None) -> Prior:
 
 def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: float, times: Sequence[float],
          hypothesis: Hypothesis | None = None, inputs0: Mapping | None = None, changes: tuple[Change, ...] = (),
-         dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = "gmres", final: bool = True) -> Forward:
+         dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = "gmres", final: bool = True,
+         sens: bool = True) -> Forward:
     """θ -> Course by integrate_sens: y0 = centre + basis v, onsets from the hypothesis.  ``forward.final``: the same
-    walk one notch tighter, for the evidence step (``final=False``: none)."""
+    walk one notch tighter, for the evidence step (``final=False``: none).  ``sens=False``: values only (Course.S has
+    no columns; for spot checks, per-finding values, information), no ``final``.  ``forward.t0`` is the walk's start
+    and ``forward.d`` the number of v columns; an onset before t0 stops the walk by name."""
     basis = np.asarray(basis, dtype=float).reshape(c.n, -1)
     d = basis.shape[1]
     times = tuple(float(t) for t in times)
 
     def forward(theta: np.ndarray) -> Course:
         onsets = hypothesis.onsets(theta[d:]) if hypothesis is not None else ()
-        r = integrate_sens.run(c, centre + basis @ theta[:d], present, t0, max(times), inputs0=inputs0,
-                               changes=changes, onsets=onsets, S0=basis, dfdp=dfdp, t_out=times, rtol=rtol,
-                               atol=atol, linear=linear)
-        if r.stopped or len(r.t) != len(times):
-            return Course(np.zeros((len(times), c.n)), np.zeros((len(times), c.n, len(theta))),
-                          np.zeros((len(times), c.n), dtype=bool), r.stopped or ["(没走到最后一个所见的时刻)"])
+        early = [f"{PEAK_AT_WALK_START}: 起病时刻 {on.t:.10g} h 早于走的起点 {t0:.10g} h" for on in onsets if on.t < t0]
+        r = None if early else integrate_sens.run(
+            c, centre + basis @ theta[:d], present, t0, max(times), inputs0=inputs0, changes=changes, onsets=onsets,
+            S0=basis, dfdp=dfdp, t_out=times, rtol=rtol, atol=atol, linear=linear, sens=sens)
+        width = len(theta) if sens else 0
+        if early or r.stopped or len(r.t) != len(times):
+            return Course(np.zeros((len(times), c.n)), np.zeros((len(times), c.n, width)),
+                          np.zeros((len(times), c.n), dtype=bool), early or r.stopped or ["(没走到最后一个所见的时刻)"])
         return Course(np.nan_to_num(r.y), r.S, r.present, [])
-    if final:
+    forward.t0, forward.d = float(t0), d
+    if final and sens:
         forward.final = walk(c, centre, basis, present, t0, times, hypothesis, inputs0, changes, dfdp,
                              rtol * EVIDENCE_TIGHTEN, np.asarray(atol, dtype=float) * EVIDENCE_TIGHTEN, linear,
                              final=False)
@@ -208,6 +227,16 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
                 message = "阻尼到顶仍解不出步子"
                 break
             continue
+        edge = before_start(cur, step, forward, likelihood, prior, names)
+        if edge is not None:
+            if edge[0] is not None and edge[0].value >= cur.value:
+                cur, message = edge[0], edge[1]
+                break
+            lam *= LAMBDA_STEP
+            if lam > LAMBDA_MAX:
+                message = f"阻尼到顶，没有步子再能让 L 变大（|g| = {np.linalg.norm(cur.grad):.3g}）"
+                break
+            continue
         new = evaluate(cur.theta + step, forward, likelihood, prior)
         if new is None or not new.value > cur.value:
             lam *= LAMBDA_STEP
@@ -223,6 +252,9 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
             break
     else:
         message = f"{MAX_ITER} 次试步用完（|g| = {np.linalg.norm(cur.grad):.3g}）"
+    if message.startswith(PEAK_AT_WALK_START):
+        pk = peak(cur, names, False, trials, message)
+        return replace(pk, cov=None, log_evidence=None, unconstrained=[message])
     tight = getattr(forward, "final", None)
     if tight is not None:
         again = evaluate(cur.theta, tight, likelihood, prior)
@@ -231,6 +263,26 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
         else:
             cur = again
     return peak(cur, names, converged, trials, message)
+
+
+def before_start(cur: State, step: np.ndarray, forward, likelihood: Likelihood, prior: Prior, names: Sequence[str]
+                 ) -> tuple[State | None, str] | None:
+    """A trial that takes an onset time (a column named t[..]) before the walk's start: the state where the step
+    first meets the start (None when that walk fails) and the stop message; None when the trial stays after the start
+    (or the forward has no start)."""
+    t0 = getattr(forward, "t0", None)
+    if t0 is None:
+        return None
+    trial = cur.theta + step
+    cols = [j for j, name in enumerate(names) if name.startswith("t[") and trial[j] < t0 and step[j] < 0]
+    if not cols:
+        return None
+    a, j = min(((t0 - cur.theta[j]) / step[j], j) for j in cols)
+    point = cur.theta + a * step
+    point[j] = t0
+    st = evaluate(point, forward, likelihood, prior)
+    return st, (f"{PEAK_AT_WALK_START}：{names[j]} 走到起点 {t0:.6g} h，L 一路仍在变大"
+                f"（起点上 {st.value:.6g}，前一点 {cur.value:.6g}），峰在边界上，不出 Laplace 证据" if st is not None else "")
 
 
 def remaining(st: State) -> float:

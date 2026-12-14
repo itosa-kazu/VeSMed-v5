@@ -231,6 +231,7 @@ class Walk:
         self.snaps: dict[str, tuple[int, float]] = {}
         self.h: float | None = None
         self.out: list[tuple[float, np.ndarray, np.ndarray, np.ndarray]] = []
+        self.every = False
 
     # ------------------------------------------------------------ pieces ---
     @property
@@ -523,6 +524,8 @@ class Walk:
     def keep_outs(self, outs: list[float], t: float, y: np.ndarray, S: np.ndarray) -> None:
         while outs and outs[0] <= t:
             self.record(outs.pop(0), y, S)
+        if self.every:          # every accepted step, event cut and breakpoint (before and after its jump)
+            self.record(t, y, S)
 
     def record(self, t: float, y: np.ndarray, S: np.ndarray) -> None:
         self.out.append((t, np.where(self.present, y, np.nan), np.where(self.present[:, None], S, 0.0),
@@ -581,6 +584,8 @@ class Walk:
         """The onset's inputs, then its actions; columns t[k], ξ[k] per the jump formula (see the module text)."""
         t = on.t
         ct, cx = d0 + 2 * k, d0 + 2 * k + 1
+        if not self.m:          # a walk without sensitivities: the columns are worked on a scratch block and dropped
+            S = np.zeros((self.c.n, cx + 1))
         f_minus = self.f(t, y)
         missing, problems = self.use(on.system, t) if on.system is not None else ([], [])
         if problems:
@@ -658,18 +663,23 @@ class Walk:
 def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), onsets: tuple[Onset, ...] = (),
         S0: np.ndarray | None = None, dfdp: Callable | None = None, t_out=(),
-        rtol: float = RTOL, atol=ATOL, linear: str = "gmres") -> SensResult:
+        rtol: float = RTOL, atol=ATOL, linear: str = "gmres", sens: bool = True, steps: bool = False) -> SensResult:
     """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
 
     At one time: changes first, then onsets by ``Onset.name``, then in the order given.  An output at a breakpoint
     shows the state just before it; an output at t0 the state after t0's breakpoints (as integrate.run).
     An onset with a ``system`` walks that system from then on; ``inputs0`` and ``changes`` may name inputs only a
     later system reads (held until then).
+
+    ``sens=False``: the same walk (same steps, jumps, swaps and stops) without the sensitivity columns, for callers
+    that only need values; ``S0`` and ``dfdp`` are then not used and ``S`` has no columns.  ``steps=True``: the state
+    is also recorded at every accepted step and at every breakpoint (just before its jump and just after).
     """
-    d0 = 0 if S0 is None else np.asarray(S0).reshape(c.n, -1).shape[1]
-    m = d0 + 2 * len(onsets)
-    columns = [f"v{k}" for k in range(d0)] + [f"{w}[{k}]" for k in range(len(onsets)) for w in ("t", "xi")]
-    w = Walk(c, rtol, atol, linear, m, dfdp)
+    d0 = 0 if (S0 is None or not sens) else np.asarray(S0).reshape(c.n, -1).shape[1]
+    m = d0 + 2 * len(onsets) if sens else 0
+    columns = ([f"v{k}" for k in range(d0)] + [f"{w}[{k}]" for k in range(len(onsets)) for w in ("t", "xi")]) if sens else []
+    w = Walk(c, rtol, atol, linear, m, dfdp if sens else None)
+    w.every = steps
     w.rhs.present = np.array(present0, dtype=bool).copy()
     y = np.array(y0, dtype=float)
     S = np.zeros((c.n, m))
@@ -685,6 +695,8 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
                    [(on.t, 1, on.name, k) for k, on in enumerate(onsets) if t0 <= on.t <= t_stop])
     t = t0
     while not stopped:
+        if steps and any(mk[0] == t for mk in marks) and not (w.out and w.out[-1][0] == t):
+            w.record(t, y, S)
         for when, kind, _, k in [mk for mk in marks if mk[0] == t]:
             stopped += w.change(changes[k], y, S) if kind == 0 else w.onset(k, onsets[k], y, S, d0)
             w.h = None

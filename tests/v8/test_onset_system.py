@@ -148,6 +148,40 @@ class JumpDerivatives(unittest.TestCase):
         self.assertEqual(diag[C0.index()["toy.germ"]], 0.0)
 
 
+class ValuesOnly(unittest.TestCase):
+    """``sens=False`` (stack-2 乙3): the same walk without the columns; ``steps=True`` records every step and both
+    sides of each onset."""
+
+    def test_same_values_no_columns(self):
+        h = hypothesis(Swap.INSTANCES)
+        y, p = start()
+        on = h.onsets(np.asarray(Swap.EVENTS, float))
+        kw = dict(inputs0=inputs0(h), onsets=on, t_out=Swap.OUT, **TOL)
+        a = isens.run(C0, y, p, 0.0, 9.0, S0=basis(), **kw)
+        b = isens.run(C0, y, p, 0.0, 9.0, S0=basis(), sens=False, **kw)
+        self.assertEqual(b.stopped, [])
+        self.assertEqual(b.S.shape, (len(Swap.OUT), C0.n, 0))
+        self.assertEqual(b.columns, [])
+        np.testing.assert_array_equal(a.present, b.present)
+        np.testing.assert_array_equal(a.t, b.t)
+        np.testing.assert_allclose(np.nan_to_num(a.y), np.nan_to_num(b.y), rtol=0, atol=0)   # error control on y only
+        self.assertEqual(a.stats["steps"], b.stats["steps"])
+
+    def test_steps_record_both_sides_of_an_onset(self):
+        h = hypothesis(Swap.INSTANCES)
+        y, p = start()
+        r = isens.run(C0, y, p, 0.0, 9.0, inputs0=inputs0(h), onsets=h.onsets(np.asarray(Swap.EVENTS, float)),
+                      sens=False, steps=True, **TOL)
+        self.assertEqual(r.stopped, [])
+        self.assertGreater(len(r.t), r.stats["steps"])
+        self.assertTrue(np.all(np.diff(r.t) >= 0))
+        for k in range(3):
+            at = np.flatnonzero(r.t == Swap.EVENTS[2 * k])
+            self.assertGreaterEqual(len(at), 2, Swap.EVENTS[2 * k])
+            if k == 0:          # toy_d's on_onset moves cells: the two records differ
+                self.assertFalse(np.array_equal(np.nan_to_num(r.y[at[0]]), np.nan_to_num(r.y[at[-1]])))
+
+
 class LagPrior(unittest.TestCase):
     def test_closed_form_against_scipy_and_differences(self):
         d = DM.diseases["toy_a"]
