@@ -16,6 +16,10 @@ course ≈ course_∅ + (course_A − course_∅,A) + (course_B − course_∅,B
 (exact for linear systems), then Laplace over the 4 event unknowns → an approximate evidence, again without a walk.
 course_∅,X is the background alone walked from the start X was walked from (pass 1 walks it once, at v̄), so X's
 difference is 0 before X's onset; course_∅ is the background from the pair's own start (its earliest member's).
+The sum is linear, so it can leave the domain a cell's own category states (约定 1.2: ≥ 0, or 0 to 1, for a linear
+cell; the walk itself never does, ``background.outside``): such a value is taken back onto that edge (its
+sensitivity there is 0, the clamp's own), only for the estimate; which cells and how far are kept in
+``Record.clamped``.
 
 Pass 2: the hypothesis with the largest outstanding estimate (approximate evidence + the largest
 full − approximate offset seen so far; or a pair's bound) is refined: a bound becomes a superposition estimate, an
@@ -94,6 +98,8 @@ class Record:
     loglik: float | None = None            # at the best approx peak
     deficit: float | None = None           # D there (nats the quadratic model could still gain)
     bound: float | None = None
+    clamped: dict[str, float] = field(default_factory=dict)   # superposition: cell -> how far its summed value left
+                                           # the cell's own domain (largest seen in the fit), taken back to the edge
     log_evidence: float | None = None      # full Laplace (pass 2)
     peaks: list[Peak] = field(default_factory=list)
     walks: dict[str, int] = field(default_factory=dict)
@@ -287,10 +293,14 @@ def first_pass(problem: Problem, cand: Candidate, tol: float) -> Record:
 
 
 def superpose(base: Course, parts: Sequence[tuple[Course, np.ndarray]],
-              owns: Sequence[Course | None] | None = None) -> laplace.Forward:
+              owns: Sequence[Course | None] | None = None,
+              bounds: tuple[np.ndarray, np.ndarray] | None = None,
+              over: dict[int, float] | None = None) -> laplace.Forward:
     """events -> course_∅ + Σ (course_X − course_∅,X + S_X (e_X − e_X*)): the pair's walk without walking.  ``base``
     is the background from the pair's start; ``owns[k]`` the background from the start part k was walked from (None
-    or not given: base's start), so each difference is 0 before its own onset."""
+    or not given: base's start), so each difference is 0 before its own onset.  ``bounds`` (lo, hi) per cell: the
+    domain each cell's own category states; a present value outside is taken back onto the edge and its sensitivity
+    set to 0 (what the clamp gives), and ``over[cell]`` keeps the largest distance it was outside."""
     def forward(e: np.ndarray) -> Course:
         ys, present, S, off = base.ys.copy(), base.present.copy(), [], 0
         for j, (course, star) in enumerate(parts):
@@ -300,7 +310,18 @@ def superpose(base: Course, parts: Sequence[tuple[Course, np.ndarray]],
             present |= course.present
             S.append(course.S)
             off += k
-        return Course(ys, np.concatenate(S, axis=2), present, [])
+        S = np.concatenate(S, axis=2)
+        if bounds is not None:
+            lo, hi = bounds
+            below, above = present & (ys < lo), present & (ys > hi)
+            if below.any() or above.any():
+                dist = np.where(below, lo - ys, 0.0) + np.where(above, ys - hi, 0.0)
+                if over is not None:
+                    for i in np.flatnonzero((below | above).any(axis=0)).tolist():
+                        over[i] = max(over.get(i, 0.0), float(dist[:, i].max()))
+                ys = np.where(below, lo, np.where(above, hi, ys))
+                S = np.where((below | above)[:, :, None], 0.0, S)
+        return Course(ys, S, present, [])
     return forward
 
 
@@ -339,12 +360,14 @@ def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, me
     # the pair walks from its earliest member's start (WalkProblem.start_for): its background is that member's own
     first = min(range(len(members)), key=lambda k: (math.inf if members[k].start_t is None else members[k].start_t, k))
     pair_base = base.courses[0] if owns[first] is None else owns[first]
+    bounds = getattr(problem, "bounds", None)      # (lo, hi) per cell: each cell's own stated domain
+    over: dict[int, float] = {}
     starts, fwds = [], []
     for combo in itertools.product(*parts_for):
         if any(c.stopped for c, _ in combo) or any(o is not None and o.stopped for o in owns):
             continue
         star = np.concatenate([s for _, s in combo])
-        fwds.append((star, superpose(pair_base, combo, owns)))
+        fwds.append((star, superpose(pair_base, combo, owns, bounds, over)))
     prior = laplace.joint(no_prior, 0, cand.hypothesis)
     names = laplace.names_of(0, cand.hypothesis)
     perms = exchangeable(cand.key)
@@ -355,7 +378,11 @@ def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, me
     z, distinct, notes = laplace.combine(peaks + [mirror(q, p, 0) for q in peaks for p in perms]) if peaks else (None, [], [])
     r.approx, r.approx_peaks, r.approx_how = z, distinct, "叠加"
     r.level = "approx"
+    cells = getattr(problem, "cell_names", None)
+    r.clamped = {(cells[i] if cells is not None else str(i)): x for i, x in sorted(over.items())}
     r.why.append(f"叠加：{len(fwds)} 个展开点" + ("；" + "；".join(notes) if notes else "")
+                 + ("；叠出来出了格自己的定义域、取回边上：" + "，".join(f"{k} 最多越 {x:.3g}" for k, x in r.clamped.items())
+                    if r.clamped else "")
                  + ("" if z is not None else "；没有有限的近似证据"))
     r.walks["叠加"] = 0
     r.seconds["叠加"] = time.perf_counter() - t0
@@ -470,6 +497,14 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
             gap = r.log_evidence - r.approx
             offset = gap if offset is None else max(offset, gap)
 
+    def unranked() -> list[Key]:
+        return [k for k, r in rec.items() if r.level == "approx" and r.approx is None]
+
+    def fit_all(keys: list[Key]) -> None:
+        """Each in full; independent of one another, so with a runner the rest go to idle workers at once."""
+        for i, key in enumerate(keys):
+            refine(key, keys[i + 1:] if runner is not None else ())
+
     # those no pass could rank are fitted in full regardless
     for key in list(rec):
         r = rec[key]
@@ -568,6 +603,12 @@ class WalkProblem:
         self.catchall = set(catchall)
         self.earliest_for, self.start_at = earliest_for, start_at
         self.starts: dict[float, Start] = {}
+        # each cell's own stated domain (约定 1.2; the rule the walk checks, background.outside): the superposition
+        # takes a summed value outside it back onto the edge
+        lin = np.asarray(c.scale) == 0
+        dom = np.asarray(c.domain)
+        self.bounds = (np.where(lin & (dom >= 1), 0.0, -np.inf), np.where(lin & (dom == 2), 1.0, np.inf))
+        self.cell_names = tuple(c.cells)
         self.solver = dict(rtol=rtol, atol=atol, linear=linear)
         self.walk_args = dict(inputs0=inputs0, changes=changes, **self.solver)
 

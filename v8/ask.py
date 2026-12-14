@@ -80,7 +80,7 @@ def jsonable(x: Any):
 def record_row(r: hypotheses.Record) -> dict:
     return {"key": label(r.key), "level": r.level, "catchall": r.catchall, "log_evidence": r.log_evidence,
             "approx": r.approx, "bound": r.bound, "why": list(r.why), "walks": dict(r.walks),
-            "seconds": dict(r.seconds), "peaks": len(r.peaks)}
+            "seconds": dict(r.seconds), "peaks": len(r.peaks), "clamped": dict(r.clamped)}
 
 
 def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),

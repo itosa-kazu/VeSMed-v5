@@ -307,5 +307,65 @@ class EarlierStart(unittest.TestCase):
         self.assertEqual(hy.lag_reach(d, presented_at=5.0, age_years=80.0), t)
 
 
+class SuperpositionDomain(unittest.TestCase):
+    """裁定 1: the sum of two downward differences can cross a cell's stated edge; the estimate takes it back."""
+
+    @staticmethod
+    def toy():
+        from _hyp_toy import ToyHyp
+        T, n = 2, 2
+        S = lambda: np.zeros((T, n, 2))
+        base = lp.Course(np.tile([1.0, 0.0], (T, 1)), np.zeros((T, n, 0)), np.ones((T, n), bool))
+
+        def member(drop, gain):
+            Sk = S()
+            Sk[:, 1, 0] = gain                   # cell 1 moves with the onset time; cell 0 does not
+            return lp.Course(np.tile([1.0 - drop, 0.5], (T, 1)), Sk, np.ones((T, n), bool))
+
+        def likelihood(ys, present):              # cell 0 read through a curve defined for x >= 0 only
+            if np.any(ys[:, 0] < 0):
+                return lp.Reading(-math.inf, np.zeros_like(ys), [np.zeros((0, n))] * T)
+            r = (np.array([1.2, 1.4]) - ys[:, 1]) / 0.3
+            g = np.zeros_like(ys)
+            g[:, 1] = r / 0.3
+            rows = np.zeros((1, n))
+            rows[0, 1] = 1 / 0.3
+            return lp.Reading(float(-0.5 * r @ r), g, [rows] * T)
+        likelihood.times = (0.0, 1.0)
+        rec = lambda c: SimpleNamespace(courses=[c], approx=0.0, approx_peaks=[SimpleNamespace(theta=np.zeros(2))],
+                                        start_course=None, start_t=None)
+        mus = {"a": np.zeros(2), "b": np.zeros(2)}
+        covs = {"a": np.eye(2), "b": np.eye(2)}
+        hyp = ToyHyp(("a", "b"), mus, covs, {"a": 0.0, "b": 0.0})
+        problem = SimpleNamespace(likelihood=likelihood, bounds=(np.array([0.0, -np.inf]), np.array([np.inf, np.inf])),
+                                  cell_names=("c0", "c1"))
+        return problem, hy.Candidate(("a", "b"), hyp), SimpleNamespace(courses=[base]), [rec(member(0.7, 1.0)),
+                                                                                       rec(member(0.6, 0.5))]
+
+    def test_a_summed_value_outside_its_cells_domain_is_taken_back_to_the_edge(self):
+        problem, cand, base, members = self.toy()
+        parts = [(m.courses[0], m.approx_peaks[0].theta) for m in members]
+        e = np.array([0.4, 0.0, -0.2, 0.0])
+        raw = hy.superpose(base.courses[0], parts)(e)           # unchanged without bounds: 1 − 0.7 − 0.6
+        np.testing.assert_allclose(raw.ys[:, 0], 1.0 - 0.7 - 0.6)
+        over = {}
+        got = hy.superpose(base.courses[0], parts, None, problem.bounds, over)(e)
+        self.assertTrue(np.all(got.ys[:, 0] == 0.0))            # onto the edge, the clamp's sensitivity 0
+        self.assertTrue(np.all(got.S[:, 0, :] == 0.0))
+        np.testing.assert_array_equal(got.ys[:, 1], raw.ys[:, 1])
+        np.testing.assert_array_equal(got.S[:, 1, :], raw.S[:, 1, :])
+        self.assertAlmostEqual(over[0], 0.3, places=12)
+        # the pair now has an estimate, and its record names the cell and how far
+        key = ("a", "b")
+        r = hy.Record(key, False, 0.0, level="bound")
+        r, second = hy.refined(problem, cand, r, base, members, hy.TOL)
+        self.assertFalse(second)
+        self.assertIsNotNone(r.approx)
+        self.assertTrue(math.isfinite(r.approx))
+        self.assertEqual(list(r.clamped), ["c0"])
+        self.assertAlmostEqual(r.clamped["c0"], 0.3, places=12)
+        self.assertTrue(any("取回边上" in w and "c0" in w for w in r.why), r.why)
+
+
 if __name__ == "__main__":
     unittest.main()
