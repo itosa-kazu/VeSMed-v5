@@ -217,11 +217,12 @@ class Background(unittest.TestCase):
 class Treatments(unittest.TestCase):
     def test_times_dose_and_pulse_note(self):
         ci = case(tx=[{"treatment_id": "drug_a", "start": {"day": -1}, "stop": {"hour": 12}, "dose": 60.0,
-                       "dose_unit": "mg", "route": "po", "dose_text": "60 mg", "source": "s"},
+                       "dose_unit": "mg", "route": "po", "raw_dose_note": "60 mg", "source": "s"},
                       {"treatment_id": "proc_b", "start": {"hour": 6}, "stop": {"hour": 9}, "source": "s"}])
         self.assertEqual(why(ci), [])
         self.assertEqual(ci.treatment_entries(), [
-            {"treatment_id": "drug_a", "start_h": -24.0, "stop_h": 12.0, "dose": 60.0, "dose_unit": "mg", "route": "po"},
+            {"treatment_id": "drug_a", "start_h": -24.0, "stop_h": 12.0, "dose": 60.0, "dose_unit": "mg",
+             "raw_dose_note": "60 mg", "route": "po"},
             {"treatment_id": "proc_b", "start_h": 6.0, "stop_h": 9.0}])
         self.assertEqual(len(ci.notes), 1)
         self.assertIn("pulse_and_hold 的开窗是 [start_h, start_h + pulse_duration_h] = [6, 8] h", ci.notes[0])
@@ -239,13 +240,35 @@ class Treatments(unittest.TestCase):
         self.assertIn("没有这种治疗 'drug_z'", ci.refused[2].why[0])
         self.assertIn("proc_c 没有剂量概念", ci.refused[3].why[0])
 
-    def test_two_overlapping_spans_both_refused(self):
+    def test_two_overlapping_spans_both_taken_and_listed(self):
+        """t6c §8 第 2 / 3 条: overlap allowed, summed, listed."""
         ci = case(tx=[{"treatment_id": "drug_a", "start": {"day": 0}, "stop": {"day": 2}, "source": "a"},
                       {"treatment_id": "drug_a", "start": {"day": 1}, "stop": None, "source": "b"},
                       {"treatment_id": "proc_c", "start": {"day": 0}, "stop": None, "source": "c"}])
-        self.assertEqual([t.entry["treatment_id"] for t in ci.treatments], ["proc_c"])
-        self.assertEqual(sorted(r.index for r in ci.refused), [0, 1])
-        self.assertIn("同一种治疗两段重叠（24 h 起）", ci.refused[0].why[0])
+        self.assertEqual((why(ci), [t.entry["treatment_id"] for t in ci.treatments]), ([], ["drug_a", "drug_a", "proc_c"]))
+        self.assertEqual([n for n in ci.notes if n.startswith("治疗重叠")],
+                         ["治疗重叠：input.drug_a: treatments[0] 和 treatments[1] 在 [24, 48) h 重叠，这段取两条之和 1 + 1"
+                          "（约定 t6c 8 第 2 / 3 条）"])
+
+    def test_t6c_fields(self):
+        """t6c §8 第 2 条: start null (continuous, age needed), relative_dose, stop_unreported; dose_text by its new name."""
+        ci = case(tx=[{"treatment_id": "drug_a", "start": None, "stop": None, "relative_dose": 2.0,
+                       "raw_dose_note": "PSL 10 mg", "stop_unreported": True, "source": "a"},
+                      {"treatment_id": "drug_a", "start": {"day": 0}, "stop": None, "dose_text": "40 mg", "source": "b"},
+                      {"treatment_id": "proc_b", "start": None, "stop": None, "source": "c"},
+                      {"treatment_id": "drug_a", "stop": None, "source": "d"}])
+        self.assertEqual(ci.treatment_entries(), [{"treatment_id": "drug_a", "start_h": None, "stop_h": None,
+                                                   "relative_dose": 2.0, "raw_dose_note": "PSL 10 mg",
+                                                   "stop_unreported": True}])
+        self.assertEqual(ci.treatments[0].raw_dose_note, "PSL 10 mg")
+        self.assertEqual(why(ci), [
+            "treatments[1] drug_a: 字段 'dose_text' 约定 t6c 8 第 2 条不再写，现在叫 raw_dose_note",
+            "treatments[2] proc_b: proc_b 是 pulse_and_hold：start_h: null 只许用于 mode: continuous（约定 t6c 8 第 2 条）",
+            "treatments[3] drug_a: 没写 start（原文没写起始时刻的常用薬写 null：约定 t6c 8 第 2 条）"])
+        plan, found = treatment.read(N.model.treatments, ci.treatment_entries(), 64.0, case_io.reference_age(N))
+        self.assertEqual((found, plan.windows["input.drug_a"][0][0]), ([], -8766.0))
+        no_age = case(tx=[{"treatment_id": "drug_a", "start": None, "stop": None, "source": "a"}], age_years=None)
+        self.assertIn("start_h: null 的起点要就诊年龄和参考年龄才定得了", why(no_age)[0])
 
 
 class Age(unittest.TestCase):

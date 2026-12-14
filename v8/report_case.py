@@ -10,6 +10,7 @@ time) are printed with it.  Nothing here judges a value.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from .background import not_used
@@ -76,13 +77,17 @@ def lines(ci: CaseInput, names: Names) -> list[str]:
     left = len(names.tables.background) - len(ci.background)
     out.append(f"  没报告的背景 {left} 项：按模型文件的先验抽（约定 6.1）。")
     out += ["", f"三、治疗 {len(ci.treatments)} 条"]
-    for t in sorted(ci.treatments, key=lambda t: (t.entry["start_h"], t.index)):
+    for t in sorted(ci.treatments, key=lambda t: (-math.inf if t.entry["start_h"] is None else t.entry["start_h"], t.index)):
         r, e = tx[t.entry["treatment_id"]], t.entry
         stop = "持续中（原文没说停）" if e["stop_h"] is None else f"{_num(e['stop_h'])} h 停"
+        stop += "（stop_unreported：病历没写停药时刻）" if e.get("stop_unreported") is True else ""
         dose = (f"；剂量 {_num(e['dose'])} {e.get('dose_unit', r.dose_unit)}" if "dose" in e else
-                "；没有剂量概念" if r.dose_unit is None else "；没给剂量（约定 8 第 3 条）")
-        dose += f"；剂量原文「{t.dose_text}」" if t.dose_text else ""
-        out.append(f"  {r.name_ja} / {r.name_en} [{r.id}]：{_num(e['start_h'])} h 起，{stop}{dose}")
+                f"；relative_dose {_num(e['relative_dose'])}" if "relative_dose" in e else
+                "；没有剂量概念" if r.dose_unit is None else "；没给剂量，按标准剂量（约定 t6c 8 第 3 条）")
+        dose += f"；剂量原文「{t.raw_dose_note}」" if t.raw_dose_note else ""
+        begin = ("起始时刻原文没写（start_h: null，约定 t6c 8 第 2 条）" if e["start_h"] is None else
+                 f"{_num(e['start_h'])} h 起")
+        out.append(f"  {r.name_ja} / {r.name_en} [{r.id}]：{begin}，{stop}{dose}")
         out.append(f"      ← {_quote(t.source)}")
     out += ["", "四、没用上什么", f"  1. 核不过的 {len(ci.refused)} 条（哪条、为什么；原样留着，没改值）"]
     for r in ci.refused:

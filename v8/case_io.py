@@ -7,8 +7,8 @@ The structured result is one JSON object:
      "findings":   [{"observation_id", "time": TIME, "value", "unit", "unit_text", "source"}],
      "background": [{"name", "present": true / false, <the kind's WHEN field>: SPAN, "segments": [...],
                      "pack_years": number, "source"}],
-     "treatments": [{"treatment_id", "start": TIME, "stop": TIME or null, "dose", "dose_unit", "dose_text",
-                     "route", "source"}],
+     "treatments": [{"treatment_id", "start": TIME or null, "stop": TIME or null, "dose", "dose_unit",
+                     "relative_dose", "raw_dose_note", "stop_unreported", "route", "source"}],
      "unmatched":  [{"what", "text", "reason"}]}
 
     TIME = {"day": d} or {"hour": h}, with an optional "text" (the original's words for the moment)
@@ -26,7 +26,10 @@ Reading (written here, applied literally, nothing else):
   level names.  ``unit``: continuous only, the file's main unit, one of its ``alt_units``, or null when the
   original writes none (then ``likelihood.reading`` takes the main unit; listed as such).  The value is not
   converted here (``likelihood.reading`` does it with ``alt_units``).
-- treatments (§8 第 2 条): start_h, stop_h (null = still on), dose only in the treatment's dose_unit.
+- treatments (t6c §8 第 2 条): start null = start_h null (continuous only; ``treatment.unknown_start``), stop null
+  = on to the end of the case; dose only in the treatment's dose_unit, or relative_dose instead; raw_dose_note and
+  stop_unreported kept, not computed with.  The old name dose_text stops by name with the new one.  Spans of one
+  treatment that overlap are summed and listed in ``notes`` (``treatment.read``).
 
 Checks are of shape only: the name is in the table, the unit is one the file knows, the time reads, the value
 is of the kind's type, ``source`` is there; then what ``likelihood.reading``, ``background.check_reported`` and
@@ -50,7 +53,9 @@ TOP = ("t0_text", "age_years", "age_source", "findings", "background", "treatmen
 SECTIONS = ("findings", "background", "treatments", "unmatched")
 FINDING = ("observation_id", "time", "value", "unit", "unit_text", "source")
 BACKGROUND = ("name", "present", "source")
-TREATMENT = ("treatment_id", "start", "stop", "dose", "dose_unit", "dose_text", "route", "source")
+TREATMENT = ("treatment_id", "start", "stop", "dose", "dose_unit", "relative_dose", "raw_dose_note", "stop_unreported",
+             "route", "source")
+TX_PASSED = ("dose", "dose_unit", "relative_dose", "raw_dose_note", "stop_unreported", "route")   # into the entry as written
 UNMATCHED = ("what", "text", "reason")
 TIME_KEYS = ("day", "hour")
 SPAN_KEYS = ("value", "unit")
@@ -84,7 +89,7 @@ class TxItem:
     entry: dict                # as treatment.read takes it
     start_text: str | None
     stop_text: str | None
-    dose_text: str | None
+    raw_dose_note: str | None
     source: str
 
 
@@ -270,11 +275,16 @@ def one_treatment(k: int, e: Any, names: Names, out: CaseInput, notes: list[str]
         out.refused.append(Refused("treatments", k, "?", ("每条治疗要写成映射",), e))
         return
     tid = e.get("treatment_id")
-    why = unknown_keys(e, TREATMENT)
+    why = [f"字段 {k!r} 约定 t6c 8 第 2 条不再写，现在叫 {treatment.RENAMED[k]}" if k in treatment.RENAMED else w
+           for k, w in zip(sorted((k for k in e if k not in TREATMENT), key=str), unknown_keys(e, TREATMENT))]
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
-    start, start_text, bad = read_time(e.get("start"), "start")
-    why += bad
+    start, start_text = None, None
+    if "start" not in e:
+        why.append("没写 start（原文没写起始时刻的常用薬写 null：约定 t6c 8 第 2 条）")
+    elif e["start"] is not None:
+        start, start_text, bad = read_time(e["start"], "start")
+        why += bad
     stop, stop_text = None, None
     if e.get("stop") is not None:
         stop, stop_text, bad = read_time(e["stop"], "stop")
@@ -282,30 +292,30 @@ def one_treatment(k: int, e: Any, names: Names, out: CaseInput, notes: list[str]
     if "stop" not in e:
         why.append("没写 stop（停了写时刻，原文没说停写 null：约定 8 第 2 条 null = 持续中）")
     entry = {"treatment_id": tid, "start_h": start, "stop_h": stop}
-    for key in ("dose", "dose_unit", "route"):
+    for key in TX_PASSED:
         if e.get(key) is not None:
             entry[key] = e[key]
     if not why:
-        why += [p.message for p in treatment.one(names.model.treatments, entry, f"treatments[{k}]", notes)[1]]
+        why += [p.message for p in treatment.one(names.model.treatments, entry, f"treatments[{k}]", notes,
+                                                 out.age_years, reference_age(names))[1]]
     if why:
         out.refused.append(Refused("treatments", k, str(tid) if tid is not None else "?", tuple(why), e))
         return
-    dose_text = e.get("dose_text") if isinstance(e.get("dose_text"), str) else None
-    out.treatments.append(TxItem(k, entry, start_text, stop_text, dose_text, e["source"]))
+    out.treatments.append(TxItem(k, entry, start_text, stop_text, entry.get("raw_dose_note"), e["source"]))
+
+
+def reference_age(names: Names) -> float | None:
+    """The model's reference_age_years when it is one value (else None: start_h null then stops by name)."""
+    ages = sorted({a for a, _ in names.model.loaded.schema.reference_ages})
+    return float(ages[0]) if len(ages) == 1 else None
 
 
 def overlaps(names: Names, out: CaseInput) -> None:
-    """``treatment.read``'s whole-case check (two spans of one treatment overlapping): every entry of that
-    treatment is refused with its message."""
-    _, problems = treatment.read(names.model.treatments, out.treatment_entries())
-    hit = {p.where[len(treatment.INPUT):]: p.message for p in problems if p.where.startswith(treatment.INPUT)}
-    for t in [t for t in out.treatments if t.entry["treatment_id"] in hit]:
-        out.treatments.remove(t)
-        out.refused.append(Refused("treatments", t.index, t.entry["treatment_id"],
-                                   (hit[t.entry["treatment_id"]],), t.entry))
-    for p in problems:
-        if not p.where.startswith(treatment.INPUT):
-            out.notes.append(p.text())
+    """``treatment.read`` over the whole case: spans of one treatment that overlap are summed (t6c §8 第 2 / 3 条)
+    and listed in ``notes``; anything else it finds (not expected after the per-entry check) also goes there."""
+    plan, problems = treatment.read(names.model.treatments, out.treatment_entries(), out.age_years,
+                                    reference_age(names))
+    out.notes += [f"治疗重叠：{line}" for line in plan.overlaps] + [p.text() for p in problems]
 
 
 # -------------------------------------------------------------------- read ---

@@ -77,9 +77,11 @@ RULES = """# 抽取的规矩（只做这一件事）
   `segments` 每段的三个数原文都写了才写；`pack_years` 写原文的数。
 
 ## 治疗
-- `start`、`stop` 用上面「时刻」的写法；原文没说停的，`stop` 写 null。
-- `dose`：只有原文的剂量单位就是表里这一项的剂量单位时才写，同时 `dose_unit` 照表抄；不是的话不写
-  `dose` / `dose_unit`，把原文的剂量抄在 `dose_text`。`route` 原文写了才写（只能用表上那几个）。
+- `start`、`stop` 用上面「时刻」的写法；就诊前就在用、原文没写从什么时候开始的，`start` 写 null；
+  原文没说停的，`stop` 写 null，其中原文没写停药时刻（不是明说还在用）的另写 `"stop_unreported": true`。
+- `dose`：只有原文的剂量单位就是表里这一项的剂量单位时才写，同时 `dose_unit` 照表抄；不是的话（包括同一类的
+  别的药）不写 `dose` / `dose_unit`，把原文的药名和剂量抄在 `raw_dose_note`。`relative_dose` 只在原文明写了
+  相对标准剂量的倍数时才写，不自己换算。`route` 原文写了才写（只能用表上那几个）。
 
 ## 都要守的
 - 原文没写的不补：不推断、不估计、不补正常值、不下诊断、不评论。
@@ -91,7 +93,7 @@ RULES = """# 抽取的规矩（只做这一件事）
                "unit_text": "...", "source": "..."}],
  "background": [{"name": "...", "present": true, "source": "..."}],
  "treatments": [{"treatment_id": "...", "start": {"day": 0, "text": "..."}, "stop": null,
-                 "dose_text": "...", "source": "..."}],
+                 "raw_dose_note": "...", "source": "..."}],
  "unmatched": [{"what": "...", "text": "...", "reason": "..."}]}
 ```
 - 不跑任何命令，不联网，只读写本目录里的文件。写完 `case.json` 就停，最后一句话说写了几条。
