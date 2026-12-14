@@ -1,0 +1,198 @@
+"""hypotheses: the two-pass search, pairs, the tolerance stop, the failure cases (toys only, no cases)."""
+from __future__ import annotations
+
+import math
+import unittest
+
+import numpy as np
+
+from _hyp_toy import LinearToy, WalkToy
+from v8 import hypotheses as hy, laplace as lp
+
+
+def analytic_posterior(toy):
+    ev = {k: toy.analytic(k)[0] for k in toy.all_keys()}
+    top = max(ev.values())
+    w = {k: math.exp(v - top) for k, v in ev.items()}
+    s = sum(w.values())
+    return ev, {k: v / s for k, v in w.items()}
+
+
+def search_posterior(res):
+    full = res.full()
+    top = max(full.values())
+    w = {k: math.exp(v - top) for k, v in full.items()}
+    s = sum(w.values())
+    return {k: v / s for k, v in w.items()}
+
+
+class LinearGaussian(unittest.TestCase):
+    def test_search_matches_the_closed_form_posterior(self):
+        for seed, truth in ((0, ("d1",)), (1, ("d0", "d3")), (2, ())):
+            toy = LinearToy(seed=seed, truth=truth)
+            ev, post = analytic_posterior(toy)
+            res = hy.search(toy, toy.names)
+            self.assertEqual(res.unassessed, [])
+            for k, r in res.records.items():
+                if r.level == "full":
+                    self.assertAlmostEqual(r.log_evidence, ev[k], places=7, msg=str(k))
+            got = search_posterior(res)
+            left_out = sum(p for k, p in post.items() if k not in got)
+            self.assertLess(left_out, res.tol, (seed, res.stop))
+            for k, p in post.items():
+                self.assertAlmostEqual(got.get(k, 0.0), p, delta=res.tol, msg=str(k))
+
+    def test_full_fit_gives_the_closed_form_maximum_and_covariance(self):
+        toy = LinearToy(seed=3, truth=("d2",))
+        res = hy.search(toy, toy.names, tol=0.0)
+        for k in [(), ("d2",), ("d1", "d2"), ("d2", "d2")]:
+            _, mean, cov = toy.analytic(k)
+            pk = res.records[k].peaks[0]
+            np.testing.assert_allclose(pk.theta, mean, atol=1e-7)
+            np.testing.assert_allclose(pk.cov, cov, rtol=1e-6, atol=1e-10)
+
+    def test_superposition_is_exact_when_effects_add(self):
+        """A pair's approximate evidence at v̄ equals the full Laplace with v fixed at v̄ (no walk spent)."""
+        toy = LinearToy(seed=4, truth=("d0", "d1"))
+        res = hy.search(toy, toy.names, tol=0.0)
+        r = res.records[("d0", "d1")]
+        self.assertEqual((r.approx_how, r.walks["叠加"]), ("叠加", 0))
+        M, b = toy.design(("d0", "d1"), toy.v_mean)
+        fixed = LinearToy.__new__(LinearToy)
+        fixed.__dict__.update(toy.__dict__)
+        fixed.v_mean, fixed.v_cov = np.zeros(0), np.zeros((0, 0))
+        fixed.b0 = toy.b0 + np.einsum("tnp,p->tn", toy.M, toy.v_mean)
+        fixed.M = np.zeros((toy.T, toy.n, 0))
+        self.assertAlmostEqual(r.approx, fixed.analytic(("d0", "d1"))[0], places=7)
+
+
+class Tolerance(unittest.TestCase):
+    def test_the_stop_is_by_mass_not_by_count(self):
+        toy = LinearToy(seed=5, n_d=6, truth=("d4",), sigma=1.5)
+        _, post = analytic_posterior(toy)
+        done = {}
+        for tol in (1e-1, 1e-4, 0.0):
+            res = hy.search(toy, toy.names, tol=tol)
+            done[tol] = len(res.full())
+            self.assertLessEqual(sum(p for k, p in post.items() if k not in res.full()), tol)
+            if res.stop != "全部做完":
+                self.assertLess(res.omitted, tol)
+                self.assertIn("容差", res.stop)
+        self.assertLess(done[1e-1], done[1e-4])
+        self.assertLess(done[1e-4], done[0.0])
+        self.assertEqual(done[0.0], len(toy.all_keys()))
+
+    def test_every_record_says_how_much_it_cost_and_why_it_stopped(self):
+        toy = LinearToy(seed=6, truth=("d1",))
+        res = hy.search(toy, toy.names)
+        self.assertEqual(res.walks, sum(r.total_walks for r in res.records.values()))
+        for k, r in res.records.items():
+            self.assertTrue(r.why, k)
+            if r.level == "full":
+                self.assertGreater(r.walks["第二遍"], 0)
+                self.assertIn("第二遍", r.seconds)
+                self.assertTrue(any(w.startswith("第二遍：") for w in r.why))
+
+
+class Failures(unittest.TestCase):
+    def test_a_walk_that_stops_is_kept_with_its_reason_and_its_mass_unknown(self):
+        toy = LinearToy(seed=7, truth=("d1",))
+        toy.broken = {("d3",)}
+        res = hy.search(toy, toy.names)
+        r = res.records[("d3",)]
+        self.assertEqual(r.level, "failed")
+        self.assertIn(("d3",), res.unassessed)
+        self.assertTrue(any("没有有限的峰" in w for w in r.why), r.why)
+        self.assertNotIn(("d3",), res.full())
+
+    def test_an_unbounded_direction_gives_no_evidence_and_says_which(self):
+        toy = LinearToy(seed=8, truth=("d1",))
+        toy.E["d2"][:, :, 1] = 0.0                  # the findings never see ξ of d2 ...
+        base = toy.candidate
+
+        def candidate(key):                        # ... and its prior says nothing of ξ
+            c = base(key)
+            if key == ("d2",):
+                h = c.hypothesis
+                inner = h.log_prior
+
+                def log_prior(e):
+                    v, g, I = inner(e)
+                    I = I.copy()
+                    I[1, :], I[:, 1] = 0.0, 0.0
+                    g = g.copy()
+                    g[1] = 0.0
+                    return v, g, I
+                h.log_prior = log_prior
+            return c
+        toy.candidate = candidate
+        res = hy.search(toy, toy.names, pairs=False)
+        r = res.records[("d2",)]
+        self.assertEqual(r.level, "failed")
+        self.assertIsNone(r.log_evidence)
+        self.assertTrue(any("xi[d2#0]" in w for w in r.why), r.why)
+        self.assertIn(("d2",), res.unassessed)
+
+    def test_a_candidate_that_cannot_be_built_is_named(self):
+        toy = LinearToy(seed=9, truth=())
+        base = toy.candidate
+        toy.candidate = lambda key: (hy.Candidate(key, None, problems=["玩具：建不起来"]) if key == ("d0",) else base(key))
+        res = hy.search(toy, toy.names)
+        self.assertEqual(res.records[("d0",)].level, "failed")
+        self.assertIn("玩具：建不起来", res.records[("d0",)].why[0])
+        self.assertEqual(res.records[("d0", "d1")].level, "full")       # the pair itself can be built: fitted
+        self.assertIn("叠加做不了", " ".join(res.records[("d0", "d1")].why))
+
+
+class Mirrors(unittest.TestCase):
+    def test_exchangeable_instances(self):
+        self.assertEqual(hy.exchangeable(("a", "b")), [])
+        self.assertEqual(hy.exchangeable(("a", "a")), [(1, 0)])
+        self.assertEqual(len(hy.exchangeable(("a", "a", "b", "b"))), 3)
+
+    def test_a_distinct_mirror_peak_doubles_the_mass_and_a_symmetric_one_does_not(self):
+        def pk(theta):
+            th = np.asarray(theta, float)
+            return lp.Peak(th, -1.0, -1.0, 0.0, np.zeros(5), np.eye(5), np.eye(5), -0.5, [], True, 1, "")
+        apart = pk([0.0, 1.0, 2.0, 5.0, 6.0])
+        z, distinct, _ = lp.combine([apart, hy.mirror(apart, (1, 0), 1)])
+        self.assertEqual(len(distinct), 2)
+        self.assertAlmostEqual(z, -0.5 + math.log(2.0), places=12)
+        np.testing.assert_array_equal(distinct[1].theta if distinct[0] is apart else distinct[0].theta,
+                                      [0.0, 5.0, 6.0, 1.0, 2.0])
+        same = pk([0.0, 1.0, 2.0, 1.0, 2.0])
+        z, distinct, _ = lp.combine([same, hy.mirror(same, (1, 0), 1)])
+        self.assertEqual((len(distinct), z), (1, -0.5))
+
+    def test_pair_starts_drop_repeats_and_put_symmetric_ones_last(self):
+        a = np.array([1.0, 0.0])
+        b = np.array([3.0, 0.0])
+        rec = hy.Record(("x",), False, 0.0, approx_peaks=[lp.Peak(a, 0, 0, 0, a, np.eye(2), np.eye(2), 0, [], True, 1, "")])
+        out = hy.pair_starts([rec, rec], [np.r_[a, b], np.r_[b, a], np.r_[b, b]], ("x", "x"))
+        self.assertEqual([s.tolist() for s in out], [[1.0, 0.0, 3.0, 0.0], [1.0, 0.0, 1.0, 0.0], [3.0, 0.0, 3.0, 0.0]])
+
+
+class ThroughTheWalk(unittest.TestCase):
+    """Two toy diseases on a walked system: the generating hypothesis comes out on top, a pair is told apart."""
+
+    def check(self, truth):
+        toy = WalkToy(truth)
+        res = hy.search(toy.problem, toy.names)
+        post = search_posterior(res)
+        best = max(post, key=post.get)
+        self.assertEqual(best, tuple(truth), (post, res.stop))
+        self.assertGreater(post[best], 0.9, post)
+        self.assertEqual(res.unassessed, [])
+        return res
+
+    def test_the_generating_single_wins(self):
+        self.check(("ta",))
+
+    def test_the_generating_pair_wins_over_either_single(self):
+        res = self.check(("ta", "tb"))
+        # tb kicks the slow cell: its time and size are pinned; ta's decay along a ridge (later = smaller), not pinned
+        np.testing.assert_allclose(res.records[("ta", "tb")].peaks[0].theta[3:], [0.5, 0.3], atol=0.05)
+
+
+if __name__ == "__main__":
+    unittest.main()
