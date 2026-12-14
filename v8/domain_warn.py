@@ -2,7 +2,8 @@
 
 §2.3 states a domain for five curves: hill and inv_hill (x >= 0), ln
 (x + offset > 0), inv_ratio_to_ref (denominator x + offset > 0) and power
-(x >= 0; x > 0 for a negative exponent).  §1.1 says every read is the stored
+(x >= 0; x > 0 for a negative exponent); the §4 built-ins log10 (x > 0) and
+sqrt (x >= 0) of a derived ``expr`` are read the same way.  §1.1 says every read is the stored
 value: ln C for ``log``, η for ``log_capacity``, X for ``signed`` and for a
 ``linear`` cell of an unconstrained category (§1.2).  Those stored values can be
 negative for some people, and then the curve is outside its domain and the
@@ -29,7 +30,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import curves
+from . import curves, expr
 from .flux_compile import Loaded, load
 from .flux_schema import Factor
 from .names import Place
@@ -38,6 +39,8 @@ from .schema import FREE, Schema
 from .yaml_load import where_join
 
 DOMAIN_CURVES = tuple(sorted(curves.DOMAIN_WORDS))
+WORDS = {**{k: v + "（约定 2.3）" for k, v in curves.DOMAIN_WORDS.items()},
+         **{k: v + "（约定 4）" for k, v in expr.MATH_DOMAIN_WORDS.items()}}
 
 
 @dataclass(frozen=True)
@@ -52,7 +55,7 @@ class Hit:
     def problem(self) -> Problem:
         return Problem(self.place.file, self.place.line, self.where,
                        f"按写法看可能出定义域：{self.curve} 直接读 {self.cell} 的存储值（scale: {self.scale}，"
-                       f"category: {self.category}），这个值可以取负；{curves.DOMAIN_WORDS[self.curve]}（约定 2.3）")
+                       f"category: {self.category}），这个值可以取负；{WORDS[self.curve]}")
 
 
 def can_be_negative(s: Schema, name: str) -> bool:
@@ -104,7 +107,8 @@ def algebra_hits(s: Schema, loaded: Loaded) -> list[Hit]:
         if d.tape is not None:
             steps = d.tape.steps
             for step in steps:
-                if step[0] == "curve" and step[1] in DOMAIN_CURVES and steps[step[2]][0] == "load":
+                fn = step[1] if step[0] in ("curve", "math") else None
+                if fn in WORDS and steps[step[2]][0] == "load":
                     read = steps[step[2]][1]
                     if can_be_negative(s, read):
                         cell = s.cells[read]
@@ -133,7 +137,7 @@ def report(loaded: Loaded, tag: str) -> str:
     found = hits(loaded)
     cells = sorted({h.cell for h in found})
     out = [f"按写法看可能出定义域（{tag}）", "",
-           "这是告警，不是错：约定 2.3 给 hill / inv_hill / ln / inv_ratio_to_ref / power 写了定义域，"
+           "这是告警，不是错：约定 2.3 给 hill / inv_hill / ln / inv_ratio_to_ref / power 写了定义域，式子里的 log10 / sqrt（约定 4）同理，"
            "下面每一处按文件的写法直接读了一格的存储值（约定 1.1：log 读 ln C，log_capacity 读 η，signed 和无约束类别的 "
            "linear 读原值），这个值对有的人会是负数；真负了，走到那一刻程序照约定在那里停下并报名。"
            "先 transform: exp 再进曲线的不在这里。", "",

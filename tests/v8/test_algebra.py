@@ -112,23 +112,30 @@ class Walk(unittest.TestCase):
         c = compiled(m)
         y, present = start(c, {"a.x": 1.0})
         r = integrate.run(c, y, present, 0.0, 1.0)
-        self.assertIn("b.v 读的 a.b 现在不在（absent）；约定 1.3 说了通路、门、add_terms 和检查读不在的格时取什么",
+        self.assertIn("b.v 读的 a.b 现在不在（absent）；约定 4：代数量输入读到 absent 的 log 格时停下报错",
                       "\n".join(p.text() for p in r.stopped))
 
-    def test_a_product_item_with_one_absent_summand_keeps_the_rest(self):
-        """约定 1.3 (t5b): an absent summand of a vars sum contributes its own when_absent (0.0 when not written);
-        only every summand absent leaves the item without a value (stops by name, as above)."""
+    def product_model(self, when_absent: str) -> Model:
         m = Model().cell("a.x", mean=1.0).cell("a.b", scale="log", category="load", absent=True)
         m.files["mechanisms/d.yaml"] = (
-            "derived:\n  - {name: b.v, name_ja: 量, name_en: V, unit: u, product: [{vars: [{var: a.b, transform: exp, "
-            "when_absent: 0.5}, {var: a.x, weight: 2.0}], transform: linear}]}\n")
+            "derived:\n  - {name: b.v, name_ja: 量, name_en: V, unit: u, product: [{vars: [{var: a.b, transform: exp"
+            + when_absent + "}, {var: a.x, weight: 2.0}], transform: linear}]}\n")
         m.mech("  - {target: a.x, role: production, source: b.v, kernel: linear, weight: 1.0}\n"
                "  - {target: a.b, role: clearance, weight: 1.0}\n", ["a.x", "a.b"])
-        c = compiled(m)
+        return m
+
+    def test_a_product_item_takes_no_when_absent(self):
+        """约定 4 (t5c): product items do not take when_absent."""
+        got = problems(self.product_model(", when_absent: 0.5").load())
+        self.assertTrue(any("d.yaml:2: derived[0].product[0].vars[0].when_absent: product 的项不接受 when_absent" in p
+                            for p in got), got)
+
+    def test_a_product_item_with_one_absent_summand_stops(self):
+        """约定 4 (t5c): a derived input reading an absent log cell stops, even when the other summands are there."""
+        c = compiled(self.product_model(""))
         y, present = start(c, {"a.x": 1.0})
-        rhs = Rhs(c)
-        rhs.present = present
-        self.assertEqual(rhs.evaluate(0.0, y).dy[c.cells.index("a.x")], 0.5 + 2.0)
+        r = integrate.run(c, y, present, 0.0, 1.0)
+        self.assertIn("b.v 读的 a.b 现在不在（absent）；约定 4", "\n".join(p.text() for p in r.stopped))
         y[c.cells.index("a.b")], present2 = math.log(3.0), np.ones(c.n, dtype=bool)
         rhs = Rhs(c)
         rhs.present = present2

@@ -91,7 +91,8 @@ class Clean(unittest.TestCase):
 
     def test_treatment_and_observation_files_are_recognised_not_compiled(self):
         # 约定 8 (t5b): a treatments file declares module_id, treatments, variables_written and fluxes only;
-        # 9: observations.  This batch recognises those sections and lists them as not checked.
+        # 9: observations.  Treatments: recognised and listed as not checked; observations are checked by
+        # observe.py (batch 4) and no longer listed.
         m = base()
         m.files["treatments/t.yaml"] = ("module_id: tx\ntreatments:\n  - {treatment_id: drug_a}\n"
                                         "variables_written: [d.x]\n"
@@ -105,7 +106,7 @@ class Clean(unittest.TestCase):
         self.assertEqual(loaded.compiled.inputs, ("input.drug_a",))
         text = "\n".join(loaded.not_checked)
         self.assertIn("model/treatments/t.yaml: treatments, variables_written, fluxes", text)
-        self.assertIn("model/observations/o.yaml: observations", text)
+        self.assertNotIn("model/observations/o.yaml", text)
         m.files["treatments/t.yaml"] += "variables:\n  - {name: rx.a}\n"
         m.files["observations/o.yaml"] += "observation: []\n"
         _, found = check("  - {target: d.s, role: signed_rate, weight: 1.0}\n", ["d.s"], model=m)

@@ -39,6 +39,9 @@ from .yaml_load import Tree, YMap, YSeq, where_join
 
 HOURS_PER_YEAR = 8766.0   # 约定 0.4 (the same calendar number as flux_compile)
 DOMAIN_CODE = {None: 0, FREE: 0, NONNEG: 1, UNIT: 2}
+# Why reading an absent cell stops (shown in the stop message).
+ABSENT_DERIVED = "约定 4：代数量输入读到 absent 的 log 格时停下报错"
+ABSENT_UNSTATED = "约定 1.3 说了通路、门、add_terms 和检查读不在的格时取什么，没说小网络输入（整组都不在时）取什么"
 
 
 @dataclass
@@ -234,7 +237,7 @@ class AlgEval:
     out_value: np.ndarray                # per CellOut: output * gates
     out_rate: np.ndarray                 # per CellOut: contribution to the cell's rate (stored units / h)
     bad_curves: list[tuple[str, Place, str, float, str]]   # (who, place, curve, input, source)
-    absent_reads: list[tuple[str, Place, str]]              # (who, place, absent name)
+    absent_reads: list[tuple[str, Place, str, str]]         # (who, place, absent name, why it stops)
     absent_keys: set = field(default_factory=set)          # gates that took their absent value
 
 
@@ -243,16 +246,20 @@ class Evaluator:
         self.c, self.p = c, c.algebra
         self.names = tuple(c.cells) + tuple(c.inputs) + tuple(c.derived)
 
-    def factor(self, f: CFactor, v, absent, key, ev: AlgEval, who: str) -> tuple[float, bool]:
+    def factor(self, f: CFactor, v, absent, key, ev: AlgEval, who: str, strict: bool = False) -> tuple[float, bool]:
         """(value, read something absent and stopped).  An absent part contributes its when_absent; all parts
-        absent: a gate takes its absent value, anything else is marked."""
+        absent: a gate takes its absent value, anything else is marked.  ``strict`` (a derived ``product`` item,
+        约定 4): any absent part is marked."""
         hit = [s for s, *_ in f.parts if absent[s]]
+        if strict and hit:
+            ev.absent_reads.append((who, f.place, self.names[hit[0]], ABSENT_DERIVED))
+            return np.nan, True
         if len(hit) == len(f.parts) and f.absent_value is not None:
             ev.factor_in[key], ev.factor_val[key] = np.nan, f.absent_value
             ev.absent_keys.add(key)
             return f.absent_value, False
         if len(hit) == len(f.parts):
-            ev.absent_reads.append((who, f.place, self.names[hit[0]]))
+            ev.absent_reads.append((who, f.place, self.names[hit[0]], ABSENT_UNSTATED))
             return np.nan, True
         total = 0.0
         for s, w, cname, params, when_absent in f.parts:
@@ -286,7 +293,7 @@ class Evaluator:
             if node.kind == "expr":
                 hit = [n for n, s in node.loads if absent[s]]
                 if hit:
-                    ev.absent_reads.append((node.name, node.place, hit[0]))
+                    ev.absent_reads.append((node.name, node.place, hit[0], ABSENT_DERIVED))
                     v[node.slot], absent[node.slot] = np.nan, True
                     continue
                 read = dict((n, float(v[s])) for n, s in node.loads).__getitem__
@@ -294,11 +301,14 @@ class Evaluator:
                 ev.regs[i] = regs
                 for cname, x, row in expr.curve_inputs(node.tape, regs):
                     self.domain(ev, node.name, node.place, cname, x, row, "式子里")
+                for fname, x in expr.math_inputs(node.tape, regs):
+                    if expr.math_domain_bad(fname, x):
+                        ev.bad_curves.append((node.name, node.place, fname, x, "式子里"))
                 v[node.slot] = value
             elif node.kind == "product":
                 value, marked = 1.0, False
                 for k, f in enumerate(node.factors):
-                    fv, m = self.factor(f, v, absent, (i, k), ev, node.name)
+                    fv, m = self.factor(f, v, absent, (i, k), ev, node.name, strict=True)
                     value, marked = value * fv, marked or m
                 v[node.slot], absent[node.slot] = (np.nan, True) if marked else (value, False)
             else:
@@ -421,13 +431,13 @@ def problems_at(c, ev: AlgEval, t: float, present: np.ndarray) -> list[Problem]:
             out.append(Problem(place.file, place.line, name, f"t = {t:.10g} h: 代数量 {name} = {x:.6g}，出了不为负的范围"))
         elif p.domain[k] == 2 and not 0 <= x <= 1:
             out.append(Problem(place.file, place.line, name, f"t = {t:.10g} h: 代数量 {name} = {x:.6g}，出了 0 到 1 的范围"))
-    for who, place, name in ev.absent_reads:
+    for who, place, name, why in ev.absent_reads:
         out.append(Problem(place.file, place.line, place.where,
-                           f"t = {t:.10g} h: {who} 读的 {name} 现在不在（absent）；约定 1.3 说了通路、门、add_terms 和检查"
-                           f"读不在的格时取什么，没说代数量的式子、product 项和小网络输入（整组都不在时）取什么"))
+                           f"t = {t:.10g} h: {who} 读的 {name} 现在不在（absent）；{why}"))
     for who, place, cname, x, source in ev.bad_curves:
+        words = curves.DOMAIN_WORDS.get(cname) or expr.MATH_DOMAIN_WORDS[cname]
         out.append(Problem(place.file, place.line, place.where,
-                           f"t = {t:.10g} h: {who}: {curves.DOMAIN_WORDS[cname]}，读到 {x:.6g}（来自 {source}）"))
+                           f"t = {t:.10g} h: {who}: {words}，读到 {x:.6g}（来自 {source}）"))
     for j, o in enumerate(p.cell_outs):
         value, rate = ev.out_value[j], ev.out_rate[j]
         if not present[o.cell]:
