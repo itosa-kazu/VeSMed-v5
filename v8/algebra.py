@@ -229,6 +229,7 @@ class AlgEval:
     out_rate: np.ndarray                 # per CellOut: contribution to the cell's rate (stored units / h)
     bad_curves: list[tuple[str, Place, str, float, str]]   # (who, place, curve, input, source)
     absent_reads: list[tuple[str, Place, str]]              # (who, place, absent name)
+    absent_keys: set = field(default_factory=set)          # gates that took their absent value
 
 
 class Evaluator:
@@ -241,6 +242,7 @@ class Evaluator:
         hit = [s for s, _, _, _ in f.parts if absent[s]]
         if hit and f.absent_value is not None:
             ev.factor_in[key], ev.factor_val[key] = np.nan, f.absent_value
+            ev.absent_keys.add(key)
             return f.absent_value, False
         if hit:
             ev.absent_reads.append((who, f.place, self.names[hit[0]]))
@@ -335,8 +337,15 @@ class Evaluator:
 
 # --------------------------------------------------------------- sparsity ---
 
-def sparsity(c) -> tuple[np.ndarray, np.ndarray]:
-    """(row, col) of every Jacobian entry that can be non-zero, through derived quantities and blocks."""
+def dependencies(c) -> tuple[dict[int, np.ndarray], list[np.ndarray]]:
+    """(cells each derived slot reads, transitively; cells each CellOut reads), sorted index arrays."""
+    deps, block_cells, cells_of = _deps(c)
+    out = [np.array(sorted(block_cells[o.node] | cells_of(s for f in o.gates for s, *_ in f.parts)), dtype=np.int64)
+           for o in c.algebra.cell_outs]
+    return {k: np.array(sorted(v), dtype=np.int64) for k, v in deps.items()}, out
+
+
+def _deps(c):
     n, p = c.n, c.algebra
     deps: dict[int, set[int]] = {}       # derived slot -> cells it reads, transitively
 
@@ -359,6 +368,13 @@ def sparsity(c) -> tuple[np.ndarray, np.ndarray]:
             block_cells[i] = cells_of(s for f in node.factors for s, *_ in f.parts)
             for _, slot, gates in node.derived_out:
                 deps[slot] = block_cells[i] | cells_of(s for f in gates for s, *_ in f.parts)
+    return deps, block_cells, cells_of
+
+
+def sparsity(c) -> tuple[np.ndarray, np.ndarray]:
+    """(row, col) of every Jacobian entry that can be non-zero, through derived quantities and blocks."""
+    n, p = c.n, c.algebra
+    deps, block_cells, cells_of = _deps(c)
     reads_by_flux: dict[int, set[int]] = {}
     for factor, slot in zip(c.p_factor.tolist(), c.p_slot.tolist()):
         reads_by_flux.setdefault(int(c.f_flux[factor]), set()).update(cells_of((slot,)))
