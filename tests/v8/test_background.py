@@ -1,0 +1,132 @@
+"""A person's background -> the walk's input timetable, shifts and events, each against hand arithmetic (约定 t3 §6.2, 6.3)."""
+from __future__ import annotations
+
+import math
+import unittest
+
+import numpy as np
+
+from test_background_schema import model
+from v8 import absent
+from v8 import background as B
+from v8.background_schema import Action
+from v8.names import Place
+
+H = 8766.0
+REF, AGE = 20.0, 60.0
+T = (AGE - REF) * H
+LOADED = model().load_all()
+BG, C = LOADED.background, LOADED.compiled
+
+REPORTED = {
+    "bg.sex_female": {"present": True},
+    "bg.smoke": {"present": True, "segments": [{"start_age_years": 25.0, "end_age_years": 45.0, "intensity": 1.5},
+                                               {"start_age_years": 50.0, "end_age_years": None, "intensity": 0.5}]},
+    "bg.ckd": {"present": True, "duration_years": 8.0, "severity": 0.3},
+    "bg.preg": {"present": True, "duration_h": 3000.0},
+    "bg.old_mi": {"present": True, "years_ago": 50.0, "severity": -0.4},
+    "bg.allergen": {"present": True, "hours_before_presentation": 5.0, "intensity": -0.2},
+}
+
+
+def person(reported=REPORTED, age=AGE, seed=0, who=0):
+    items, found = B.draw(BG, REF, age, reported, seed, who)
+    sch, more = B.schedule(BG, items, REF, age)
+    return items, sch, found + more
+
+
+class Timetable(unittest.TestCase):
+    def test_six_kinds_by_hand(self):
+        items, sch, found = person()
+        self.assertEqual(found, [])
+        w = sch.windows
+        self.assertEqual(w["bg.sex_female"], [(0.0, T, 1.0)])                              # binary: from 20 on
+        self.assertEqual(w["bg.smoke"], [(5 * H, 25 * H, 1.5), (30 * H, T, 0.5)])         # time_course
+        self.assertEqual(w["bg.ckd"], [((AGE - 8.0 - REF) * H, T, math.exp(0.3))])        # chronic: exp(severity)
+        self.assertEqual(w["bg.preg"], [(T - 3000.0, T, 1.0)])     # subacute, no severity in prior or report: 1.0
+        self.assertEqual(w["bg.old_mi"], [(0.0, T, math.exp(-0.4))])   # past_event 50 years ago: max(20, 10) = 20
+        self.assertEqual(w["bg.allergen"], [(T - 5.0, T, math.exp(-0.2))])                # recent_exposure
+        self.assertEqual([(j.t, j.trigger, j.xi) for j in sch.jumps], [(0.0, "bg.old_mi", -0.4), (T - 5.0, "bg.allergen", -0.2)])
+        self.assertEqual(sch.value("bg.smoke", 25 * H), 0.0)
+        self.assertEqual(sch.value("bg.smoke", 25 * H - 1.0), 1.5)
+        self.assertEqual(sch.value("bg.allergen", T), math.exp(-0.2))            # still on at presentation
+        start = sch.inputs_at(C, 0.0)                                            # only what the fluxes read
+        self.assertEqual(start, {"bg.smoke": 0.0})
+        self.assertEqual([(ch.t, dict(ch.inputs)) for ch in sch.changes(C, 0.0, T)],
+                         [(5 * H, {"bg.smoke": 1.5}), (25 * H, {"bg.smoke": 0.0}), (30 * H, {"bg.smoke": 0.5})])
+        self.assertEqual(sch.changes(C, 5 * H, 30 * H)[0].t, 25 * H)            # strictly inside the segment
+
+    def test_unreported_from_the_prior_and_the_clock(self):
+        p = B.probability(BG.inputs["bg.smoke"].presence, lambda n: {"bg.age_years": 60.0, "bg.sex_female": 1.0}[n])
+        self.assertAlmostEqual(p, 1.0 / (1.0 + math.exp(1.3)), places=15)   # -0.5 + 0.02 (60 - 50) - 1.0
+        male = {"bg.sex_female": {"present": False}}
+        self.assertFalse(any(person(male, who=k)[0]["bg.preg"].present for k in range(50)))   # gate: male p = 0
+        a, b = person({}, seed=7, who=3), person({}, seed=7, who=3)
+        self.assertEqual(a[0], b[0])
+        # a reported item does not move the random numbers of the others
+        c = person({"bg.ckd": {"present": True, "duration_years": 2.0}}, seed=7, who=3)
+        self.assertEqual({k: v for k, v in a[0].items() if k != "bg.ckd"}, {k: v for k, v in c[0].items() if k != "bg.ckd"})
+        self.assertEqual(c[0]["bg.ckd"].when, 2.0)
+        self.assertEqual(c[0]["bg.ckd"].xi, a[0]["bg.ckd"].xi if a[0]["bg.ckd"].present else c[0]["bg.ckd"].xi)
+
+    def test_reported_and_timing_problems(self):
+        found = person({"bg.smok": {"present": True}, "bg.ckd": {"duration_years": 3.0},
+                        "bg.old_mi": {"present": True, "hours_before_presentation": 3.0}})[2]
+        text = "\n".join(p.text() for p in found)
+        self.assertIn("bg.smok: 没有这个背景输入（最像：bg.smoke）", text)
+        self.assertIn("bg.ckd: 报告了的背景要写 present", text)
+        self.assertIn("bg.old_mi.hours_before_presentation: past_event 的背景没有这一项", text)
+        found = person({"bg.allergen": {"present": True, "hours_before_presentation": 5.0}}, age=20.0001)[2]
+        self.assertIn("早于 reference_age_years", "\n".join(p.text() for p in found))
+        self.assertIn("小于 reference_age_years", person(age=19.0)[2][0].text())
+        found = person({"bg.ckd": {"present": True, "duration_years": -1.0}})[2]
+        self.assertIn("duration_years = -1.0：时长 / 距今不能为负", "\n".join(p.text() for p in found))
+
+
+class Jumps(unittest.TestCase):
+    def state(self, values):
+        y, present, found = absent.initial_state(C, {"d.hb": values.get("d.hb", 14.0), "d.cap": 0.0,
+                                                     "d.scar": values.get("d.scar", 0.1), "d.s": 0.0})
+        self.assertEqual(found, [])
+        return y, present
+
+    def test_baseline_shifts_add_and_scale_exp(self):
+        y, present = self.state({})
+        found = B.apply_shifts(C, y, present, BG.shifts, lambda n: {"bg.sex_female": 1.0}[n])
+        self.assertEqual(found, [])
+        i = C.index()
+        self.assertAlmostEqual(y[i["d.hb"]], 14.0 * math.exp(-0.1), places=14)    # scale_exp: x e^(w s)
+        self.assertAlmostEqual(y[i["d.cap"]], 0.2, places=14)                      # add: stored + w s
+
+    def test_five_event_ops(self):
+        y, present = self.state({})
+        i, xi = C.index(), 0.5
+        place = Place("(test)", None, "")
+        acts = (Action("d.scar", "approach_one", 0.2, "exp", 0.4, place), Action("d.hb", "subtract", 0.5, "none", 1.0, place),
+                Action("d.load", "add", 1.0, "add", 2.0, place), Action("d.germ", "seed_log", 2.0, "add", 0.5, place),
+                Action("d.hb", "scale_exp", -0.1, "exp", 1.0, place))
+        found = B.apply_jump(C, y, present, B.Jump(3.0, "bg.x", xi, acts))
+        self.assertEqual(found, [])
+        d = 0.2 * math.exp(0.4 * xi)
+        self.assertAlmostEqual(y[i["d.scar"]], 1.0 - 0.9 * math.exp(-d), places=14)
+        self.assertAlmostEqual(y[i["d.hb"]], 13.5 * math.exp(-0.1 * math.exp(xi)), places=13)
+        self.assertAlmostEqual(y[i["d.load"]], 1.0 + 2.0 * xi, places=14)
+        self.assertTrue(present[i["d.germ"]])
+        self.assertAlmostEqual(y[i["d.germ"]], 2.0 + 0.5 * xi, places=14)
+
+    def test_event_problems_are_named(self):
+        y, present = self.state({"d.hb": 0.2})
+        place = Place("m.yaml", 9, "events[0].actions[0]")
+        found = B.apply_jump(C, y, present, B.Jump(3.0, "bg.x", -2.0, (
+            Action("d.hb", "subtract", 0.5, "none", 1.0, place), Action("d.scar", "approach_one", 0.1, "add", 1.0, place))))
+        text = "\n".join(p.text() for p in found)
+        self.assertIn("approach_one 的 delta = -1.9 < 0", text)
+        self.assertIn("t = 3 h bg.x 的 events 之后: d.hb = -0.3，出了定义域（不为负）", text)
+        y, present = self.state({})
+        present[C.index()["d.germ"]] = True
+        found = B.apply_jump(C, y, present, B.Jump(1.0, "bg.x", 0.0, (Action("d.germ", "seed_log", 1.0, "none", 1.0, place),)))
+        self.assertIn("这格已经在了", found[0].text())
+
+
+if __name__ == "__main__":
+    unittest.main()
