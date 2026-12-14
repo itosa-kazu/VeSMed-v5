@@ -22,7 +22,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import algebra, curves
+from . import algebra, curves, native
 from .flux_compile import ROLE_CODE, Compiled
 from .problems import Problem
 from .rhs import Eval
@@ -72,6 +72,9 @@ def flux_problem(c: Compiled, ev: Eval, j: int, message: str) -> Problem:
 
 
 def check(c: Compiled, ev: Eval, y: np.ndarray, present: np.ndarray) -> list[Problem]:
+    g = native.guard(c)            # native.py: machine-code pre-check (switch on); quiet = nothing below can fire
+    if g is not None and g.quiet(ev, y, present):
+        return []
     out: list[Problem] = []
     out += check_cells(c, ev, y, present)
     active = np.bincount(c.k_flux, present[c.k_cell], minlength=len(c.x_role)) > 0

@@ -87,6 +87,41 @@ class AgainstPython(unittest.TestCase):
                     Inputs(rng.uniform(0.2, 0.9, ni), rng.uniform(-0.01, 0.01, ni), 1.0), present) for _ in range(6)]
             self.check(c, pts)
 
+    def test_the_guard_precheck_is_quiet_only_where_guard_check_finds_nothing(self):
+        """native.Guard.quiet against guard.check run in Python, on points that are fine and points that break cells,
+        curves' domains and fluxes (wide random values, some not finite, cells absent)."""
+        from v8 import guard
+        rng = np.random.default_rng(5)
+        seen = {True: 0, False: 0}
+        for c in (tj.flux_model(), tj.compiled_algebra(), tj.inputs_model()):
+            g = native.guard(c)
+            self.assertIsNotNone(g)
+            y0, present0, _ = absent.initial_state(c, fx.START) if c.algebra is not None else \
+                (np.zeros(c.n), np.ones(c.n, dtype=bool), [])
+            rhs = Rhs(c)
+            for k in range(300):
+                wide = k % 3 == 0
+                y = y0 + (rng.uniform(-3.0, 3.0, c.n) if wide else rng.uniform(0.0, 0.5, c.n))
+                if k % 17 == 0:
+                    y[rng.integers(0, c.n)] = np.nan
+                present = present0.copy()
+                if k % 4 == 1:
+                    present[rng.integers(0, c.n)] = False
+                ni = len(c.inputs)
+                rhs.present, rhs.inputs = present, Inputs(rng.uniform(-0.5, 0.9, ni), rng.uniform(-0.01, 0.01, ni), 1.0)
+                with np.errstate(all="ignore"):
+                    ev = rhs.compute(float(k), y)
+                    native.ON = False
+                    try:
+                        want = guard.check(c, ev, y, present)
+                    finally:
+                        native.ON = True
+                    quiet = g.quiet(ev, y, present)
+                self.assertEqual(quiet, not want, (k, [p.message for p in want]))
+                seen[quiet] += 1
+        self.assertGreater(seen[True], 50)
+        self.assertGreater(seen[False], 50)
+
     def test_a_stop_is_named_by_the_python_evaluation(self):
         """A curve of the algebra read outside its domain: the machine code hands the point back, and the Eval (with
         its bad_curves) and the entries are the Python ones."""
