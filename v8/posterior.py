@@ -116,7 +116,11 @@ def mixture(search: Search, post: Posterior, tol: float = TOL) -> tuple[list[Com
     return keep, dropped
 
 
-def walk_components(problem, comps: Sequence[Component], times: Sequence[float]) -> list[laplace.Course]:
+def walk_components(problem, comps: Sequence[Component], times: Sequence[float], walker=None) -> list[laplace.Course]:
+    """One walk per component at its θ.  ``walker``: walks (key, times, sens, θ) elsewhere and gives the Courses in the
+    order asked (``ask_pool.Pool.walks``: the same problem built in each worker, the same numbers)."""
+    if walker is not None:
+        return walker([(comp.key, tuple(times), True, comp.theta) for comp in comps])
     out = []
     for comp in comps:
         hyp = problem.candidate(comp.key).hypothesis
@@ -162,9 +166,9 @@ class Marginal:
 
 def marginals(problem, comps: Sequence[Component], times: Sequence[float], probs: Sequence[float],
               readout: Callable[[float, np.ndarray, np.ndarray], tuple[list[str], np.ndarray, np.ndarray]] | None = None,
-              courses: Sequence[laplace.Course] | None = None) -> list[Marginal]:
+              courses: Sequence[laplace.Course] | None = None, walker=None) -> list[Marginal]:
     """Per cell (or per readout: (names, values (m,), d values / d y (m, n))) at each time."""
-    courses = courses if courses is not None else walk_components(problem, comps, times)
+    courses = courses if courses is not None else walk_components(problem, comps, times, walker)
     out = []
     for k, t in enumerate(times):
         rows = []
@@ -274,12 +278,17 @@ def best_peak(search: Search, key: Key) -> laplace.Peak:
     return max(search.records[key].peaks, key=lambda pk: pk.log_evidence)
 
 
-def per_finding(problem, search: Search, split: Split, first: Key, second: Key) -> list[Odds]:
+def per_finding(problem, search: Search, split: Split, first: Key, second: Key, walker=None) -> list[Odds]:
     """Each finding's log-likelihood at the two hypotheses' maxima (one walk each), largest |log odds| first."""
     lls = []
-    for key in (first, second):
-        hyp = problem.candidate(key).hypothesis
-        course = problem.forward_at(hyp, split.times, sens=False)(best_peak(search, key).theta)
+    walked = walker([(key, tuple(split.times), False, best_peak(search, key).theta) for key in (first, second)]) \
+        if walker is not None else None
+    for j, key in enumerate((first, second)):
+        if walked is not None:
+            course = walked[j]
+        else:
+            hyp = problem.candidate(key).hypothesis
+            course = problem.forward_at(hyp, split.times, sens=False)(best_peak(search, key).theta)
         lls.append([float(x) for x in split.each(course.ys, course.present)])
     out = [Odds(lab, (a, b), a - b) for lab, a, b in zip(split.labels, *lls)]
     return sorted(out, key=lambda o: (-abs(o.log_odds), o.label))
@@ -374,7 +383,8 @@ class Information:
 
 
 def information(problem, search: Search, post: Posterior, comps: Sequence[Component], probes: Sequence[Probe],
-                among: Sequence[Key] | None = None, weights: str = "even", tol: float = TOL) -> list[Information]:
+                among: Sequence[Key] | None = None, weights: str = "even", tol: float = TOL, walker=None
+                ) -> list[Information]:
     """Mutual information (bits) between the hypothesis and each probe's reading, best first.
     ``among`` defaults to the top two hypotheses; ``weights`` "even" (½ each, v7's reading) or "posterior"."""
     ranked = [k for k, _ in post.ranked()]
@@ -385,7 +395,10 @@ def information(problem, search: Search, post: Posterior, comps: Sequence[Compon
           else np.array([post.probs[k] for k in among]) / sum(post.probs[k] for k in among))
     times = sorted({p.time for p in probes})
     by_key = {k: [c for c in comps if c.key == k] for k in among}
-    walked = {k: walk_components(problem, cs, times) for k, cs in by_key.items()}
+    flat = walk_components(problem, [c for k in among for c in by_key[k]], times, walker)
+    walked, at = {}, 0
+    for k in among:
+        walked[k], at = flat[at:at + len(by_key[k])], at + len(by_key[k])
     out = []
     for probe in probes:
         ti = times.index(probe.time)

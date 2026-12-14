@@ -48,6 +48,23 @@ class NonGaussian(unittest.TestCase):
         self.assertLess(abs(a.log_is - exact), 4 * a.se + 1e-9)
         self.assertEqual((logZ, peaks[0].theta.tolist()), (before[0], before[1].tolist()))
 
+    def test_batches_walked_elsewhere_give_the_same_audit(self):
+        """``many``: each batch's samples drawn first and walked elsewhere (here backwards, to show the order of
+        walking does not matter), the Audit the same number for number."""
+        forward, like, prior, logZ, peaks, exact = self.setup()
+        sizes = []
+
+        def many(thetas):
+            sizes.append(len(thetas))
+            return [lp.log_joint(t, forward, like, prior) for t in thetas[::-1]][::-1]
+        for budget in (64, 7):
+            sizes.clear()
+            a = au.audit(peaks, logZ, forward, like, prior, budget=budget)
+            b = au.audit(peaks, logZ, forward, like, prior, budget=budget, many=many)
+            self.assertEqual(repr(b), repr(a))
+            self.assertEqual(sum(sizes), a.n)
+            self.assertGreater(len(sizes), 1)
+
     def test_a_budget_too_small_says_it_cannot_tell(self):
         forward, like, prior, logZ, peaks, exact = self.setup()
         a = au.audit(peaks, logZ + 0.0, forward, like, prior, budget=2)

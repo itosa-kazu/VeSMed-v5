@@ -248,81 +248,94 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
         problem.candidate = candidate
     try:
         search = hypotheses.search(problem, ids, runner=pool)
+    except BaseException:
+        if pool is not None:
+            pool.close()
+        raise
     finally:
         if pool is not None:
             row["notes"].append(f"{workers} 个进程；提前开算的细算用上 {pool.used} 个，记录变了重算 {pool.wasted} 个，"
                                 f"没用上 {len(pool.started)} 个")
-            pool.close()
-    res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
-                     "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
-                     "unassessed": [label(k) for k in search.unassessed],
-                     "rows": [record_row(r) for r in search.records.values()]}
-    steps.done(row)
+            pool.forget()
+    try:
+        res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
+                         "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
+                         "unassessed": [label(k) for k in search.unassessed],
+                         "rows": [record_row(r) for r in search.records.values()]}
+        steps.done(row)
 
-    # 8. the posterior
-    row = steps("8 后验")
-    post = posterior.posterior(search)
-    res["posterior"] = {"ranked": [[label(k), p] for k, p in post.ranked()], "catchall": post.catchall,
-                        "notes": list(post.notes), "by_disease": posterior.by_disease(post)}
-    if not post.probs:
-        steps.stop(row, "没有一个假设出了证据，后验算不出")
+        walker = pool.walks if pool is not None else None   # steps 8-11's walks on the same workers (same numbers)
+
+        # 8. the posterior
+        row = steps("8 后验")
+        post = posterior.posterior(search)
+        res["posterior"] = {"ranked": [[label(k), p] for k, p in post.ranked()], "catchall": post.catchall,
+                            "notes": list(post.notes), "by_disease": posterior.by_disease(post)}
+        if not post.probs:
+            steps.stop(row, "没有一个假设出了证据，后验算不出")
+            return finish()
+        comps, dropped = posterior.mixture(search, post)
+        res["mixture"] = {"components": len(comps), "dropped": dropped}
+        res["baseline"] = [{"cell": c.cells[s.cell], "prior_median": s.prior_median, "prior_sd": s.prior_sd,
+                            "quantiles": s.quantiles, "shift_sd": s.shift_sd}
+                           for s in posterior.baseline(comps, co.basis.shape[1], co.centre, co.basis, co.v_mean,
+                                                       co.v_cov, QUANTILES)[:12]]
+        hidden = sorted({n for b in g.backgrounds for n in b} - set(reported))
+        if hidden:
+            values = {n: [1.0 if n in g.backgrounds[k] else 0.0 for k in co.people] for n in hidden}
+            lb = posterior.labels(comps, co.basis.shape[1], co.v_people, values, problem.v_prior)
+            res["hidden"] = {"means": lb.means, "prior_means": lb.prior_means, "ess": lb.ess, "n": lb.n}
+        steps.done(row)
+        ranked = [k for k, _ in post.ranked()]
+
+        # 9. per finding
+        row = steps("9 逐条所见")
+        if len(ranked) >= 2:
+            odds = posterior.per_finding(problem, search, lik, ranked[0], ranked[1], walker=walker)
+            res["odds"] = {"first": label(ranked[0]), "second": label(ranked[1]),
+                           "rows": [[o.label, o.loglik[0], o.loglik[1], o.log_odds] for o in odds]}
+        else:
+            row["notes"].append("出了证据的假设只有一个，没有第二名可比")
+        res["fit"] = {"key": label(ranked[0]), "rows": posterior.fit_per_finding(problem, search, lik, ranked[0])}
+        steps.done(row)
+
+        # body now and ahead (sections 6 and 7)
+        row = steps("身体此刻与往后")
+        now = posterior.marginals(problem, comps, [t_last], QUANTILES, walker=walker)
+        res["now"] = now_rows(c, co, now, comps)
+        case_obs = [os_.entries[oid] for oid in dict.fromkeys(o.id for o, _, _, _ in readings)]
+        read, failed = ask_probes.readout(c, case_obs, inputs_at)
+        ahead_m = posterior.marginals(problem, comps, ahead_t, QUANTILES, readout=read, walker=walker)
+        res["ahead"] = [{"id": mg.name, "t": mg.time, "quantiles": mg.quantiles} for mg in ahead_m]
+        res["ahead_failed"] = failed
+        steps.done(row)
+
+        # 10. information
+        row = steps("10 信息量")
+        if len(ranked) >= 2:
+            probes = [ask_probes.probe(c, o, t_last, inputs_at) for o in os_.entries.values()]
+            info = posterior.information(problem, search, post, comps, probes, among=ranked[:2], walker=walker)
+            res["information"] = {"among": [label(k) for k in ranked[:2]], "time": t_last,
+                                  "rows": [[i.name, i.bits, list(i.notes)] for i in info]}
+        else:
+            row["notes"].append("出了证据的假设只有一个，前两名之间的信息量无从算")
+        steps.done(row)
+
+        # 11. the audit
+        row = steps("11 抽查")
+        a = audit_is.audit_hypothesis(problem, search, ranked[0], audit_budget, pool=pool)
+        res["audit"] = {"key": label(a.key), "log_laplace": a.log_laplace, "log_is": a.log_is, "se": a.se, "ess": a.ess,
+                        "n": a.n, "failed": a.failed, "verdict": a.verdict, "seed": a.seed, "notes": list(a.notes)}
+        if pool is not None:
+            row["notes"].append(f"8 到 11 步的 {pool.handed} 次前推分给 {workers} 个进程")
+        steps.done(row)
+        if t_holder.get("differ"):
+            res["inputs_averaged"] = sorted(t_holder["differ"])
         return finish()
-    comps, dropped = posterior.mixture(search, post)
-    res["mixture"] = {"components": len(comps), "dropped": dropped}
-    res["baseline"] = [{"cell": c.cells[s.cell], "prior_median": s.prior_median, "prior_sd": s.prior_sd,
-                        "quantiles": s.quantiles, "shift_sd": s.shift_sd}
-                       for s in posterior.baseline(comps, co.basis.shape[1], co.centre, co.basis, co.v_mean,
-                                                   co.v_cov, QUANTILES)[:12]]
-    hidden = sorted({n for b in g.backgrounds for n in b} - set(reported))
-    if hidden:
-        values = {n: [1.0 if n in g.backgrounds[k] else 0.0 for k in co.people] for n in hidden}
-        lb = posterior.labels(comps, co.basis.shape[1], co.v_people, values, problem.v_prior)
-        res["hidden"] = {"means": lb.means, "prior_means": lb.prior_means, "ess": lb.ess, "n": lb.n}
-    steps.done(row)
-    ranked = [k for k, _ in post.ranked()]
 
-    # 9. per finding
-    row = steps("9 逐条所见")
-    if len(ranked) >= 2:
-        odds = posterior.per_finding(problem, search, lik, ranked[0], ranked[1])
-        res["odds"] = {"first": label(ranked[0]), "second": label(ranked[1]),
-                       "rows": [[o.label, o.loglik[0], o.loglik[1], o.log_odds] for o in odds]}
-    else:
-        row["notes"].append("出了证据的假设只有一个，没有第二名可比")
-    res["fit"] = {"key": label(ranked[0]), "rows": posterior.fit_per_finding(problem, search, lik, ranked[0])}
-    steps.done(row)
-
-    # body now and ahead (sections 6 and 7)
-    row = steps("身体此刻与往后")
-    now = posterior.marginals(problem, comps, [t_last], QUANTILES)
-    res["now"] = now_rows(c, co, now, comps)
-    case_obs = [os_.entries[oid] for oid in dict.fromkeys(o.id for o, _, _, _ in readings)]
-    read, failed = ask_probes.readout(c, case_obs, inputs_at)
-    ahead_m = posterior.marginals(problem, comps, ahead_t, QUANTILES, readout=read)
-    res["ahead"] = [{"id": mg.name, "t": mg.time, "quantiles": mg.quantiles} for mg in ahead_m]
-    res["ahead_failed"] = failed
-    steps.done(row)
-
-    # 10. information
-    row = steps("10 信息量")
-    if len(ranked) >= 2:
-        probes = [ask_probes.probe(c, o, t_last, inputs_at) for o in os_.entries.values()]
-        info = posterior.information(problem, search, post, comps, probes, among=ranked[:2])
-        res["information"] = {"among": [label(k) for k in ranked[:2]], "time": t_last,
-                              "rows": [[i.name, i.bits, list(i.notes)] for i in info]}
-    else:
-        row["notes"].append("出了证据的假设只有一个，前两名之间的信息量无从算")
-    steps.done(row)
-
-    # 11. the audit
-    row = steps("11 抽查")
-    a = audit_is.audit_hypothesis(problem, search, ranked[0], audit_budget)
-    res["audit"] = {"key": label(a.key), "log_laplace": a.log_laplace, "log_is": a.log_is, "se": a.se, "ess": a.ess,
-                    "n": a.n, "failed": a.failed, "verdict": a.verdict, "seed": a.seed, "notes": list(a.notes)}
-    steps.done(row)
-    if t_holder.get("differ"):
-        res["inputs_averaged"] = sorted(t_holder["differ"])
-    return finish()
+    finally:
+        if pool is not None:
+            pool.close()
 
 
 def now_rows(c, co, now, comps) -> list[dict]:
@@ -381,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--audit-budget", type=int, default=64)
     ap.add_argument("--cache", type=Path, default=None)
     ap.add_argument("--limit-s", type=float, default=None)
-    ap.add_argument("--workers", type=int, default=1, help="processes for the search's passes (same numbers)")
+    ap.add_argument("--workers", type=int, default=1, help="processes for the search's passes and steps 8-11's walks (same numbers)")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     res: dict = {}

@@ -271,6 +271,7 @@ class Walk:
         self.h: float | None = None
         self.out: list[tuple[float, np.ndarray, np.ndarray, np.ndarray]] = []
         self.every = False
+        self.tape = None            # walk_ckpt.Tape while checkpoints are recorded (before the first onset)
 
     # ------------------------------------------------------------ pieces ---
     @property
@@ -483,20 +484,35 @@ class Walk:
                 self.switches.append((t, self.c.cells[i], "activated"))
 
     # ------------------------------------------------------------ segment ---
-    def segment(self, t: float, t_b: float, y: np.ndarray, S: np.ndarray, outs: list[float]):
-        """Integrate [t, t_b]; record outputs in (t, t_b]; return (t, y, S, stop problems)."""
+    def segment(self, t: float, t_b: float, y: np.ndarray, S: np.ndarray, outs: list[float], at=None):
+        """Integrate [t, t_b]; record outputs in (t, t_b]; return (t, y, S, stop problems).  ``at``: a checkpoint
+        put back (walk_ckpt.Resume): the loop goes on from its top there instead of from the segment's start."""
         f0 = J = T = None
         rejected = False
+        tape = self.tape
+        if at is not None:
+            f0, J, T = at.f0, at.J, at.T
+        elif tape is not None:
+            tape.segment(t)
         while t < t_b:
+            if tape is not None and not rejected and at is None:
+                tape.top(self, t, y, S, outs, f0, J, T)
+            at = None
             if f0 is None:
                 f0 = self.f(t, y)
                 J = self.J(t, y)
                 T = self.T(t, y, f0)
                 if self.h is None:
-                    self.h = self.first_h(y, f0, t_b - t)
-            land = min([t_b] + [o for o in outs if o > t])
+                    h0 = self.first_h(y, f0, math.inf)
+                    self.h = min(h0, t_b - t)
+                    if tape is not None:
+                        tape.first(t, h0, self.h)
+            ahead = min([o for o in outs if o > t], default=math.inf)
+            land = min(t_b, ahead)
             h_free = self.h
             h = min(h_free, land - t)
+            if tape is not None:
+                tape.trial(t, h_free, ahead, h, land)
             try:
                 st = self.attempt(t, y, f0, J, T, h)
             except LinearMiss as miss:
@@ -714,7 +730,8 @@ class Walk:
 def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), onsets: tuple[Onset, ...] = (),
         S0: np.ndarray | None = None, dfdp: Callable | None = None, t_out=(),
-        rtol: float = RTOL, atol=ATOL, linear: str = LINEAR, sens: bool = True, steps: bool = False) -> SensResult:
+        rtol: float = RTOL, atol=ATOL, linear: str = LINEAR, sens: bool = True, steps: bool = False,
+        ckpt=None) -> SensResult:
     """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
 
     At one time: changes first, then onsets by ``Onset.name``, then in the order given.  An output at a breakpoint
@@ -725,6 +742,9 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     ``sens=False``: the same walk (same steps, jumps, swaps and stops) without the sensitivity columns, for callers
     that only need values; ``S0`` and ``dfdp`` are then not used and ``S`` has no columns.  ``steps=True``: the state
     is also recorded at every accepted step and at every breakpoint (just before its jump and just after).
+    ``ckpt``: a ``walk_ckpt.Cache`` shared by walks that differ only in their onsets (and S0's values): the walk
+    before its first onset is taken up from the last checkpoint an earlier walk left on the way, the result the same
+    byte for byte.
     """
     d0 = 0 if (S0 is None or not sens) else np.asarray(S0).reshape(c.n, -1).shape[1]
     m = d0 + 2 * len(onsets) if sens else 0
@@ -745,25 +765,41 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     marks = sorted([(ch.t, 0, "", k) for k, ch in enumerate(changes) if t0 <= ch.t <= t_stop] +
                    [(on.t, 1, on.name, k) for k, on in enumerate(onsets) if t0 <= on.t <= t_stop])
     t = t0
+    at = None
+    if ckpt is not None and not stopped:
+        key = (id(c), id(dfdp), w.rtol, w.atol.tobytes(), linear, sens, steps, repr(sorted((inputs0 or {}).items())),
+               repr(changes), t0, t_stop, tuple(outs), m, tuple(sorted(w.known)), y.tobytes(), S.tobytes(),
+               w.present.tobytes())
+        first = min([mk[0] for mk in marks if mk[1] == 1], default=math.inf)
+        at = ckpt.start(w, key, [mk[0] for mk in marks], first, t_stop)
     while not stopped:
-        if steps and any(mk[0] == t for mk in marks) and not (w.out and w.out[-1][0] == t):
-            w.record(t, y, S)
-        for when, kind, _, k in [mk for mk in marks if mk[0] == t]:
-            stopped += w.change(changes[k], y, S) if kind == 0 else w.onset(k, onsets[k], y, S, d0)
-            w.h = None
-        marks = [mk for mk in marks if mk[0] > t]
-        if stopped:
-            break
-        w.at_once(t, y, S)
-        found = guard.check(w.c, w.rhs.evaluate(t, y), y, w.present)
-        if found:
-            stopped += found
-            break
-        w.keep_outs(outs, t, y, S)
+        if at is None:
+            if steps and any(mk[0] == t for mk in marks) and not (w.out and w.out[-1][0] == t):
+                w.record(t, y, S)
+            for when, kind, _, k in [mk for mk in marks if mk[0] == t]:
+                if kind == 1:
+                    w.tape = None           # no checkpoint from the first onset on
+                stopped += w.change(changes[k], y, S) if kind == 0 else w.onset(k, onsets[k], y, S, d0)
+                w.h = None
+            marks = [mk for mk in marks if mk[0] > t]
+            if stopped:
+                break
+            w.at_once(t, y, S)
+            found = guard.check(w.c, w.rhs.evaluate(t, y), y, w.present)
+            if found:
+                stopped += found
+                break
+            w.keep_outs(outs, t, y, S)
+        else:                               # a checkpoint: its segment's marks are done, the loop goes on inside it
+            t, y, S, outs = at.t, at.y, at.S, at.outs
+            marks = [mk for mk in marks if mk[0] > at.start]
         t_next = marks[0][0] if marks else t_stop
         if t_next <= t:
             break
-        t, y, S, stopped = w.segment(t, t_next, y, S, outs)
+        t, y, S, stopped = w.segment(t, t_next, y, S, outs, at)
+        at = None
+    if ckpt is not None:
+        ckpt.finish(w)
     n_out = len(w.out)
     return SensResult(
         t=np.array([o[0] for o in w.out]), y=np.array([o[1] for o in w.out]).reshape(n_out, c.n),

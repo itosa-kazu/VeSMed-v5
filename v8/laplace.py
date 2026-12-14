@@ -60,7 +60,7 @@ from typing import Callable, Mapping, Protocol, Sequence
 import numpy as np
 from scipy import integrate, special
 
-from . import integrate_sens
+from . import integrate_sens, walk_ckpt
 from .integrate import RTOL, ATOL, Change
 
 # Numerical settings only (each explained in the handback; none carries a medical meaning).
@@ -146,31 +146,34 @@ def joint(v_prior: Prior, d: int, hypothesis: Hypothesis | None) -> Prior:
 def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: float, times: Sequence[float],
          hypothesis: Hypothesis | None = None, inputs0: Mapping | None = None, changes: tuple[Change, ...] = (),
          dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = integrate_sens.LINEAR, final: bool = True,
-         sens: bool = True) -> Forward:
+         sens: bool = True, ckpt: bool | None = None) -> Forward:
     """θ -> Course by integrate_sens: y0 = centre + basis v, onsets from the hypothesis.  ``forward.final``: the same
     walk one notch tighter, for the evidence step (``final=False``: none).  ``sens=False``: values only (Course.S has
     no columns; for spot checks, per-finding values, information), no ``final``.  ``forward.t0`` is the walk's start
-    and ``forward.d`` the number of v columns; an onset before t0 stops the walk by name."""
+    and ``forward.d`` the number of v columns; an onset before t0 stops the walk by name.  ``ckpt`` (default
+    ``walk_ckpt.USE``): the forward's walks share their checkpoints before the first onset (``forward.cache``, None
+    without); a walk of the same v takes up the last one on its way, the Course the same byte for byte."""
     basis = np.asarray(basis, dtype=float).reshape(c.n, -1)
     d = basis.shape[1]
     times = tuple(float(t) for t in times)
+    cache = walk_ckpt.Cache() if (walk_ckpt.USE if ckpt is None else ckpt) else None
 
     def forward(theta: np.ndarray) -> Course:
         onsets = hypothesis.onsets(theta[d:]) if hypothesis is not None else ()
         early = [f"{ONSET_BEFORE_WALK_START}: 起病时刻 {on.t:.10g} h 早于走的起点 {t0:.10g} h" for on in onsets if on.t < t0]
         r = None if early else integrate_sens.run(
             c, centre + basis @ theta[:d], present, t0, max(times), inputs0=inputs0, changes=changes, onsets=onsets,
-            S0=basis, dfdp=dfdp, t_out=times, rtol=rtol, atol=atol, linear=linear, sens=sens)
+            S0=basis, dfdp=dfdp, t_out=times, rtol=rtol, atol=atol, linear=linear, sens=sens, ckpt=cache)
         width = len(theta) if sens else 0
         if early or r.stopped or len(r.t) != len(times):
             return Course(np.zeros((len(times), c.n)), np.zeros((len(times), c.n, width)),
                           np.zeros((len(times), c.n), dtype=bool), early or r.stopped or ["(没走到最后一个所见的时刻)"])
         return Course(np.nan_to_num(r.y), r.S, r.present, [])
-    forward.t0, forward.d = float(t0), d
+    forward.t0, forward.d, forward.cache = float(t0), d, cache
     if final and sens:
         forward.final = walk(c, centre, basis, present, t0, times, hypothesis, inputs0, changes, dfdp,
                              rtol * EVIDENCE_TIGHTEN, np.asarray(atol, dtype=float) * EVIDENCE_TIGHTEN, linear,
-                             final=False)
+                             final=False, ckpt=ckpt)
     return forward
 
 

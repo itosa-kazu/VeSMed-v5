@@ -72,7 +72,9 @@ def proposal(peaks: Sequence[laplace.Peak]):
 
 
 def audit(peaks: Sequence[laplace.Peak], log_laplace: float, forward, likelihood, prior, budget: int,
-          key: Key = (), seed: int = SEED, tol: float = TOL) -> Audit:
+          key: Key = (), seed: int = SEED, tol: float = TOL, many=None) -> Audit:
+    """``many(thetas) -> [L or None]``: a batch's samples walked elsewhere, in the order given (``ask_pool``); the
+    samples are drawn first, in the same order, so every number is the one walked here."""
     peaks = [pk for pk in peaks if pk.cov is not None and pk.log_evidence is not None]
     looks = max(1, math.ceil(math.log2(max(budget, 2))))
     z = float(norm.isf(tol / (2 * looks)))
@@ -84,10 +86,11 @@ def audit(peaks: Sequence[laplace.Peak], log_laplace: float, forward, likelihood
     failed, n, size, notes = 0, 0, 2, []
     verdict, log_is, se, ess = "预算内分不清", None, None, 0.0
     while n < budget:
-        for _ in range(min(size, budget) - n):
-            theta = draw(rng)
+        thetas = [draw(rng) for _ in range(min(size, budget) - n)]
+        values = many(thetas) if many is not None else None
+        for j, theta in enumerate(thetas):
             n += 1
-            value = laplace.log_joint(theta, forward, likelihood, prior)
+            value = values[j] if values is not None else laplace.log_joint(theta, forward, likelihood, prior)
             if value is None:
                 failed += 1
                 continue
@@ -119,10 +122,13 @@ def audit(peaks: Sequence[laplace.Peak], log_laplace: float, forward, likelihood
     return Audit(key, log_laplace, log_is, se, ess, n, failed, z, verdict, seed, notes)
 
 
-def audit_hypothesis(problem, search: Search, key: Key, budget: int, seed: int = SEED, tol: float = TOL) -> Audit:
-    """The audit on one fitted hypothesis of a search (its distinct peaks as the proposal)."""
+def audit_hypothesis(problem, search: Search, key: Key, budget: int, seed: int = SEED, tol: float = TOL,
+                     pool=None) -> Audit:
+    """The audit on one fitted hypothesis of a search (its distinct peaks as the proposal).  ``pool``
+    (``ask_pool.Pool``): each batch's walks on its workers."""
     r = search.records[key]
     hyp = problem.candidate(key).hypothesis
     forward = problem.forward_at(hyp, problem.likelihood.times, sens=False)     # L only: values-only walks
     prior = laplace.joint(problem.v_prior, problem.d, hyp)
-    return audit(r.peaks, r.log_evidence, forward, problem.likelihood, prior, budget, key, seed, tol)
+    many = (lambda thetas: pool.log_joints(key, thetas)) if pool is not None else None
+    return audit(r.peaks, r.log_evidence, forward, problem.likelihood, prior, budget, key, seed, tol, many)
