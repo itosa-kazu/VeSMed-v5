@@ -13,7 +13,9 @@ The same timetable serves both sides of presentation:
 - before it, the part of each window inside the background walk is put into
   that walk's input timetable (``into_schedule``; §6.3 第 4 条: a medication
   declared as already on before t0 is on in its window, not forced to 0);
-  without any declared treatment every input.* stays 0.0 as before;
+  without any declared treatment every input.* stays 0.0 as before.  Below
+  the reference age (§6.2) such a treatment is part of the short window, cut
+  at t0 - 168 h (``YOUNG_BACK_H``), and the window reaches back to it;
 - after it, ``Plan.inputs_at`` / ``Plan.changes`` give the inputs and the
   breakpoints for ``integrate.run`` in the same hours.
 
@@ -40,6 +42,9 @@ CASE_FIELDS = ("treatment_id", "start_h", "stop_h", "dose", "route", "dose_unit"
 REQUIRED = ("treatment_id", "start_h", "stop_h")
 INPUT = "input."
 FILE = "(治疗)"
+# 写法约定 §6.2 (未满 20 岁那一条) and §6.3 第 4 条, written there as a number: below the reference age, a treatment
+# already on before presentation is taken into the short window at most back to t0 - 168 h.
+YOUNG_BACK_H = 168.0
 
 
 @dataclass(frozen=True)
@@ -171,12 +176,27 @@ def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str]) -> tuple[Give
 
 def into_schedule(sch: Schedule, plan: Plan) -> None:
     """The part of each window before presentation that lies inside the background walk, on the walk's hours
-    (t_walk = t_end + t_case; §6.3 第 4 条).  A part outside the walk is listed in ``sch.skipped``."""
+    (t_walk = t_end + t_case; §6.3 第 4 条).  A part outside the walk is listed in ``sch.skipped``.
+
+    Presentation below the reference age (§6.2, the a1 copy): the short window covers the treatments on before
+    presentation too, each cut at t0 - 168 h; the walk then starts at the earliest of the short items and these
+    cut treatments, and binary items are 1.0 over that whole window (全程)."""
+    if sch.young:
+        starts = [max(on, -YOUNG_BACK_H) for w in plan.windows.values() for on, off, _ in w
+                  if on < 0.0 and max(on, -YOUNG_BACK_H) < min(off, 0.0)]
+        if starts and sch.t_end + min(starts) < sch.t_start:
+            sch.t_start = sch.t_end + min(starts)
+            for name in sch.binary:
+                sch.windows[name] = [(sch.t_start, sch.t_end, 1.0)]
     for name in sorted(plan.windows):
         spans = []
         for on, off, v in plan.windows[name]:
             if on >= 0.0:   # starts at or after presentation: not part of the walk to presentation
                 continue
+            if sch.young and on < -YOUNG_BACK_H:
+                sch.skipped.append(f"{name} 从就诊前 {-on:g} h 起开；就诊未满 {sch.ref_age:g} 岁，短期窗最多往前到就诊前 "
+                                   f"{YOUNG_BACK_H:g} h（约定 6.2），之前那段不在前推里")
+                on = -YOUNG_BACK_H
             a, b = sch.t_end + on, sch.t_end + min(off, 0.0)
             if a < sch.t_start:
                 sch.skipped.append(f"{name} 从就诊前 {-on:g} h 起开；前推从就诊前 {sch.t_end - sch.t_start:g} h 起，"

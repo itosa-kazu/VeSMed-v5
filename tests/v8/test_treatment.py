@@ -120,6 +120,39 @@ class BeforePresentation(unittest.TestCase):
         after = T.after_presentation(C, sch, p, 4.0)
         self.assertEqual((after["input.proc_b"], after["input.drug_a"]), (1.0, 0.5))
 
+    def test_below_the_reference_age_the_short_window_takes_treatments_back_to_168_h(self):
+        """约定 6.2 (a1 copy) / 6.3 第 4 条: presentation below 20, treatments on before it (start_h < 0) are in the
+        short window, at most back to t0 - 168 h; with neither short items nor such treatments there is no walk."""
+        age = 15.0
+        sch = self.schedule(age)
+        t0 = sch.t_end
+        self.assertTrue(sch.young)
+        self.assertEqual(sch.t_start, t0)                                   # nothing short: no walk yet
+        p, _ = plan([{"treatment_id": "drug_a", "start_h": -500.0, "stop_h": None, "dose": 20.0},   # cut at -168
+                     {"treatment_id": "proc_c", "start_h": -50.0, "stop_h": -10.0},
+                     {"treatment_id": "proc_b", "start_h": 3.0, "stop_h": None}])                  # after t0
+        T.into_schedule(sch, p)
+        self.assertEqual(sch.t_start, t0 - 168.0)
+        self.assertEqual(sch.windows["input.drug_a"], [(t0 - 168.0, t0, 0.5)])
+        self.assertEqual(sch.windows["input.proc_c"], [(t0 - 50.0, t0 - 10.0, 1.0)])
+        self.assertNotIn("input.proc_b", sch.windows)
+        self.assertIn("input.drug_a 从就诊前 500 h 起开；就诊未满 20 岁，短期窗最多往前到就诊前 168 h（约定 6.2），"
+                      "之前那段不在前推里", sch.skipped)
+        none = self.schedule(age)
+        T.into_schedule(none, plan([{"treatment_id": "proc_b", "start_h": 3.0, "stop_h": None}])[0])
+        self.assertEqual(none.t_start, none.t_end)                          # only after t0: still no walk
+
+    def test_group_walk_below_the_reference_age_with_a_treatment_on_before_presentation(self):
+        """age 15, proc_c on 100 h before presentation: the short window runs it (was: no walk, rx.c = 0)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            model().write(root)
+            g, found = ensemble.walk(root, 15.0, {}, 2, 0, rtol=1e-9,
+                                     treatments=[{"treatment_id": "proc_c", "start_h": -100.0, "stop_h": None}])
+        self.assertEqual((found, g.stopped), ([], {}))
+        i = {name: k for k, name in enumerate(g.cells)}
+        np.testing.assert_allclose(g.end[:, i["rx.c"]], 6.0 / 6.6 * (1 - math.exp(-660.0)), rtol=1e-7)
+
     def test_group_walk_with_a_treatment_on_before_presentation(self):
         """proc_c on 100 h before presentation, still on: rx.c = 6 / 6.6 (1 - e^(-6.6 * 100)) at presentation."""
         age = 20.0 + 200.0 / 8766.0

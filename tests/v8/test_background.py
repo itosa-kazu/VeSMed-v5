@@ -111,6 +111,25 @@ class BelowReferenceAge(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertEqual((sch.t_start, sch.jumps), (t0, []))                     # nothing short: no walk
 
+    def test_a_treatment_before_presentation_opens_the_short_window_and_binary_follows(self):
+        """约定 6.2 (a1 copy): below 20 the short window also covers treatments on before t0 (at most t0 - 168 h);
+        binary items are 1.0 over the whole window."""
+        from v8 import treatment as Tr
+        age = 15.0
+        t0 = (age - REF) * H
+        _, sch, found = person({"bg.sex_female": {"present": True}, "bg.preg": {"present": False},
+                                "bg.allergen": {"present": False}}, age=age)
+        self.assertEqual((found, sch.t_start), ([], t0))
+        Tr.into_schedule(sch, Tr.Plan(windows={"input.x": [(-90.0, math.inf, 1.0)]}))
+        self.assertEqual(sch.t_start, t0 - 90.0)
+        self.assertEqual(sch.windows["bg.sex_female"], [(t0 - 90.0, t0, 1.0)])
+        self.assertEqual(sch.windows["input.x"], [(t0 - 90.0, t0, 1.0)])
+        _, sch, _ = person(age=age)                                              # preg opens it 3000 h back
+        Tr.into_schedule(sch, Tr.Plan(windows={"input.x": [(-400.0, -1.0, 2.0)]}))
+        self.assertEqual(sch.t_start, t0 - 3000.0)                              # unchanged: 3000 > 168
+        self.assertEqual(sch.windows["input.x"], [(t0 - 168.0, t0 - 1.0, 2.0)])  # the treatment itself: 168 h back
+        self.assertEqual(sch.windows["bg.sex_female"], [(t0 - 3000.0, t0, 1.0)])
+
     def test_recent_exposure_before_the_reference_age_moves_to_it(self):
         age = 20.0001
         t0 = (age - REF) * H                                                     # 0.8766 h after the reference age
