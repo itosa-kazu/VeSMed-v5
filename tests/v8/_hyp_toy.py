@@ -51,6 +51,10 @@ class Masked(Gaussian):
     def subset(self, keep):
         return Masked(self.times, self.cells, self.z, self.sigma, keep)
 
+    def each(self, ys, present):
+        r = (self.z - ys[:, self.cells]) / self.sigma
+        return [float(-0.5 * r[k, j] ** 2 - math.log(self.sigma * math.sqrt(2 * math.pi))) for k, j in self.pairs]
+
     def __call__(self, ys, present):
         n = ys.shape[1]
         r = np.where(self.mask, (self.z - ys[:, self.cells]) / self.sigma, 0.0)
@@ -136,7 +140,7 @@ class LinearToy:
             return lp.Course(np.einsum("tnp,p->tn", M, theta) + b, M.copy(), np.ones(b.shape, bool))
         return forward
 
-    def forward_at(self, hypothesis, times):
+    def forward_at(self, hypothesis, times, sens=True):
         key = hypothesis.key if hypothesis is not None else ()
         M, b = self.design(key, None)
         rows = [int(t) for t in times]

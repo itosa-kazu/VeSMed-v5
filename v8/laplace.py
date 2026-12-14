@@ -203,6 +203,18 @@ def evaluate(theta: np.ndarray, forward: Forward, likelihood: Likelihood, prior:
     return State(theta.copy(), float(rd.logp + lp), float(rd.logp), float(lp), g, 0.5 * (A + A.T))
 
 
+def log_joint(theta: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Prior) -> float | None:
+    """L(θ) alone (None when the walk stops or L is not finite): no S used, so a values-only forward will do; a
+    likelihood with ``value(ys, present)`` (laplace_glue.Findings) is asked for its value without slopes."""
+    course = forward(theta)
+    if course.stopped:
+        return None
+    value_of = getattr(likelihood, "value", None)
+    ll = value_of(course.ys, course.present) if value_of is not None else likelihood(course.ys, course.present).logp
+    value = float(ll) + float(prior(theta)[0])
+    return value if np.isfinite(value) else None
+
+
 def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Prior,
         names: Sequence[str]) -> Peak:
     """Levenberg-Marquardt from θ0 to a maximum of L; then the Laplace evidence there."""

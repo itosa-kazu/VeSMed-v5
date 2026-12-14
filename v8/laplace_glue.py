@@ -71,37 +71,67 @@ def fisher(o, pred: lk.Prediction, r: lk.Reading) -> float:
 
 
 class Findings:
-    """``laplace.Likelihood`` from the checkup files and a case's readings."""
+    """``laplace.Likelihood`` from the checkup files and a case's readings; also a ``posterior.Split``: ``labels`` (one
+    per reading, observation id @ case hour, in the readings' order), ``each`` (every reading's own log-likelihood in
+    one call, values only) and ``subset`` (some of the readings, seen on the same ``times``).  ``times`` given: the
+    state times asked for (must hold the readings' own); None: the readings' own."""
 
     def __init__(self, c, readings: Sequence[tuple[Any, float, Any, str | None]],
-                 inputs_at: Callable[[float], Mapping[str, Any]] | None = None):
-        self.c = c
-        self.items = [(o, lk.state_time(o, t), lk.reading(o, raw, unit)) for o, t, raw, unit in readings]
-        self.times = tuple(sorted({ts for _, ts, _ in self.items}))
+                 inputs_at: Callable[[float], Mapping[str, Any]] | None = None, times: Sequence[float] | None = None):
+        self.c, self.readings = c, list(readings)
+        self.items = [(o, lk.state_time(o, t), lk.reading(o, raw, unit)) for o, t, raw, unit in self.readings]
+        own = sorted({ts for _, ts, _ in self.items})
+        self.times = tuple(own) if times is None else tuple(times)
+        missing = [t for t in own if t not in self.times]
+        if missing:
+            raise ValueError(f"times 里没有这些所见的时刻：{missing}")
+        self.labels = [f"{o.id} @ {t:g} h" for o, t, _, _ in self.readings]
         self.inputs_at = inputs_at or (lambda t: {})
         self.problems: list[str] = []
 
-    def __call__(self, ys: np.ndarray, present: np.ndarray) -> laplace.Reading:
+    def read(self, ys: np.ndarray, present: np.ndarray, slopes: bool = True):
+        """(each reading's log-likelihood (-inf where its prediction fails), their sum in time order, grad, rows);
+        without ``slopes`` the grad and rows stay empty."""
         n = self.c.n
-        grad, rows, logp = np.zeros((len(self.times), n)), [[] for _ in self.times], 0.0
+        grad, rows, each = np.zeros((len(self.times), n)), [[] for _ in self.times], np.full(len(self.items), -math.inf)
+        total = 0.0
         self.problems = []
         for k, t in enumerate(self.times):
-            st = lk.State(self.c, ys[k], present[k], input_vector(self.c, self.inputs_at(t)), slopes=True, t=t)
-            for o, ts, r in self.items:
-                if ts != t:
-                    continue
+            mine = [i for i, (_, ts, _) in enumerate(self.items) if ts == t]
+            if not mine:
+                continue
+            st = lk.State(self.c, ys[k], present[k], input_vector(self.c, self.inputs_at(t)), slopes=slopes, t=t)
+            for i in mine:
+                o, _, r = self.items[i]
                 pred = lk.predict(o, st)
                 if not pred.ok:
                     self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
                     continue
                 value, d = lk.loglik(o, pred, r)
-                slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
-                logp += value
-                grad[k] += d * slope
-                rows[k].append(math.sqrt(fisher(o, pred, r)) * slope)
-        if self.problems:
-            logp = -math.inf
-        return laplace.Reading(logp, grad, [np.array(r, dtype=float).reshape(-1, n) for r in rows])
+                each[i] = value
+                total += value
+                if slopes:
+                    slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
+                    grad[k] += d * slope
+                    rows[k].append(math.sqrt(fisher(o, pred, r)) * slope)
+        return each, total, grad, rows
+
+    def __call__(self, ys: np.ndarray, present: np.ndarray) -> laplace.Reading:
+        _, total, grad, rows = self.read(ys, present)
+        logp = -math.inf if self.problems else total
+        return laplace.Reading(logp, grad, [np.array(r, dtype=float).reshape(-1, self.c.n) for r in rows])
+
+    def each(self, ys: np.ndarray, present: np.ndarray) -> np.ndarray:
+        """Every reading's own log-likelihood at one course, in the readings' order (values only, no slopes)."""
+        return self.read(ys, present, slopes=False)[0]
+
+    def value(self, ys: np.ndarray, present: np.ndarray) -> float:
+        """log p(findings | course) as ``__call__`` gives it, without slopes."""
+        _, total, _, _ = self.read(ys, present, slopes=False)
+        return -math.inf if self.problems else total
+
+    def subset(self, keep: Sequence[int]) -> "Findings":
+        return Findings(self.c, [self.readings[i] for i in keep], self.inputs_at, self.times)
 
 
 def onset_time_prior(hz: D.Hazard, tr: D.Trajectory, t_from: float | None = None, offset: float = 0.0

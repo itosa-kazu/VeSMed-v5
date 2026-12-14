@@ -102,6 +102,15 @@ class Glue(unittest.TestCase):
             raw.append((o, t, value, None))
         lik = G.Findings(c, raw)
         self.assertEqual(lik.times, tuple(times))
+        # every reading's own log-likelihood in one call (values only) = each one alone = the whole, summed
+        each, whole = lik.each(course.ys, course.present), lik(course.ys, course.present)
+        self.assertAlmostEqual(float(np.sum(each)), whole.logp, places=10)
+        self.assertEqual(lik.value(course.ys, course.present), whole.logp)
+        for i in range(len(raw)):
+            one = lik.subset([i])
+            self.assertEqual(one.times, lik.times)
+            self.assertEqual(one(course.ys, course.present).logp, each[i])
+        self.assertEqual(lik.labels[0], f"{OB['n_lin'].id} @ 2 h")
         prior = laplace.joint(lambda th: (0.0, np.zeros(0), np.zeros((0, 0))), 0, hyp)
         names = laplace.names_of(0, hyp)
         self.assertEqual(names, ["t[toy_a]", "xi[toy_a]"])

@@ -86,7 +86,8 @@ def by_group(post: Posterior, group_of: Mapping[str, str]) -> dict[str, float]:
 
 class Walks(Protocol):
     """What the posterior quantities need from the problem besides ``hypotheses.Problem``."""
-    def forward_at(self, hypothesis, times: Sequence[float]) -> laplace.Forward: ...   # θ = (v, events)
+    def forward_at(self, hypothesis, times: Sequence[float], sens: bool = True) -> laplace.Forward: ...
+    # θ = (v, events); sens=False: values only (per-finding values, the audit)
 
 
 @dataclass
@@ -244,45 +245,19 @@ def labels(comps: Sequence[Component], d: int, v_samples: np.ndarray, values: Ma
 # ------------------------------------------------------------------ why (§7.4) ---
 
 class Split(Protocol):
-    """A likelihood that can be restricted to some of its findings, keeping its times."""
+    """A likelihood that can be restricted to some of its findings, keeping its times, and that gives every finding's
+    own log-likelihood at one course in one call (values only)."""
     times: tuple[float, ...]
     labels: list[str]
     def __call__(self, ys: np.ndarray, present: np.ndarray) -> laplace.Reading: ...
+    def each(self, ys: np.ndarray, present: np.ndarray) -> Sequence[float]: ...
     def subset(self, keep: Sequence[int]) -> laplace.Likelihood: ...
 
 
-class Restricted:
-    """A likelihood asked on some of the times, seen on all of ``times`` (rows elsewhere: no gradient, no info)."""
-
-    def __init__(self, times: Sequence[float], inner: laplace.Likelihood):
-        self.times, self.inner = tuple(times), inner
-        self.idx = [self.times.index(t) for t in inner.times]
-
-    def __call__(self, ys: np.ndarray, present: np.ndarray) -> laplace.Reading:
-        rd = self.inner(ys[self.idx], present[self.idx])
-        grad = np.zeros_like(ys)
-        info = [np.zeros((0, ys.shape[1])) for _ in self.times]
-        for j, k in enumerate(self.idx):
-            grad[k] = rd.grad[j]
-            info[k] = rd.info[j]
-        return laplace.Reading(rd.logp, grad, info)
-
-
-class FindingsSplit:
-    """``Split`` over laplace_glue.Findings: one label per reading (observation id @ case hour)."""
-
-    def __init__(self, c, readings: Sequence[tuple], inputs_at=None):
-        from .laplace_glue import Findings
-        self.c, self.readings, self.inputs_at, self.Findings = c, list(readings), inputs_at, Findings
-        self.full = Findings(c, self.readings, inputs_at)
-        self.times = self.full.times
-        self.labels = [f"{o.id} @ {t:g} h" for o, t, _, _ in self.readings]
-
-    def __call__(self, ys, present):
-        return self.full(ys, present)
-
-    def subset(self, keep: Sequence[int]) -> laplace.Likelihood:
-        return Restricted(self.times, self.Findings(self.c, [self.readings[i] for i in keep], self.inputs_at))
+def FindingsSplit(c, readings: Sequence[tuple], inputs_at=None):
+    """laplace_glue.Findings is a ``Split`` itself (labels, each, subset); this name is kept for callers."""
+    from .laplace_glue import Findings
+    return Findings(c, readings, inputs_at)
 
 
 @dataclass
@@ -301,16 +276,16 @@ def per_finding(problem, search: Search, split: Split, first: Key, second: Key) 
     lls = []
     for key in (first, second):
         hyp = problem.candidate(key).hypothesis
-        course = problem.forward_at(hyp, split.times)(best_peak(search, key).theta)
-        lls.append([float(split.subset([i])(course.ys, course.present).logp) for i in range(len(split.labels))])
+        course = problem.forward_at(hyp, split.times, sens=False)(best_peak(search, key).theta)
+        lls.append([float(x) for x in split.each(course.ys, course.present)])
     out = [Odds(lab, (a, b), a - b) for lab, a, b in zip(split.labels, *lls)]
     return sorted(out, key=lambda o: (-abs(o.log_odds), o.label))
 
 
 def fit_per_finding(problem, search: Search, split: Split, key: Key) -> list[tuple[str, float]]:
     """Without a catchall: each finding's log-likelihood at the best hypothesis' maximum (worst first)."""
-    course = problem.forward_at(problem.candidate(key).hypothesis, split.times)(best_peak(search, key).theta)
-    out = [(lab, float(split.subset([i])(course.ys, course.present).logp)) for i, lab in enumerate(split.labels)]
+    course = problem.forward_at(problem.candidate(key).hypothesis, split.times, sens=False)(best_peak(search, key).theta)
+    out = [(lab, float(x)) for lab, x in zip(split.labels, split.each(course.ys, course.present))]
     return sorted(out, key=lambda x: (x[1], x[0]))
 
 

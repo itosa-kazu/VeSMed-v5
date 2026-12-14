@@ -7,8 +7,8 @@ import unittest
 import numpy as np
 from scipy.stats import norm
 
-from _hyp_toy import LinearToy
-from v8 import hypotheses as hy, laplace as lp, posterior as po
+from _hyp_toy import EarlyToy, LinearToy, Masked
+from v8 import audit_is, hypotheses as hy, laplace as lp, posterior as po
 
 PROBS = (0.1, 0.5, 0.9)
 
@@ -158,6 +158,27 @@ class Probe(unittest.TestCase):
         self.assertTrue(out["never"].notes)
         self.assertAlmostEqual(out["same"].bits, 0.0, places=12)
         self.assertEqual(list(out), ["same", "never"])
+
+
+class ValuesOnly(unittest.TestCase):
+    """Per-finding values and the audit walk without sensitivity columns and give what the walk with them gives."""
+
+    def test_per_finding_and_the_audit_agree_with_the_walk_with_columns(self):
+        toy = EarlyToy()
+        p, k = toy.problem(-2.5), (toy.name,)
+        res = hy.search(p, [toy.name], pairs=False)
+        split = Masked(toy.times, range(4), toy.likelihood.z, toy.likelihood.sigma)
+        theta = po.best_peak(res, k).theta
+        course = p.forward_at(p.candidate(k).hypothesis, split.times)(theta)
+        self.assertGreater(course.S.shape[2], 0)
+        old = sorted([(lab, float(split.subset([i])(course.ys, course.present).logp)) for i, lab in enumerate(split.labels)],
+                     key=lambda x: (x[1], x[0]))
+        self.assertEqual(po.fit_per_finding(p, res, split, k), old)
+        r = res.records[k]
+        a = audit_is.audit_hypothesis(p, res, k, 16)
+        b = audit_is.audit(r.peaks, r.log_evidence, p.forward(p.candidate(k).hypothesis, None), p.likelihood,
+                           lp.joint(p.v_prior, p.d, p.candidate(k).hypothesis), 16, k)
+        self.assertEqual((a.log_is, a.n, a.failed), (b.log_is, b.n, b.failed))
 
 
 if __name__ == "__main__":

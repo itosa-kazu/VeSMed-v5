@@ -87,11 +87,11 @@ def audit(peaks: Sequence[laplace.Peak], log_laplace: float, forward, likelihood
         for _ in range(min(size, budget) - n):
             theta = draw(rng)
             n += 1
-            st = laplace.evaluate(theta, forward, likelihood, prior)
-            if st is None or not np.isfinite(st.value):
+            value = laplace.log_joint(theta, forward, likelihood, prior)
+            if value is None:
                 failed += 1
                 continue
-            logw.append(st.value - logq(theta))
+            logw.append(value - logq(theta))
         if len(logw) < 2:
             size *= 2
             continue
@@ -123,6 +123,6 @@ def audit_hypothesis(problem, search: Search, key: Key, budget: int, seed: int =
     """The audit on one fitted hypothesis of a search (its distinct peaks as the proposal)."""
     r = search.records[key]
     hyp = problem.candidate(key).hypothesis
-    forward = problem.forward(hyp, None)
+    forward = problem.forward_at(hyp, problem.likelihood.times, sens=False)     # L only: values-only walks
     prior = laplace.joint(problem.v_prior, problem.d, hyp)
     return audit(r.peaks, r.log_evidence, forward, problem.likelihood, prior, budget, key, seed, tol)
