@@ -196,8 +196,14 @@ class PopulationProblems(Checks):
         self.assertProblem(problems, "reference_age_years: 各处的 reference_age_years 不一样：20.0, 30")
         tree, s = run({"patient_schema/a.yaml": "variables:\n" + cell()})
         self.assertIn("(全部文件): 没有找到 population（约定 5），也就没有人群起点", [p.text() for p in s.problems])
-        _, problems = one(cell(), pop(), {"patient_schema/q.yaml": "population:\n  axes: []\n"})
-        self.assertProblem(problems, "q.yaml:2: population: 缺 reference_age_years")
+        # Found on Gemini's first pass: the age is written once, other files carry population blocks
+        # with only variables.  The convention does not ask every block for the age.
+        s2, problems = one(cell(), "    []\n", {"patient_schema/q.yaml": "population:\n  variables:\n" + pop()})
+        self.assertEqual(problems, [])
+        self.assertIn("d.x", s2.pop)
+        tree, s3 = run({"patient_schema/a.yaml": "variables:\n" + cell() + "population:\n  variables:\n" + pop()})
+        self.assertIn("population 写了，但全部文件里都没有 reference_age_years（约定 5）",
+                      " ".join(p.text() for p in s3.problems))
 
     def test_all_problems_collected_at_once(self):
         _, problems = one(cell(unit="1", scale="lin") + cell("d.y", wieght="3"), pop(mean="x") + pop("d.z"))

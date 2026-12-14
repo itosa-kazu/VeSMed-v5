@@ -95,7 +95,8 @@ class Schema:
     reference_ages: list[tuple[float | int, Place]] = field(default_factory=list)
     names: NameTable = field(default_factory=NameTable)
     problems: list[Problem] = field(default_factory=list)
-    not_checked: list[str] = field(default_factory=list)   # "file:line: key" not in this batch
+    not_checked: list[str] = field(default_factory=list)   # "file: keys" not in this batch
+    population_places: list[str] = field(default_factory=list)  # "file:line" of every population block
 
 
 # ------------------------------------------------------------ field reads ---
@@ -262,10 +263,10 @@ def read_population_block(s: Schema, file: str, pop: Any, where: str) -> list[tu
     if not isinstance(pop, YMap):
         s.problems.append(Problem(file, None, where, f"population 要写成映射，读到的是{describe(pop)}"))
         return []
+    s.population_places.append(f"{file}:{pop.line}")
     f = Fields(s.problems, file, pop, where)
     f.unknown(POP_FIELDS)
-    f.missing(("reference_age_years",))
-    age = f.number("reference_age_years")
+    age = f.number("reference_age_years")   # needed once across all files, not in every block
     if age is not None:
         s.reference_ages.append((age, Place(file, pop.key_lines["reference_age_years"], where)))
     for key in ("axes", "variables"):
@@ -390,8 +391,11 @@ def check_tree(tree: Tree) -> Schema:
 
 def check_completeness(s: Schema) -> None:
     ages = sorted({age for age, _ in s.reference_ages})
-    if s.cells and not s.reference_ages:
+    if s.cells and not s.population_places:
         s.problems.append(Problem("(全部文件)", None, "", "没有找到 population（约定 5），也就没有人群起点"))
+    elif s.population_places and not s.reference_ages:
+        s.problems.append(Problem("(全部文件)", None, "", "population 写了，但全部文件里都没有 reference_age_years（约定 5），"
+                                  "不知道这团人是几岁时的样子；population 在 " + "、".join(s.population_places)))
     if len(ages) > 1:
         for age, place in s.reference_ages:
             s.problems.append(Problem(place.file, place.line, place.where + ".reference_age_years",
