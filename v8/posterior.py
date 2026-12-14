@@ -31,7 +31,7 @@ import numpy as np
 from scipy.stats import norm
 
 from . import laplace
-from .hypotheses import TOL, Key, Problem, Search, logsumexp, multistart
+from .hypotheses import TOL, Counted, Key, Problem, Search, logsumexp, multistart
 
 
 # ------------------------------------------------------------------ over hypotheses ---
@@ -330,7 +330,7 @@ def drop_one(problem, search: Search, split: Split, i: int, first: Key, second: 
     ev, walks, notes = [], 0, []
     for key in (first, second):
         hyp = problem.candidate(key).hypothesis
-        counted = _Counted(problem.forward_at(hyp, split.times))
+        counted = Counted(problem.forward_at(hyp, split.times))
         prior = laplace.joint(problem.v_prior, problem.d, hyp)
         names = laplace.names_of(problem.d, hyp)
         z, _, n, _, why = multistart([pk.theta for pk in search.records[key].peaks], counted, like, prior, names,
@@ -341,15 +341,6 @@ def drop_one(problem, search: Search, split: Split, i: int, first: Key, second: 
     all_ = search.records[first].log_evidence - search.records[second].log_evidence
     new = None if None in ev else ev[0] - ev[1]
     return Dropped(split.labels[i], new, all_, walks, notes)
-
-
-class _Counted:
-    def __init__(self, f):
-        self.f, self.n = f, 0
-
-    def __call__(self, theta):
-        self.n += 1
-        return self.f(theta)
 
 
 # ------------------------------------------------------------------ what to check next (§7.8) ---

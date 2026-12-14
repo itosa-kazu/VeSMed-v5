@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from _hyp_toy import LinearToy, WalkToy
+from _hyp_toy import EarlyToy, LinearToy, WalkToy
 from v8 import hypotheses as hy, laplace as lp
 
 
@@ -182,7 +182,11 @@ class ThroughTheWalk(unittest.TestCase):
         best = max(post, key=post.get)
         self.assertEqual(best, tuple(truth), (post, res.stop))
         self.assertGreater(post[best], 0.9, post)
-        self.assertEqual(res.unassessed, [])
+        # a wrong hypothesis may need an onset before the walk's start (0 h, no earlier state in this toy): it stops by
+        # name and its mass stays unknown, never 0 (before the Counted fix the fit never saw the start)
+        self.assertNotIn(tuple(truth), res.unassessed)
+        for k in res.unassessed:
+            self.assertIn(lp.PEAK_AT_WALK_START, " ".join(res.records[k].why), k)
         return res
 
     def test_the_generating_single_wins(self):
@@ -192,6 +196,28 @@ class ThroughTheWalk(unittest.TestCase):
         res = self.check(("ta", "tb"))
         # tb kicks the slow cell: its time and size are pinned; ta's decay along a ridge (later = smaller), not pinned
         np.testing.assert_allclose(res.records[("ta", "tb")].peaks[0].theta[3:], [0.5, 0.3], atol=0.05)
+
+
+class CountedPassesTheWalkOn(unittest.TestCase):
+    """The search's walk counter hands laplace.fit the walk's start and its tighter evidence walk."""
+
+    def test_counted_carries_t0_d_and_final(self):
+        toy = EarlyToy()
+        f = toy.problem(0.0).forward(toy.hyp((toy.name,)), None)
+        cf = hy.Counted(f)
+        self.assertEqual((cf.t0, cf.d), (f.t0, f.d))
+        theta = np.array([0.0, 0.5, 0.3])
+        np.testing.assert_array_equal(cf.final(theta).ys, f.final(theta).ys)
+        cf(theta)
+        self.assertEqual(cf.n, 2)              # the tighter walk counts with the search's
+
+    def test_an_onset_before_the_given_start_stops_by_name_in_a_few_walks(self):
+        toy = EarlyToy()
+        res = hy.search(toy.problem(0.0), [toy.name], pairs=False)
+        r = res.records[(toy.name,)]
+        self.assertIn(lp.PEAK_AT_WALK_START, " ".join(r.why))
+        self.assertEqual(res.unassessed, [(toy.name,)])
+        self.assertLess(r.total_walks, 10, r.walks)        # was 152 + 156: the fit never saw the start
 
 
 if __name__ == "__main__":

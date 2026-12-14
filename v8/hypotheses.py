@@ -117,12 +117,19 @@ class Search:
 # ------------------------------------------------------------------ pieces ---
 
 class Counted:
-    """A forward that counts its walks."""
-    def __init__(self, f: laplace.Forward):
-        self.f, self.n = f, 0
+    """A forward that counts its walks.  What laplace.fit reads off a forward is passed on: ``t0`` and ``d`` (the
+    walk's start, for the stop at the start) and ``final`` (the walk one notch tighter for the evidence step, counted
+    with this one).  Without them the fit inside the search never saw the start and never took the tighter walk."""
+    def __init__(self, f: laplace.Forward, owner: "Counted | None" = None):
+        self.f, self.n, self.owner = f, 0, owner
+        for name in ("t0", "d"):
+            if hasattr(f, name):
+                setattr(self, name, getattr(f, name))
+        if getattr(f, "final", None) is not None:
+            self.final = Counted(f.final, self)
 
     def __call__(self, theta: np.ndarray) -> Course:
-        self.n += 1
+        (self.owner or self).n += 1
         return self.f(theta)
 
 

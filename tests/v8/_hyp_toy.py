@@ -209,3 +209,42 @@ class WalkToy:
             c, self.y0, self.basis, self.present, 0.0, self.likelihood, np.zeros(1), np.eye(1),
             hypothesis_for=lambda key: (ToyHyp(key, self.mu, self.cov, self.log_mass, walk_onset), []),
             starts_for=lambda d: list(seeds), log_mass_for=self.log_mass.get, **dict(walk))
+
+
+class EarlyToy:
+    """One toy disease whose onset (-1 h) is before the problem's given start (0 h): the people start at -3 h (``ORIGIN``)
+    and ``state_at(t)`` walks them to t with their sensitivity to v (the same v coordinates at every t)."""
+    ORIGIN = -3.0
+
+    def __init__(self, name="ta", times=(1.0, 2.0, 3.0), sigma=0.05):
+        _, m = linear_system()
+        self.c = c = compiled(m)
+        self.y, self.present = start(c, {f"d.s{i}": float(i + 1) for i in range(4)})
+        self.basis = np.array([[0.3], [0.0], [0.2], [0.1]])
+        self.name, self.times, self.calls = name, tuple(times), []
+        self.mu, self.cov, self.log_mass = {name: np.array([-1.0, 0.0])}, {name: np.eye(2)}, {name: math.log(0.05)}
+        clean = lp.walk(c, self.y, self.basis, self.present, self.ORIGIN, self.times, self.hyp((name,)),
+                        rtol=1e-9, atol=1e-11)(np.array([0.0, -1.0, 0.3]))
+        assert clean.stopped == [], clean.stopped
+        self.likelihood = Gaussian(self.times, range(4), clean.ys, sigma)
+
+    def hyp(self, key):
+        return ToyHyp(key, self.mu, self.cov, self.log_mass, walk_onset)
+
+    def walked(self, t):
+        """(centre, basis, present) at t."""
+        r = isens.run(self.c, self.y, self.present, self.ORIGIN, t, S0=self.basis, t_out=[t], rtol=1e-10, atol=1e-12,
+                      linear="lu")
+        return r.y[-1], r.S[-1], r.present[-1]
+
+    def state_at(self, t):
+        self.calls.append(t)
+        if t < self.ORIGIN:
+            return hy.Start(problems=[f"早于这团人的起点 {self.ORIGIN:g} h"])
+        return hy.Start(*self.walked(t))
+
+    def problem(self, t0, **kw):
+        centre, basis, present = self.walked(t0)
+        return hy.WalkProblem(self.c, centre, basis, present, t0, self.likelihood, np.zeros(1), np.eye(1),
+                              hypothesis_for=lambda key: (self.hyp(key), []), starts_for=lambda d: [(0.3, 0.0)],
+                              log_mass_for=self.log_mass.get, rtol=1e-5, atol=1e-7, linear="lu", **kw)
