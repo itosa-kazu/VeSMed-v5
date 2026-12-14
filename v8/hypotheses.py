@@ -371,15 +371,50 @@ def logsumexp(xs: Sequence[float]) -> float:
     return top + math.log(sum(math.exp(x - top) for x in xs))
 
 
-def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: float = TOL) -> Search:
+def refined(problem: Problem, cand: Candidate, r: Record, base: Record, members: Sequence[Record],
+            tol: float) -> tuple[Record, bool]:
+    """One refinement of a hypothesis: a bound pair by superposition, else (or when that gives no finite
+    approximation) the full Laplace pass.  Reads only r, the background's and the members' first-pass records and
+    the candidate, so it gives the same record wherever it runs.  (r, whether pass 2 ran)."""
+    if r.level == "bound":
+        if base.courses and all(m.approx is not None and m.courses for m in members):
+            superposition(problem, cand, r, base, members, tol)
+            if r.approx is not None:
+                return r, False
+            r.why.append("叠加没有有限的近似证据，直接做完整 Laplace")
+        else:
+            r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
+    second_pass(problem, cand, r, tol, pair_starts(members, cand.starts, cand.key) if members else None)
+    return r, True
+
+
+class Runner(Protocol):
+    """Where the search's independent pieces run (``search(runner=)``; None = here, one after another).  Each
+    gives exactly what ``first_pass`` / ``refined`` give here; ``ahead`` lists the keys the search may refine next,
+    best first (a runner may start them early; what it hands back must still be computed from the records as they
+    are when that key is asked for)."""
+    def first_passes(self, keys: Sequence[Key], tol: float) -> dict[Key, Record]: ...
+    def refine(self, key: Key, rec: Mapping[Key, Record], ahead: Sequence[Key], tol: float) -> tuple[Record, bool]: ...
+
+
+def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: float = TOL,
+           runner: Runner | None = None) -> Search:
     """Pass 1 on the background and every single, pairs by bound / superposition, pass 2 until the outstanding mass
-    falls under ``tol``."""
+    falls under ``tol``.  ``runner``: the passes run there (e.g. on several processes); the order of decisions and
+    every number are the same as without it."""
     t_start = time.perf_counter()
     cands: dict[Key, Candidate] = {}
     rec: dict[Key, Record] = {}
-    for key in [()] + [(d,) for d in diseases]:
-        cands[key] = problem.candidate(key)
-        rec[key] = first_pass(problem, cands[key], tol)
+    singles = [()] + [(d,) for d in diseases]
+    if runner is None:
+        for key in singles:
+            cands[key] = problem.candidate(key)
+            rec[key] = first_pass(problem, cands[key], tol)
+    else:
+        done = runner.first_passes(singles, tol)
+        for key in singles:
+            cands[key] = problem.candidate(key)
+            rec[key] = done[key]
 
     fitted = [r.loglik + r.deficit for r in rec.values() if r.loglik is not None and r.deficit is not None]
     log_sat = max(fitted) if fitted else None
@@ -401,19 +436,16 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
     order: list[Key] = []
     offset: float | None = None
 
-    def refine(key: Key) -> None:
+    def refine(key: Key, ahead: Sequence[Key] = ()) -> None:
         nonlocal offset
-        r, c = rec[key], cands[key]
-        members = [rec[(m,)] for m in key] if len(key) > 1 else []
-        if r.level == "bound":
-            if rec[()].courses and all(m.approx is not None and m.courses for m in members):
-                superposition(problem, c, r, rec[()], members, tol)
-                if r.approx is not None:
-                    return
-                r.why.append("叠加没有有限的近似证据，直接做完整 Laplace")
-            else:
-                r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
-        second_pass(problem, c, r, tol, pair_starts(members, c.starts, key) if members else None)
+        if runner is None:
+            members = [rec[(m,)] for m in key] if len(key) > 1 else []
+            r, second = refined(problem, cands[key], rec[key], rec[()], members, tol)
+        else:
+            r, second = runner.refine(key, rec, ahead, tol)
+        rec[key] = r
+        if not second:
+            return
         order.append(key)
         if r.level == "full" and r.approx is not None and r.approx_how:
             gap = r.log_evidence - r.approx
@@ -446,7 +478,7 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
                 stop = f"未细算的估计质量 / 总 = {omitted:.3g} < 容差 {tol:g}"
                 break
         key = max(sorted(open_), key=open_.get)
-        refine(key)
+        refine(key, sorted(sorted(open_), key=lambda k: -open_[k]) if runner is not None else ())
 
     unassessed = [k for k, r in rec.items() if r.level == "failed"]
     walks = sum(r.total_walks for r in rec.values())

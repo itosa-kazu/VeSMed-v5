@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from . import (ask_probes, ask_start, audit_is, case_io, case_names, disease, ensemble, hypotheses, laplace_glue,
+from . import (ask_pool, ask_probes, ask_start, audit_is, case_io, case_names, disease, ensemble, hypotheses, laplace_glue,
                observe, posterior, report_case, treatment)
 
 QUANTILES = (0.1, 0.5, 0.9)     # the posterior ranges printed: 10 % / median / 90 % (display only)
@@ -85,7 +85,9 @@ def record_row(r: hypotheses.Record) -> dict:
 
 def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),
         audit_budget: int = 64, cache: Path | None = None, res: dict | None = None,
-        progress: Path | None = None, limit_s: float | None = None) -> dict:
+        progress: Path | None = None, limit_s: float | None = None, workers: int = 1, hold: dict | None = None) -> dict:
+    """``workers`` > 1: the search's passes run on that many processes (``ask_pool``; same numbers).  ``hold``: stop
+    before the search and leave the problem there (``hold["problem"]``; what a worker of the pool builds)."""
     steps = Steps(progress)
     res = {} if res is None else res
     res.update({"case": str(case_path), "model": str(root), "people": people, "seed": seed,
@@ -219,6 +221,9 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
         starts_for=lambda did: hypotheses.lag_starts(dm.diseases[did]), log_mass_for=None,
         catchall=[did for did, d in dm.diseases.items() if d.catchall], v_starts=(),
         inputs0=inputs0, changes=changes, earliest_for=lambda did: reach[did], start_at=starts)
+    if hold is not None:
+        hold["problem"] = problem
+        return res
     built = problem.candidate
     count = [0]
 
@@ -230,8 +235,24 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
                             f" {label(key)} 之前；之前已建 {count[0] - 1} 次")
         steps.mark(f"搜索：第 {count[0]} 次建假设 {label(key)}")
         return built(key)
-    problem.candidate = candidate
-    search = hypotheses.search(problem, ids)
+    pool = None
+    if workers > 1:
+        def check(where: str) -> None:
+            spent = time.perf_counter() - steps.clock
+            if limit_s is not None and spent > limit_s:
+                raise OverLimit(f"超过时限 {limit_s:g} 秒（已用 {spent:.1f} 秒）：停在搜索里，{where}")
+        pool = ask_pool.Pool(workers, (case_path, root, people, seed, ahead, audit_budget, cache, None, None, None),
+                             mark=steps.mark, check=check)
+        steps.mark(f"搜索：{workers} 个进程")
+    else:
+        problem.candidate = candidate
+    try:
+        search = hypotheses.search(problem, ids, runner=pool)
+    finally:
+        if pool is not None:
+            row["notes"].append(f"{workers} 个进程；提前开算的细算用上 {pool.used} 个，记录变了重算 {pool.wasted} 个，"
+                                f"没用上 {len(pool.started)} 个")
+            pool.close()
     res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
                      "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
                      "unassessed": [label(k) for k in search.unassessed],
@@ -360,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--audit-budget", type=int, default=64)
     ap.add_argument("--cache", type=Path, default=None)
     ap.add_argument("--limit-s", type=float, default=None)
+    ap.add_argument("--workers", type=int, default=1, help="processes for the search's passes (same numbers)")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     res: dict = {}
@@ -368,7 +390,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.limit_s is not None:
         watchdog(a.limit_s, res, a.out, progress)
     try:
-        run(a.case, a.model_root, a.people, a.seed, tuple(a.ahead_h), a.audit_budget, a.cache, res, progress, a.limit_s)
+        run(a.case, a.model_root, a.people, a.seed, tuple(a.ahead_h), a.audit_budget, a.cache, res, progress, a.limit_s,
+            a.workers)
     except Exception as exc:   # reported by name with where it happened, never hidden
         import traceback
         res["crash"] = f"{type(exc).__name__}: {exc}"
