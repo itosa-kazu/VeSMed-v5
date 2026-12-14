@@ -43,7 +43,7 @@ from typing import Any, Mapping
 import numpy as np
 from scipy import stats
 
-from . import background, curves, integrate
+from . import background, curves, integrate, rounding
 from .background_schema import Action, BackgroundSchema, BgReader, Model, load as load_model
 from .flux_compile import HOURS_PER_YEAR, Compiled, compile_all, compile_fluxes
 from .flux_schema import (CLOCK, DISEASE_DIR, DISEASE_KEYS, Factor, Flux, FluxSchema, Part, boundary_problems,
@@ -440,6 +440,7 @@ class Course:
     stopped: list[Problem]
     switches: list[tuple[float, str, str]]
     stats: dict[str, int]
+    snapped: dict = field(default_factory=dict)   # rounding placements on the way (``rounding``)
 
 
 def problems_of(dm: DiseaseModel, onsets: tuple[Onset, ...], t0: float) -> list[Problem]:
@@ -461,10 +462,11 @@ def problems_of(dm: DiseaseModel, onsets: tuple[Onset, ...], t0: float) -> list[
 
 
 def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float, onsets, inputs,
-         t_out=(), rtol: float = integrate.RTOL, atol=integrate.ATOL, solver: str = "lu",
-         jacobian: str = "analytic") -> Course:
+         t_out=(), rtol: float = integrate.RTOL, atol=integrate.ATOL, solver: str = integrate.SOLVER,
+         jacobian: str = integrate.JACOBIAN) -> Course:
     """From (t0, y0) to t_stop with the given onsets; ``inputs`` has ``inputs_at(c, t)`` and ``changes(c, t_a, t_b)``
-    (a ``background.Schedule`` or a ``Held``).
+    (a ``background.Schedule`` or a ``Held``).  Solver and Jacobian default to the group's (``integrate.SOLVER`` /
+    ``integrate.JACOBIAN``); the rounding placements of every piece are in ``Course.snapped``.
 
     Pieces end at onset times; at an onset time the instances starting then act their
     on_onset in label order, and the next piece is compiled with them.  An output at
@@ -473,7 +475,7 @@ def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_st
     onsets = tuple(sorted(onsets, key=lambda o: (o.t, o.name)))
     found = problems_of(dm, onsets, t0)
     y, present = np.array(y0, dtype=float), np.array(present0, dtype=bool)
-    ts, ys, ps, switches, stats = [], [], [], [], {}
+    ts, ys, ps, switches, stats, snapped = [], [], [], [], {}, {}
     if found or dm.model.compiled is None:
         found = found or list(dm.problems)
         return Course(np.zeros(0), np.zeros((0, len(y))), np.zeros((0, len(y)), bool), t0, y, present, found, [], {})
@@ -489,6 +491,7 @@ def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_st
                               t_out=here, rtol=rtol, atol=atol, solver=solver, jacobian=jacobian)
             for name, v in r.stats.items():
                 stats[name] = stats.get(name, 0) + v
+            rounding.merge(snapped, r.snapped)
             ts += r.t.tolist()
             ys += list(r.y)
             ps += list(r.present)
@@ -496,7 +499,7 @@ def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_st
             if r.stopped:
                 return Course(np.array(ts), np.array(ys).reshape(len(ts), len(y)),
                               np.array(ps, dtype=bool).reshape(len(ts), len(y)), r.t_end, r.y_end, r.present_end,
-                              r.stopped, switches, stats)
+                              r.stopped, switches, stats, snapped)
             y, present, t, first = np.where(r.present_end, r.y_end, 0.0), r.present_end.copy(), t_k, False
         for o in (o for o in onsets if o.t == t_k):
             c = compiled_for(dm, active)
@@ -505,7 +508,7 @@ def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_st
             if found:
                 return Course(np.array(ts), np.array(ys).reshape(len(ts), len(y)),
                               np.array(ps, dtype=bool).reshape(len(ts), len(y)), o.t, np.where(present, y, np.nan),
-                              present, found, switches, stats)
+                              present, found, switches, stats, snapped)
             active = active + (o,)
     if first:   # t_stop == t0: only the onsets at t0 acted; outputs at t0 show the state after them
         for o in outs:
@@ -513,7 +516,7 @@ def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_st
             ys.append(np.where(present, y, np.nan))
             ps.append(present.copy())
     return Course(np.array(ts), np.array(ys).reshape(len(ts), len(y)), np.array(ps, dtype=bool).reshape(len(ts), len(y)),
-                  t, np.where(present, y, np.nan), present, [], switches, stats)
+                  t, np.where(present, y, np.nan), present, [], switches, stats, snapped)
 
 
 # ------------------------------------------------------------- derivatives ---

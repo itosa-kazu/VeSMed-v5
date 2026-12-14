@@ -4,9 +4,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_treatment_schema import model
-from v8 import report_treatment
+from v8 import integrate, report_treatment
 
 
 def run(*args: str) -> tuple[int, str]:
@@ -31,6 +32,7 @@ class Curves(unittest.TestCase):
         rows = [line for line in text.splitlines() if line.startswith(("rx.", "d."))]
         self.assertEqual(sorted(r.split(" | ")[0] for r in rows), ["d.x", "rx.a"])
         self.assertIn("检查的曲线：等检查那一批（observe）并进来再印。", text)
+        self.assertTrue(text.rstrip("\n").endswith("接着走，不拒步；出界的量大于 atol 的照旧按名停）：0 次。"), text[-200:])   # rounding section, 0 placements
 
     def test_a_pulse_from_a_walked_group(self):
         code, text = run("--treatment", "proc_b", "--hours", "6", "--age", "20.01", "--people", "2")
@@ -41,6 +43,24 @@ class Curves(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["rx.b"])               # rx.a is 0 here: the one_minus gate moves nothing
         self.assertEqual(rows[0][3], "0")                               # t = 0
         self.assertAlmostEqual(float(rows[0][-3].split(" – ")[0]), 1.0 - 2.718281828 ** -8.0, places=3)   # held
+        self.assertIn("舍入贴边（", text)
+
+    def test_every_walk_takes_the_group_default_or_the_chosen_solver(self):
+        seen, real = [], integrate.run
+
+        def spy(*a, **kw):
+            seen.append((kw.get("solver"), kw.get("jacobian")))
+            return real(*a, **kw)
+
+        with mock.patch.object(integrate, "run", spy):
+            run("--treatment", "proc_b", "--hours", "6", "--age", "20.01", "--people", "2")
+            default = set(seen)
+            seen.clear()
+            _, text = run("--treatment", "proc_b", "--hours", "6", "--age", "20.01", "--people", "2",
+                          "--solver", "lu", "--jacobian", "difference")
+        self.assertEqual(default, {("gmres", "analytic")})              # the walk to the age and both curve walks
+        self.assertEqual(set(seen), {("lu", "difference")})
+        self.assertIn("解法 lu，Jacobian difference", text)
 
     def test_bad_treatment_stops_by_name(self):
         code, text = run("--treatment", "proc_c", "--dose", "3", "--hours", "6", "--at-start")

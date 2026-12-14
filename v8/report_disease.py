@@ -3,6 +3,7 @@ natural course (no treatment) when its intensity sits at a few quantiles of its 
 
     python -m v8.report_disease <model dir> --disease <id> --scenarios <file.json> --out <file.txt>
         [--people 8] [--seed 0] [--quantiles 0.1,0.5,0.9] [--hours 0,6,24,72,168] [--cache <dir>]
+        [--solver gmres|lu] [--jacobian analytic|difference]
 
 The scenarios file is the one ``v8.report_background`` takes (title, source, age_years, with, without).
 Each group is walked to its presentation age (``ensemble.walk``).  Propensity: λ per
@@ -15,6 +16,9 @@ per cell that moved for anyone, the median over people at each listed hour (hour
 differs from the value before onset by more than the integrator's own tolerance
 for that cell (atol + rtol |value|), or the cell came or went.  People count,
 seed, quantiles and hours are display choices and are printed in the report.
+The walks use the group's default solver and Jacobian (``integrate.SOLVER`` /
+``integrate.JACOBIAN``) unless chosen; the head names them and the end lists
+the rounding placements of every walk (``rounding.lines``, "0 次" when none).
 
 With treatment: the course is ``disease.walk`` with an inputs object
 (``inputs_at`` / ``changes``); the treatment batch hands one that switches its
@@ -30,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import background, disease as D, ensemble, integrate
+from . import background, disease as D, ensemble, integrate, rounding
 from .problems import render
 from .report_background import fmt, physical
 from .report_schema import table
@@ -64,14 +68,18 @@ def spread(values: list[float]) -> tuple[str, str]:
     return fmt(float(np.median(values))), f"{fmt(min(values))} – {fmt(max(values))}"
 
 
-def course_section(dm: D.DiseaseModel, d: D.Disease, people, atol: np.ndarray, q: float, hours: list[float]) -> list[str]:
+def course_section(dm: D.DiseaseModel, d: D.Disease, people, atol: np.ndarray, q: float, hours: list[float],
+                   solver: str = integrate.SOLVER, jacobian: str = integrate.JACOBIAN,
+                   tally: dict | None = None) -> list[str]:
     c = dm.model.compiled
     xi = d.intensity.ppf(q)
     runs, stopped = [], []
     for k, y, p, sch in people:
         t0 = sch.t_end
         r = D.walk(dm, y, p, t0, t0 + hours[-1], (D.Onset(d.disease_id, t0, xi),), D.Held(sch, t0),
-                   t_out=[t0 + h for h in hours], atol=atol)
+                   t_out=[t0 + h for h in hours], atol=atol, solver=solver, jacobian=jacobian)
+        if tally is not None:
+            rounding.merge(tally, r.snapped)
         if r.stopped:
             stopped += [f"    第 {k} 个人: {e.text()}" for e in r.stopped]
             continue
@@ -100,14 +108,17 @@ def course_section(dm: D.DiseaseModel, d: D.Disease, people, atol: np.ndarray, q
     return out + [""]
 
 
-def scenario_section(dm: D.DiseaseModel, d: D.Disease, root: Path, sc: dict, args) -> list[str]:
+def scenario_section(dm: D.DiseaseModel, d: D.Disease, root: Path, sc: dict, args,
+                     tally: dict | None = None) -> list[str]:
     groups = {}
     for side in ("with", "without"):
         g, found = ensemble.walk(root, float(sc["age_years"]), sc[side], args.people, args.seed,
-                                 cache_dir=args.cache, model=dm.model)
+                                 cache_dir=args.cache, model=dm.model, solver=args.solver, jacobian=args.jacobian)
         if g is None:
             return [f"## {sc['title']}", "", "走不了：", render(found)]
         groups[side] = g
+        if tally is not None:
+            rounding.merge(tally, g.snapped_total())
     out = [f"## {sc['title']}", "", f"出处：{sc.get('source', '—')}；就诊年龄 {sc['age_years']} 岁；"
            f"每团 {args.people} 人，随机种子 {args.seed}。", ""]
     people = {side: people_of(dm, groups[side], sc[side]) for side in groups}
@@ -121,7 +132,8 @@ def scenario_section(dm: D.DiseaseModel, d: D.Disease, root: Path, sc: dict, arg
     out += table(["", "报告的背景", "走到就诊的人", "中位数", "范围"], rows) + [""]
     out += ["### 不治疗的自然病程（带这些背景的一团；起病在就诊那一刻）", ""]
     for q in args.quantiles:
-        out += course_section(dm, d, people["with"], groups["with"].atol, q, args.hours)
+        out += course_section(dm, d, people["with"], groups["with"].atol, q, args.hours, args.solver, args.jacobian,
+                              tally)
     return out
 
 
@@ -140,13 +152,16 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--quantiles", type=numbers, default=[0.1, 0.5, 0.9])
     ap.add_argument("--hours", type=numbers, default=[0.0, 6.0, 24.0, 72.0, 168.0])
     ap.add_argument("--cache", type=Path, default=None)
+    ap.add_argument("--solver", choices=("gmres", "lu"), default=integrate.SOLVER)
+    ap.add_argument("--jacobian", choices=("analytic", "difference"), default=integrate.JACOBIAN)
     args = ap.parse_args(argv)
     args.hours = sorted(set(args.hours))
     dm = D.load(args.model_root)
     d = dm.diseases.get(args.disease)
     head = [f"# 病：{args.disease}" + (f"（{d.name_ja} / {d.name_en}；{d.place.text()}）" if d else ""), "",
             f"每团 {args.people} 人，随机种子 {args.seed}；强度分位点 {', '.join(f'{q:g}' for q in args.quantiles)}；"
-            f"病程列起病后 {', '.join(f'{h:g}' for h in args.hours)} 小时。", ""]
+            f"病程列起病后 {', '.join(f'{h:g}' for h in args.hours)} 小时。",
+            f"解法 {args.solver}，Jacobian {args.jacobian}。", ""]
     if dm.problems or d is None or d.has_blocks:
         why = render(dm.problems) if dm.problems else (f"没有病 {args.disease}\n" if d is None else "这个病写了 neural_blocks，这一批不走\n")
         args.out.write_bytes(("\n".join(head + ["没有走：", why])).encode("utf-8"))
@@ -156,10 +171,12 @@ def main(argv: list[str]) -> int:
              + (f", df {d.intensity.df:g}" if d.intensity.df is not None else "") + "）。", "",
              "加治疗后的病程：等治疗那一批并进来（这一批不出）。", ""]
     scenarios = json.loads(args.scenarios.read_text(encoding="utf-8"))
-    body = []
+    body, tally = [], {}
+    label = {n: dm.model.loaded.schema.cells[n].name_ja or "" for n in dm.model.compiled.cells}
     for sc in scenarios:
-        body += scenario_section(dm, d, args.model_root, sc, args)
-        args.out.write_bytes(("\n".join(head + body) + "\n").encode("utf-8"))   # keep what is done so far
+        body += scenario_section(dm, d, args.model_root, sc, args, tally)
+        end = ["", *rounding.lines(tally, label)]
+        args.out.write_bytes(("\n".join(head + body + end) + "\n").encode("utf-8"))   # keep what is done so far
     print(f"{len(scenarios)} 组背景 → {args.out}")
     return 0
 

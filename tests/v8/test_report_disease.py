@@ -49,6 +49,8 @@ class Report(unittest.TestCase):
         self.assertIn("### 强度 ξ = 0（分位点 0.5）", text)
         self.assertIn("\ntoy.load | セル | u | 0 | 2 | 1.098\n", text)
         self.assertIn("加治疗后的病程", text)
+        self.assertIn("解法 gmres，Jacobian analytic。", text)
+        self.assertIn("舍入贴边（", text)
 
     def test_refuses_an_unknown_disease_or_a_model_with_problems(self):
         m = model()

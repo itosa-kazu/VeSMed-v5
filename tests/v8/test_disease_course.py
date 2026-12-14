@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import unittest
+import unittest.mock
 
 import numpy as np
 
@@ -103,6 +104,21 @@ class Onsets(unittest.TestCase):
         want = [0.0, 0.0, 2 * math.exp(xi) * math.exp(-0.5), 2 * math.exp(xi) * math.exp(-2.5)]
         np.testing.assert_allclose(col(r, "toy.load"), want, rtol=1e-8, atol=1e-12)   # at 5.0: just before the onset
         np.testing.assert_allclose(col(r, "toy.ramp"), [2.0, 2.05, 2.1, 2.3], rtol=1e-10)   # the model's own flux runs on
+
+    def test_the_walk_takes_the_group_default_solver_and_notes_rounding(self):
+        seen, real = [], integrate.run
+
+        def spy(*a, **kw):
+            seen.append((kw["solver"], kw["jacobian"]))
+            return real(*a, **kw)
+
+        y, p = start()
+        with unittest.mock.patch.object(integrate, "run", spy):
+            r = D.walk(DM, y, p, 0.0, 10.0, [D.Onset("toy_a", 5.0, 0.3)], NONE, **TIGHT)
+            D.walk(DM, y, p, 0.0, 10.0, [D.Onset("toy_a", 5.0, 0.3)], NONE, solver="lu", jacobian="difference",
+                   **TIGHT)
+        self.assertEqual(seen, [(integrate.SOLVER, integrate.JACOBIAN)] * 2 + [("lu", "difference")] * 2)
+        self.assertEqual(r.snapped, {})   # nothing outside its range here: an empty tally
 
     def test_onset_at_the_start_shows_after(self):
         r = walk([D.Onset("toy_a", 0.0, -0.2)], 1.0, [0.0])

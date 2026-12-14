@@ -6,13 +6,15 @@ of each level's probability.  Observations that cannot be computed for someone a
 program says it (``likelihood.predict``).  Names and units are the file's (日本語名 / English / observation_id).
 
     python -m v8.report_observe <model dir> --age A --out F [--people 64 --seed 0 --background F.json --at-start
-        --cache DIR --tag T]
+        --cache DIR --tag T --solver gmres|lu --jacobian analytic|difference]
 
 ``--at-start``: no walk; the group at the reference age (population start, background drawn for presentation age
 A, baseline shifts applied).  Without it the group is walked to age A (``ensemble.walk``) and the table is at the
 end of the walk for everyone who did not stop.  ``--background``: a JSON file of reported background items as
 ``background.draw`` takes them (default: everything from the prior).  People count and seed are display choices
-printed in the head; the program holds no age or background of its own.
+printed in the head; the program holds no age or background of its own.  The walk uses the group's default
+solver and Jacobian (``integrate.SOLVER`` / ``integrate.JACOBIAN``) unless chosen; the head names them and the end
+of the table lists the rounding placements of the walk (``rounding.lines``, "0 次" when none or no walk).
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import background, ensemble, integrate, likelihood as lk, observe
+from . import background, ensemble, integrate, likelihood as lk, observe, rounding
 from .background_schema import Model, load
 from .population import draw as draw_people
 from .problems import render
@@ -45,7 +47,7 @@ def spread(values: list[float]) -> tuple[str, str]:
 def states_at_start(m: Model, age: float, reported: dict, n: int, seed: int):
     """[(person, State or the problems that stop it)] at the reference age."""
     ref = float(sorted({a for a, _ in m.loaded.schema.reference_ages})[0])
-    w = ensemble.Walker(m, ref, age, reported, n, seed, "lu", integrate.RTOL)   # no walk: solver settings unused
+    w = ensemble.Walker(m, ref, age, reported, n, seed)   # no walk: solver settings unused
     people = draw_people(m.loaded.schema, n, seed)
     out = []
     for k in range(n):
@@ -67,11 +69,15 @@ def inputs_vector(c, sch, t: float) -> np.ndarray:
     return out
 
 
-def states_at_age(m: Model, root: Path, age: float, reported: dict, n: int, seed: int, cache: Path | None):
-    """[(person, State or the problems that stopped the walk)] at the end of the walk to ``age``."""
-    g, found = ensemble.walk(root, age, reported, n, seed, cache_dir=cache, model=m)
+def states_at_age(m: Model, root: Path, age: float, reported: dict, n: int, seed: int, cache: Path | None,
+                  solver: str = integrate.SOLVER, jacobian: str = integrate.JACOBIAN, tally: dict | None = None):
+    """[(person, State or the problems that stopped the walk)] at the end of the walk to ``age``; the walk's
+    rounding placements are merged into ``tally`` when given."""
+    g, found = ensemble.walk(root, age, reported, n, seed, cache_dir=cache, model=m, solver=solver, jacobian=jacobian)
     if g is None:
         raise SystemExit(render(found))
+    if tally is not None:
+        rounding.merge(tally, g.snapped_total())
     out = []
     for k in range(n):
         if k in g.stopped:
@@ -106,7 +112,7 @@ def rows_for(obs: list[observe.Observation], states) -> tuple[list[list[str]], d
     return rows, bad
 
 
-def report(m: Model, os_: observe.ObservationSchema, states, head: list[str]) -> str:
+def report(m: Model, os_: observe.ObservationSchema, states, head: list[str], tally: dict | None = None) -> str:
     obs = os_.items()
     stopped = [(k, st) for k, st in states if not isinstance(st, lk.State)]
     rows, bad = rows_for(obs, states)
@@ -126,6 +132,8 @@ def report(m: Model, os_: observe.ObservationSchema, states, head: list[str]) ->
         out += [f"  第 {k} 个: {'; '.join(texts)}" for k, texts in stopped]
     if os_.problems:
         out += ["", "读核问题（这些项没读通）：", "", render(os_.problems).rstrip("\n")]
+    label = {n: m.loaded.schema.cells[n].name_ja or "" for n in m.compiled.cells}
+    out += ["", *rounding.lines(tally or {}, label)]
     return "\n".join(out) + "\n"
 
 
@@ -140,6 +148,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--at-start", action="store_true", help="不往前走，在参考年龄起点那一团上出表")
     ap.add_argument("--cache", type=Path, default=None)
     ap.add_argument("--tag", default=None)
+    ap.add_argument("--solver", choices=("gmres", "lu"), default=integrate.SOLVER)
+    ap.add_argument("--jacobian", choices=("analytic", "difference"), default=integrate.JACOBIAN)
     args = ap.parse_args(argv)
     m = load(args.model_root)
     os_ = observe.check_observations(m.loaded.tree, m.loaded.schema, m.loaded.fluxes)
@@ -147,15 +157,19 @@ def main(argv: list[str]) -> int:
     where = "参考年龄起点（不往前走）" if args.at_start else f"走到就诊年龄 {args.age:g} 岁的末态"
     head = [f"体检表（{args.tag or args.model_root.name}）：{where}", "",
             f"人数 {args.people}，种子 {args.seed}，就诊年龄 {args.age:g} 岁，背景："
-            + (json.dumps(reported, ensure_ascii=False, sort_keys=True) if reported else "全按先验抽") + "。", ""]
+            + (json.dumps(reported, ensure_ascii=False, sort_keys=True) if reported else "全按先验抽") + "。",
+            f"解法 {args.solver}，Jacobian {args.jacobian}" + ("（--at-start 不往前走，没有用上）。" if args.at_start else "。"),
+            ""]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     if m.compiled is None:
         args.out.write_bytes("\n".join(head + ["模型有读核问题，没有算：", render(m.problems)]).encode("utf-8"))
         print(f"{len(m.problems)} 条读核问题，没有算 → {args.out}")
         return 1
+    tally: dict = {}
     states = (states_at_start(m, args.age, reported, args.people, args.seed) if args.at_start
-              else states_at_age(m, args.model_root, args.age, reported, args.people, args.seed, args.cache))
-    args.out.write_bytes(report(m, os_, states, head).encode("utf-8"))
+              else states_at_age(m, args.model_root, args.age, reported, args.people, args.seed, args.cache,
+                                 args.solver, args.jacobian, tally))
+    args.out.write_bytes(report(m, os_, states, head, tally).encode("utf-8"))
     print(f"{args.people} 人，{len(os_.items())} 项检查 → {args.out}")
     return 0
 

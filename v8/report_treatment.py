@@ -3,7 +3,7 @@
     python -m v8.report_treatment <model dir> --readcheck --out <file> [--tag t5c]
     python -m v8.report_treatment <model dir> --treatment <id> [--dose D] [--for-hours F] --hours H --out <file>
         (--at-start | --age A) [--with <reported background JSON>] [--times 0,1,2,...]
-        [--people 8] [--seed 0] [--solver gmres] [--jacobian analytic] [--cache <dir>]
+        [--people 8] [--seed 0] [--solver gmres|lu] [--jacobian analytic|difference] [--cache <dir>]
 
 治疗曲线: one treatment, given alone from t = 0 (presentation) at dose D (default:
 the standard dose) for F hours (default: still on; a pulse_and_hold treatment is
@@ -17,6 +17,10 @@ are the reference-age group (population start, background drawn at that age,
 baseline shifts, the events falling there), no walk of decades; ``--age A``: the
 group walked to age A first (``ensemble.walk``).  Check curves (observations)
 come with the observation batch: ``observe`` is the hook, nothing is printed now.
+Every walk (to the age, and both curve walks) uses the group's default solver
+and Jacobian (``integrate.SOLVER`` / ``integrate.JACOBIAN``) unless chosen; the
+head names them and the end lists the rounding placements of all walks
+(``rounding.lines``, "0 次" when none).
 
 读核结果（治疗）: every problem in the files under ``treatments/`` and in their
 ``treatments`` sections, one line each (file:line: where: what); the warnings
@@ -40,7 +44,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import background, domain_warn, ensemble, integrate, treatment
+from . import background, domain_warn, ensemble, integrate, rounding, treatment
 from .background_schema import Model, load
 from .flux_schema import TREATMENT_DIR, Flux
 from .population import draw as draw_people
@@ -152,6 +156,7 @@ class Start:
     schedules: dict[int, background.Schedule]
     stopped: dict[int, list[str]] = field(default_factory=dict)
     seconds: float = 0.0
+    snapped: dict = field(default_factory=dict)   # rounding placements of the walk to the age (``rounding``)
 
 
 @dataclass
@@ -163,13 +168,14 @@ class Curves:
     stats: dict[str, int]
     seconds: float
     atol: np.ndarray | None = None          # the solver's absolute tolerance per cell (stored units)
+    snapped: dict = field(default_factory=dict)   # rounding placements of both walks (``rounding``)
 
 
 def start_at_reference(m: Model, reported: dict, n: int, seed: int) -> Start:
     """The reference-age group: population start, background (drawn at that age), baseline shifts, its events."""
     clock = time.perf_counter()
     ref = reference_age(m)
-    w = ensemble.Walker(m, ref, ref, reported, n, seed, "lu", integrate.RTOL)
+    w = ensemble.Walker(m, ref, ref, reported, n, seed)   # no walk: solver settings unused
     people = draw_people(m.loaded.schema, n, seed)
     out = Start(ref, {}, {}, {})
     for k in range(n):
@@ -184,15 +190,16 @@ def start_at_reference(m: Model, reported: dict, n: int, seed: int) -> Start:
     return out
 
 
-def start_at_age(m: Model, root: Path, age: float, reported: dict, n: int, seed: int, solver: str,
-                 cache: Path | None, jacobian: str = "difference") -> tuple[Start | None, list[Problem]]:
+def start_at_age(m: Model, root: Path, age: float, reported: dict, n: int, seed: int,
+                 solver: str = integrate.SOLVER, cache: Path | None = None,
+                 jacobian: str = integrate.JACOBIAN) -> tuple[Start | None, list[Problem]]:
     """The group walked from the reference age to ``age`` (ensemble.walk); each person's timetable recomputed."""
     g, found = ensemble.walk(root, age, reported, n, seed, cache_dir=cache, solver=solver, model=m, jacobian=jacobian)
     if g is None:
         return None, found
-    w = ensemble.Walker(m, g.ref_age, age, reported, n, seed, solver, integrate.RTOL)
+    w = ensemble.Walker(m, g.ref_age, age, reported, n, seed, solver, integrate.RTOL, jacobian)
     people = draw_people(m.loaded.schema, n, seed)
-    out = Start(age, {}, {}, {}, dict(g.stopped), g.seconds)
+    out = Start(age, {}, {}, {}, dict(g.stopped), g.seconds, g.snapped_total())
     for k in range(n):
         if k in g.stopped:
             continue
@@ -215,7 +222,8 @@ def physical(c, y: np.ndarray) -> np.ndarray:
 
 
 def walk_curves(m: Model, start: Start, plan: treatment.Plan, hours: float, times: tuple[float, ...],
-                solver: str, jacobian: str, rtol: float) -> Curves:
+                solver: str = integrate.SOLVER, jacobian: str = integrate.JACOBIAN,
+                rtol: float = integrate.RTOL) -> Curves:
     """Each person H hours with the plan and H hours without it (case hours, presentation = 0)."""
     c = m.compiled
     clock = time.perf_counter()
@@ -232,6 +240,7 @@ def walk_curves(m: Model, start: Start, plan: treatment.Plan, hours: float, time
                               jacobian=jacobian)
             for name, v in r.stats.items():
                 out.stats[name] = out.stats.get(name, 0) + v
+            rounding.merge(out.snapped, r.snapped)
             if r.stopped:
                 side = "给药" if p is plan else "不给药"
                 out.stopped.setdefault(k, []).extend(f"第 {k} 个人（{side}，走到 t = {r.t_end:.6g} h）: {q.text()}"
@@ -298,8 +307,11 @@ def curve_report(m: Model, args, t: Treatment, plan: treatment.Plan, start: Star
             "中位数，最后两列是最后时刻给药的范围和不给药的中位数。", ""]
     if cv.stopped:
         head += ["停下的人："] + [f"    {line}" for k in sorted(cv.stopped) for line in cv.stopped[k]] + [""]
+    label = {n: cells[n].name_ja or "" for n in c.cells}
+    snapped = rounding.merge(rounding.merge({}, start.snapped), cv.snapped)
+    end = ["", *rounding.lines(snapped, label)]
     if not cv.treated:
-        return "\n".join(head + ["没有人走完，没有曲线可印。"]) + "\n"
+        return "\n".join(head + ["没有人走完，没有曲线可印。"] + end) + "\n"
     idx = moved(m, cv, args.rtol)
     ks = sorted(cv.treated)
     per_time = [median([cv.treated[k][j] for k in ks]) for j in range(len(times))]
@@ -323,7 +335,7 @@ def curve_report(m: Model, args, t: Treatment, plan: treatment.Plan, start: Star
         body += table(["名字", "日本語", "单位"] + [f"{x:g} h" for x in times] + ["最后·范围", "不给药·最后", "差/容差"],
                       rows) + [""]
     tail = ["检查的曲线：等检查那一批（observe）并进来再印。"] if observe is None else observe(m, cv, times)
-    return "\n".join(head + body + tail) + "\n"
+    return "\n".join(head + body + tail + end) + "\n"
 
 
 def main(argv: list[str]) -> int:
@@ -343,8 +355,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--times", default=None)
     ap.add_argument("--people", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--solver", default="gmres", choices=("lu", "gmres"))
-    ap.add_argument("--jacobian", default="analytic", choices=("analytic", "difference"))
+    ap.add_argument("--solver", default=integrate.SOLVER, choices=("lu", "gmres"))
+    ap.add_argument("--jacobian", default=integrate.JACOBIAN, choices=("analytic", "difference"))
     ap.add_argument("--rtol", type=float, default=integrate.RTOL)
     ap.add_argument("--cache", type=Path, default=None)
     args = ap.parse_args(argv)
