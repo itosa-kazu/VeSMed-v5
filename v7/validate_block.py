@@ -236,7 +236,9 @@ def run_four_health_tables(
     # ------------------------------------------------------------------
     # 表 2：治疗对照表（固定中重度 sev=1.2，发病 48h 后 Day 0 入院，Day 1 (t=24h) 给药）
     # ------------------------------------------------------------------
-    primary_db = diseases_to_check[0]
+    # 表 2/3 的探针卡：第五步及以前按名字排第一的是 acute_cholangitis；第六步之二起名单变长、排第一的换成别的卡，
+    # 为了和以前的报告可比，有这张卡就固定用它（只报告的条目，不当关卡）。
+    primary_db = next((d for d in diseases_to_check if d.disease_id == "acute_cholangitis"), diseases_to_check[0])
     t_h_tx = np.arange(-48.0, 14.0 * 24.0 + 1e-6, system.manual.dt_h, dtype=np.float64)
     tx_scenarios: list[tuple[str, str, tuple[TreatmentEvent, ...]]] = [
         ("no_tx", "無治療 / No treatment", ()),

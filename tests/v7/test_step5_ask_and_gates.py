@@ -65,7 +65,9 @@ class TestCardOnsetGrid(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         shutil.copytree(DEFAULT_BLOCKS_DIR, self.tmp / "blocks")
         self.bd = self.tmp / "blocks"
-        self.card = sorted((self.bd / "diseases").glob("*.json"))[0]
+        # 第六步之二：按名字排第一的卡换成了 acute_aortic_dissection（只给体温的病人对它不起作用）；固定用以前那张 acute_cholangitis
+        ch = self.bd / "diseases" / "acute_cholangitis.json"
+        self.card = ch if ch.exists() else sorted((self.bd / "diseases").glob("*.json"))[0]
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)

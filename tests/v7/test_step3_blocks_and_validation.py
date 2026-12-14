@@ -165,7 +165,13 @@ class TestStep3FilledBlocks(unittest.TestCase):
     # 第五步：合成互认、删父组拒答的门槛也是带医学含义的旧期望，改成只报告（门槛原样在 v7/medical_expectations.py 的
     # selfcheck_* 三行里，照旧算、写进报告）；这里只断言自检跑得完、报告结构齐全。原来的 expectedFailure 标记随之摘掉。
     def test_synthetic_selfcheck_runs_report_only(self) -> None:
-        rep = run_synthetic_selfcheck(self.system, self.vocab)
+        # 第六步之二：66 张卡时整副合成互认一趟要一个半小时以上；这条只查「跑得完、结构齐」，
+        # 所以用同一套共用块 + 4 张卡的小名单走同一条代码路。整副的数照旧由 medical_expectations / selfcheck_v7 只报告地跑。
+        import dataclasses
+        keep = [d for d in ("bacterial_pneumonia", "legionella_pneumonia", "acute_cholangitis", "pulmonary_embolism")
+                if d in self.system.disease_blocks]
+        sub = dataclasses.replace(self.system, disease_blocks={d: self.system.disease_blocks[d] for d in keep})
+        rep = run_synthetic_selfcheck(sub, self.vocab)
         s = rep["summary"]
         for k in ("n_synthetic_cases", "full_deck_leaf_top1", "leave_leaf_out_rejected", "leave_leaf_out_false_coronation",
                   "leave_parent_out_rejected", "leave_parent_out_false_coronation", "all_in_deck_top1_pass",

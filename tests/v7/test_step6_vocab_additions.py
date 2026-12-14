@@ -68,6 +68,7 @@ class TestStep6VocabAdditions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td) / "blocks"
             _copy_blocks(d)
+            (d / VOCAB_ADDITIONS_NAME).unlink(missing_ok=True)  # 第六步之二起真块里有这个文件；先测「没有」时
             m0 = refresh_v7_blocks_manifest(d)
             self.assertNotIn("vocab_additions", m0["shared_blocks"])
             (d / VOCAB_ADDITIONS_NAME).write_text(json.dumps(GOOD, ensure_ascii=False), encoding="utf-8")
