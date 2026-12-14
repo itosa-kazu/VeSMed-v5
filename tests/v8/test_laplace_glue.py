@@ -132,6 +132,18 @@ class Glue(unittest.TestCase):
         from_h = laplace.walk(C, y0, none, present, 0.0, times[2:], hyp, **tight)(np.array([3.0, 0.3]))
         np.testing.assert_array_equal(late.ys[2:], from_h.ys)
 
+    def test_a_one_sample_trajectory_is_read_as_held(self):
+        """t6d 6.2: everything before presentation held (t_traj_start = 0 h) leaves the pre-onset trajectory one row;
+        the onset prior reads that row (no 0 / 0 between two samples), slope 0."""
+        import warnings
+        y0, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
+        hz = D.Hazard(DM.diseases["toy_a"], C.cells)
+        tr = D.Trajectory(np.array([0.0]), np.array([y0]), np.array([present]), [{"bg.q": 2.0}])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            got = G.onset_time_prior(hz, tr)(-30.0)
+        self.assertEqual(got, (hz.log_rate(np.nan_to_num(y0), present, {"bg.q": 2.0})[0] - math.log(8766.0), 0.0, 0.0))
+
     def test_toy_disease_and_checks_give_a_finite_evidence(self):
         c, d = C, DM.diseases["toy_a"]
         y0, present, found = absent.initial_state(c, {"a.x": 1.5, "a.y": 0.8})
