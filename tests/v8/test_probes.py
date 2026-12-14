@@ -183,6 +183,8 @@ class Report(unittest.TestCase):
         self.assertIn("### model/mechanisms/00_d.yaml", text)
         seed_section = text.split("## seed_b")[1].split("## add_x")[0]
         self.assertNotIn("a.x |", seed_section)                       # show: only a.s and d.v
+        self.assertIn("舍入贴边", text.split("## seed_b")[0])                # the drift table ends with the tally
+        self.assertIn("舍入贴边", seed_section)                              # and so does every probe table
         self.assertIn("到 4 h 回到起点值", text)
 
 

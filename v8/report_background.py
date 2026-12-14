@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ensemble, integrate
+from . import ensemble, integrate, rounding
 from .background_schema import Model, load
 from .problems import render
 from .report_schema import table
@@ -51,7 +51,7 @@ def summary(g: ensemble.Group, c) -> list[tuple[float, float, float, int]]:
     return out
 
 
-def scenario_section(m: Model, root: Path, sc: dict, args) -> list[str]:
+def scenario_section(m: Model, root: Path, sc: dict, args, tallies: list | None = None) -> list[str]:
     c = m.compiled
     groups = {}
     for side in ("with", "without"):
@@ -60,6 +60,8 @@ def scenario_section(m: Model, root: Path, sc: dict, args) -> list[str]:
         if g is None:
             return [f"## {sc['title']}", "", "走不了：", render(found)]
         groups[side] = g
+        if tallies is not None:
+            tallies.append((f"{sc['title']} / {'带' if side == 'with' else '对照'}", g.snapped_total()))
         print(f"{sc['title']} / {side}: {g.seconds:.1f} 秒，停下 {len(g.stopped)} 人", flush=True)
     out = [f"## {sc['title']}", "", f"出处：{sc.get('source', '—')}；就诊年龄 {sc['age_years']} 岁；"
            f"每团 {args.people} 人，随机种子 {args.seed}。", ""]
@@ -78,6 +80,17 @@ def scenario_section(m: Model, root: Path, sc: dict, args) -> list[str]:
         rows.append([name, cell.name_ja or "", cell.unit or "", fmt(a[i][0]), f"{fmt(a[i][1])} – {fmt(a[i][2])}",
                      fmt(b[i][0]), f"{fmt(b[i][1])} – {fmt(b[i][2])}"])
     return out + [""] + table(["名字", "日本語", "单位", "带：中位数", "带：范围", "对照：中位数", "对照：范围"], rows) + [""]
+
+
+def rounding_section(m: Model, tallies: list) -> list[str]:
+    """Every group's rounding tally, then all groups together."""
+    label = {n: m.loaded.schema.cells[n].name_ja or "" for n in m.compiled.cells}
+    out = ["## 舍入贴边", ""]
+    total: dict = {}
+    for name, tally in tallies:
+        out.append(f"- {name}：{rounding.total(tally)} 次")
+        rounding.merge(total, tally)
+    return out + ["", "所有团合起来：", *rounding.lines(total, label), ""]
 
 
 def main(argv: list[str]) -> int:
@@ -103,10 +116,11 @@ def main(argv: list[str]) -> int:
         head += [f"这份模型有 {len(m.problems)} 条读核问题；照 --despite-problems 照走，问题所在的段（整个 events 条目、"
                  "整条 baseline_shift 或背景输入）没有执行：", "", render(m.problems)]
     scenarios = json.loads(args.scenarios.read_text(encoding="utf-8"))
-    body = []
+    body: list[str] = []
+    tallies: list = []
     for sc in scenarios:
-        body += scenario_section(m, args.model_root, sc, args)
-        args.out.write_bytes(("\n".join(head + body) + "\n").encode("utf-8"))   # keep what is done so far
+        body += scenario_section(m, args.model_root, sc, args, tallies)
+        args.out.write_bytes(("\n".join(head + body + rounding_section(m, tallies)) + "\n").encode("utf-8"))
     print(f"{len(scenarios)} 组背景 → {args.out}")
     return 0
 

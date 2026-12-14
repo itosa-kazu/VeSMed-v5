@@ -32,7 +32,7 @@ from typing import Mapping
 
 import numpy as np
 
-from . import integrate
+from . import integrate, rounding
 from .flux_compile import Compiled
 from .integrate import Change
 from .names import Place, closest
@@ -74,6 +74,7 @@ class Walked:
     present: np.ndarray
     derived: np.ndarray                # (len(t), number of derived quantities)
     stopped: list[Problem] = field(default_factory=list)
+    snapped: dict = field(default_factory=dict)   # rounding tally (``rounding``)
 
 
 # ------------------------------------------------------------------ reading ---
@@ -261,11 +262,13 @@ def walk(c: Compiled, y0: np.ndarray, present0: np.ndarray, inputs0: Mapping, pr
             changes += (Change(push.stop_h, inputs={push.var: _inputs_at({push.var: before}, push.stop_h)[push.var]}),)
     if push is None or push.op in ("seed_log", "set_input"):
         r = integrate.run(c, y0, present0, 0.0, probe.duration_h, inputs0=inputs0, changes=changes, t_out=times, **solver)
-        return Walked(r.t, r.y, r.present, derived_values(c, r.t, r.y, r.present, inputs0, changes), list(r.stopped))
+        return Walked(r.t, r.y, r.present, derived_values(c, r.t, r.y, r.present, inputs0, changes), list(r.stopped),
+                      r.snapped)
     # add / subtract (§7.2): walk to at_h, move the cell, walk on
     a = integrate.run(c, y0, present0, 0.0, push.at_h, inputs0=inputs0, t_out=[t for t in times if t <= push.at_h], **solver)
     if a.stopped:
-        return Walked(a.t, a.y, a.present, derived_values(c, a.t, a.y, a.present, inputs0), list(a.stopped))
+        return Walked(a.t, a.y, a.present, derived_values(c, a.t, a.y, a.present, inputs0), list(a.stopped),
+                      a.snapped)
     i = c.index()[push.var]
     y1 = np.where(a.present_end, a.y_end, 0.0)
     y1[i] += push.value if push.op == "add" else -push.value
@@ -273,7 +276,8 @@ def walk(c: Compiled, y0: np.ndarray, present0: np.ndarray, inputs0: Mapping, pr
         place = c.cell_places[i]
         return Walked(a.t, a.y, a.present, derived_values(c, a.t, a.y, a.present, inputs0),
                       [Problem(place.file, place.line, push.var,
-                               f"t = {push.at_h:g} h: {push.op} {push.value:g} 后成了 {y1[i]:.6g}，出了这一格的定义域；程序不夹断")])
+                               f"t = {push.at_h:g} h: {push.op} {push.value:g} 后成了 {y1[i]:.6g}，出了这一格的定义域；程序不夹断")],
+                      a.snapped)
     later = _inputs_at(inputs0, push.at_h)
     b = integrate.run(c, y1, a.present_end, push.at_h, probe.duration_h, inputs0=later,
                       t_out=[t for t in times if t > push.at_h], **solver)
@@ -282,7 +286,7 @@ def walk(c: Compiled, y0: np.ndarray, present0: np.ndarray, inputs0: Mapping, pr
     present = np.vstack([a.present, b.present])
     derived = np.vstack([derived_values(c, a.t, a.y, a.present, inputs0),
                          derived_values(c, b.t, b.y, b.present, inputs0)])
-    return Walked(t, y, present, derived, list(b.stopped))
+    return Walked(t, y, present, derived, list(b.stopped), rounding.merge({k: list(v) for k, v in a.snapped.items()}, b.snapped))
 
 
 def drift(c: Compiled, y0: np.ndarray, present0: np.ndarray, inputs0: Mapping, days: float, **solver) -> Walked:

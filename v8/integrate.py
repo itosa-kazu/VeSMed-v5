@@ -9,8 +9,10 @@
   model); ``run`` itself keeps LU + difference as its own default.
 - Breakpoints: at every ``Change`` the solver is restarted (new input values,
   seeded cells); no step crosses a change.
-- After every accepted step the state is checked (``guard``).  A violation
-  rejects the step: the solver restarts from the last accepted state with half
+- After every step the solver accepts, a cell outside its physical range by
+  no more than its absolute tolerance is put back on the bound and counted
+  (``rounding``; the same at every breakpoint); then the state is checked
+  (``guard``).  A violation rejects the step: the solver restarts from the last accepted state with half
   that step.  When the step cannot be halved any more the run stops and reports,
   by name, the cell or flux, the time and the fluxes pushing it.  Nothing is
   clipped, changed or capped.
@@ -34,7 +36,7 @@ from scipy.integrate import BDF
 from scipy.optimize import brentq
 from scipy.sparse.linalg import LinearOperator, gmres
 
-from . import absent, guard
+from . import absent, guard, rounding
 from .fdjac import GroupedDifference
 from .jacobian import AnalyticJacobian
 from .flux_compile import Compiled
@@ -71,6 +73,7 @@ class Result:
     stopped: list[Problem]         # empty = ran to the end
     switches: list[tuple[float, str, str]]   # (t, cell, "seeded" | "absent" | "activated")
     stats: dict[str, int]
+    snapped: dict = field(default_factory=dict)   # rounding tally: cell -> [times, largest distance, atol]
 
 
 def min_step(t: float) -> float:
@@ -120,6 +123,8 @@ class Run:
         if solver not in ("lu", "gmres"):
             raise ValueError(f"solver must be 'lu' or 'gmres', not {solver!r}")
         self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
+        self.atol_cell = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,)).astype(float)
+        self.snapped: dict = {}
         self.rhs = Rhs(c)
         if jacobian == "analytic":   # closed-form Jacobian (jacobian.py)
             self.jac = AnalyticJacobian(c, self.rhs)
@@ -168,13 +173,16 @@ class Run:
                 message, failed = f"{type(exc).__name__}: {exc}", True
                 self.stats["step_errors"] += 1
             if not failed:
+                placed = self.settle(s)
                 found = guard.check(self.c, self.rhs.evaluate(s.t, s.y), s.y, self.rhs.present)
                 if not found:
+                    rounding.note(self.snapped, self.c, placed, self.atol_cell)
                     s = self.accept(s, t_prev, y_prev, t_b, outs)
                     continue
                 self.stats["rejected"] += 1
                 h_try = s.t - t_prev
                 if not self.overshoot(s.t, s.y):
+                    rounding.note(self.snapped, self.c, placed, self.atol_cell)
                     self.keep(s)
                     return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
             self.keep(s)
@@ -185,13 +193,20 @@ class Run:
                 return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
             return t_prev, y_prev, self.explain(t_prev, y_prev, h_try, message)
 
+    def settle(self, s) -> list[tuple[int, float]]:
+        """Rounding-level crossings in the step just taken, put back on the bound in the solver's own state.
+
+        scipy's BDF keeps the current value twice: ``y`` and the first row of its
+        difference array ``D`` (the next step predicts from ``D``); both are set.
+        """
+        placed = rounding.settle(self.c, s.y, self.rhs.present, self.atol_cell)
+        for i, _ in placed:
+            s.D[0, i] = s.y[i]
+        return placed
+
     def out_of_range(self, y: np.ndarray) -> list[tuple[int, float, int]]:
         """(cell, the bound it is past, outward sign) for every present linear cell outside its domain."""
-        c, p = self.c, self.rhs.present
-        lin = p & (c.scale == 0)
-        out = [(i, 0.0, -1) for i in np.flatnonzero(lin & (c.domain >= 1) & (y < 0)).tolist()]
-        out += [(i, 1.0, +1) for i in np.flatnonzero(lin & (c.domain == 2) & (y > 1)).tolist()]
-        return sorted(out)
+        return rounding.outside(self.c, y, self.rhs.present)
 
     def overshoot(self, t: float, y: np.ndarray) -> bool:
         """True when some cell is past its bound only numerically: placed on the bound, its rate points back in.
@@ -354,6 +369,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
             break
         r.falling_below_now(t, y)
         r.activate_now(t, y)
+        rounding.note(r.snapped, c, rounding.settle(c, y, r.rhs.present, r.atol_cell), r.atol_cell)
         found = guard.check(c, r.rhs.evaluate(t, y), y, r.rhs.present)
         if found:   # already outside at a breakpoint: no step can help
             stopped += found
@@ -367,4 +383,4 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     n_out = len(r.out_t)
     return Result(np.array(r.out_t), np.array(r.out_y).reshape(n_out, c.n),
                   np.array(r.out_p, dtype=bool).reshape(n_out, c.n), float(t), np.where(r.rhs.present, y, np.nan),
-                  r.rhs.present.copy(), stopped, r.switches, dict(r.stats))
+                  r.rhs.present.copy(), stopped, r.switches, dict(r.stats), r.snapped)

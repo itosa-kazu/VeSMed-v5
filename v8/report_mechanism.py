@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import absent, domain_warn, integrate
+from . import absent, domain_warn, integrate, rounding
 from .flux_compile import Loaded, load
 from .population import draw
 from .probes import Probe, Walked, drift, read_probes, walk
@@ -157,7 +157,15 @@ def drift_report(loaded: Loaded, walks: list[tuple[str, Walked]], days: float, i
             out.append(f"{name} | {ja} | {unit} | {scale_name} | {cell_text(start[i])} | {cell_text(end[i])} | "
                        f"{cell_text(change[i])} | {cell_text(rel[i])}")
         out.append("")
-    return "\n".join(out) + "\n"
+    tally: dict = {}
+    for _, w in walks:
+        rounding.merge(tally, w.snapped)
+    return "\n".join(out + rounding.lines(tally, labels(loaded))) + "\n"
+
+
+def labels(loaded: Loaded) -> dict[str, str]:
+    """Cell name -> its 日本語 name, for the rounding section."""
+    return {n: loaded.schema.cells[n].name_ja or "" for n in loaded.compiled.cells}
 
 
 def probe_report(loaded: Loaded, probe: Probe, w: Walked, label: str, inputs: dict) -> str:
@@ -181,7 +189,7 @@ def probe_report(loaded: Loaded, probe: Probe, w: Walked, label: str, inputs: di
         for i in groups[file]:
             name, ja, unit, *_ = meta[i]
             out.append(f"{name} | {ja} | {unit} | " + " | ".join(cell_text(vals[k, i]) for k in range(len(w.t))))
-    return "\n".join(out) + "\n"
+    return "\n".join(out + ["", *rounding.lines(w.snapped, labels(loaded))]) + "\n"
 
 
 def person_starts(loaded: Loaded, people: int, seed: int):

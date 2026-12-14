@@ -31,6 +31,7 @@ class Report(unittest.TestCase):
         self.assertIn("不是结论", text)
         self.assertIn("## 女性、喫煙", text)
         self.assertIn("d.cap | ", text)
+        self.assertIn("## 舍入贴边", text)
         self.assertIn("走到就诊的 3 人", text)
 
     def test_problems_stop_it_unless_asked(self):

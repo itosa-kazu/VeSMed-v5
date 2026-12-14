@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import background, integrate
+from . import background, integrate, rounding
 from .background_schema import Model, load
 from .ensemble import Walker
 from .population import draw as draw_people
@@ -36,8 +36,11 @@ from .problems import Problem, render
 VARIES = (re.compile(r"^t = [^:]+ h: "), re.compile(r"，读到 [^（，]+"), re.compile(r" = [-+0-9.eE]+(?=，)"))
 
 
-def first_checks(w: Walker, people, k: int) -> list[Problem]:
-    """What stops person k at the reference age: in the preparation, at the events there, or in the first check."""
+def first_checks(w: Walker, people, k: int, tally: dict | None = None) -> list[Problem]:
+    """What stops person k at the reference age: in the preparation, at the events there, or in the first check.
+
+    Rounding-level placements at that first check (``rounding``) go into ``tally`` when one is given.
+    """
     (y, present, sch), _, found = w.prepare(people, k)
     if found:
         return found
@@ -47,6 +50,8 @@ def first_checks(w: Walker, people, k: int) -> list[Problem]:
             return found
     r = integrate.run(w.c, y, present, 0.0, 0.0, inputs0=sch.inputs_at(w.c, 0.0), changes=sch.changes(w.c, 0.0, 0.0),
                       solver=w.solver, jacobian=w.jacobian)
+    if tally is not None:
+        rounding.merge(tally, r.snapped)
     return r.stopped
 
 
@@ -63,14 +68,15 @@ def shown(key: tuple[str, int, str, str]) -> str:
     return f"{file}:{line}: {where}: {text}" if line else f"{file}: {where}: {text}"
 
 
-def check(m: Model, age: float, n: int, seed: int) -> dict[int, list[Problem]]:
+def check(m: Model, age: float, n: int, seed: int, tally: dict | None = None) -> dict[int, list[Problem]]:
     ref = float(sorted({a for a, _ in m.loaded.schema.reference_ages})[0])
     w = Walker(m, ref, age, {}, n, seed)
     people = draw_people(m.loaded.schema, n, seed)
-    return {k: found for k in range(n) if (found := first_checks(w, people, k))}
+    return {k: found for k in range(n) if (found := first_checks(w, people, k, tally))}
 
 
-def report(m: Model, age: float, n: int, seed: int, stopped: dict[int, list[Problem]], head: list[str]) -> str:
+def report(m: Model, age: float, n: int, seed: int, stopped: dict[int, list[Problem]], head: list[str],
+           tally: dict | None = None) -> str:
     ref = sorted({a for a, _ in m.loaded.schema.reference_ages})[0]
     by_place: dict[tuple, list[int]] = defaultdict(list)
     for k in sorted(stopped):
@@ -79,8 +85,9 @@ def report(m: Model, age: float, n: int, seed: int, stopped: dict[int, list[Prob
     out = head + [f"人数 {n}，种子 {seed}；就诊年龄 {age:g} 岁（没有报告的背景项全按先验在这个年龄上抽）；"
                   f"参考年龄 {ref:g} 岁（起点）。",
                   f"起点上过得去的 {n - len(stopped)} 人，停下的 {len(stopped)} 人。", ""]
+    tail = ["", *rounding.lines(tally or {}, {n: m.loaded.schema.cells[n].name_ja or "" for n in m.compiled.cells})]
     if not stopped:
-        return "\n".join(out + ["没有人在起点停下。"]) + "\n"
+        return "\n".join(out + ["没有人在起点停下。"] + tail) + "\n"
     out += ["按停下的地方合并（同一条通路、同一种毛病的人合成一行；后面是人数和编号，编号从 0 数）：", ""]
     for line in sorted(by_place, key=lambda s: (-len(by_place[s]), s)):
         people = by_place[line]
@@ -88,7 +95,7 @@ def report(m: Model, age: float, n: int, seed: int, stopped: dict[int, list[Prob
     out += ["", "逐人逐条（原话）：", ""]
     for k in sorted(stopped):
         out += [f"第 {k} 个人: {p.text()}" for p in stopped[k]]
-    return "\n".join(out) + "\n"
+    return "\n".join(out + tail) + "\n"
 
 
 def main(argv: list[str]) -> int:
@@ -111,8 +118,9 @@ def main(argv: list[str]) -> int:
             return 1
         m.compiled = m.loaded.compiled
         head += [f"这份模型有 {len(m.problems)} 条读核问题；照 --despite-problems 照算。", ""]
-    stopped = check(m, args.age, args.people, args.seed)
-    args.out.write_bytes(report(m, args.age, args.people, args.seed, stopped, head).encode("utf-8"))
+    tally: dict = {}
+    stopped = check(m, args.age, args.people, args.seed, tally)
+    args.out.write_bytes(report(m, args.age, args.people, args.seed, stopped, head, tally).encode("utf-8"))
     print(f"{args.people} 人，起点停下 {len(stopped)} 人 → {args.out}")
     return 0
 

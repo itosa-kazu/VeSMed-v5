@@ -45,6 +45,7 @@ class StartCheck(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("人数 64，种子 0", text)
         self.assertIn("没有人在起点停下。", text)
+        self.assertTrue(text.rstrip().endswith("：0 次。"), text[-200:])     # the rounding tally, even when empty
 
 
 if __name__ == "__main__":
