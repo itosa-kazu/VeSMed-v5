@@ -32,7 +32,6 @@ from . import absent, background, integrate, manifest
 from .background import Item, Schedule
 from .background_schema import Model, load
 from .flux_compile import Compiled
-from .flux_schema import CLOCK
 from .population import draw as draw_people
 from .problems import Problem
 
@@ -144,14 +143,14 @@ class Walker:
         y, present, first = absent.initial_state(c, dict(zip(people.cells, people.stored[k].tolist())))
         found = found + more + first
         if not found:
-            source = lambda name: self.ref if name == CLOCK else sch.value(name, 0.0)   # noqa: E731
-            found = background.apply_shifts(c, y, present, self.bg.shifts, source)
+            found = background.apply_shifts(c, y, present, self.bg.shifts, sch.at_reference)
         return (y, present, sch), items, found
 
     def walk_one(self, plan, atol: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[Problem]]:
-        """Pieces between event times; each event's actions at its time (6.3.2)."""
+        """Pieces between event times; each event's actions at its time (6.3.2).  The walk starts at the
+        reference age, or (presentation below it, t5c 6.2) at the start of the short window."""
         y, present, sch = plan[0].copy(), plan[1].copy(), plan[2]
-        t = 0.0
+        t = sch.t_start
         for t_j in sorted({j.t for j in sch.jumps} | {sch.t_end}):
             if t_j > t:
                 r = integrate.run(self.c, y, present, t, t_j, inputs0=sch.inputs_at(self.c, t),
