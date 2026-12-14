@@ -1,0 +1,645 @@
+"""Walk forward with forward sensitivities: a linearly implicit integrator written here (DESIGN §4, §6).
+
+Method: the Rosenbrock-W formula of Shampine & Reichelt (MATLAB ode23s).  With W = I - h d J,
+
+    W k1 = f(t, y) + h d T
+    W k2 = f(t + h/2, y + h/2 k1) - k1      (then k2 += k1)
+    y+   = y + h k2                          order 2 for ANY matrix in W (a W-method)
+    W k3 = f(t+h, y+) - e32 (k2 - f1) - 2 (k1 - f0) + h d T
+    err  = h/6 (k1 - 2 k2 + k3)              the step's error estimate (order 3)
+
+T = df/dt (only inputs with a slope depend on t).  No Newton iteration: every stage is one linear
+solve with the same W.  J is the analytic Jacobian (``jacobian.AnalyticJacobian``).
+
+Sensitivities S = dy/dp (n x m) obey S' = J(y) S + F_p(t, y).  The same formula is used on the
+pair (y, S) with W = blockdiag(I - h d J, ..., I - h d J): this drops the block d(J S)/dy, which
+a W-method allows (order 2 kept).  The state goes first; once its step is accepted the m columns
+of S take the same two stages with the same W ("每步对每个方向再解一次同一个线性方程").  The
+error control is on the state only.
+
+Columns of S: the starting directions (``S0``, n x d: y0 = centre + S0 v), then two per onset
+(its time t and its intensity ξ).  F_p comes from the onsets' inputs (an input an onset set to
+a + b (t - τ) has d/dτ = -b and d/dξ = da + db (t - τ); ∂f/∂input by a central difference on that
+input) plus whatever the caller gives in ``dfdp(t, y, present) -> (n, m)``.
+
+Jumps (one formula): at a time τ that may move with p, y+ = g(y-), G = dg/dy-:
+    S+ = G S- + (G f- - f+) dτ/dp,
+f- the right-hand side just before, f+ just after (new inputs, cells switched).
+- An onset at its own τ: dτ/dp is 1 in its t column, so that column becomes G f- - f+ (it was 0:
+  nothing before τ depends on τ); its ξ column gets the actions' dΔ/dξ.
+- A cell falling below its extinction_log (absent from then on): dτ/dp = -S_i / f_i; its row goes.
+- An absent log cell starting to be fed (activated at a fixed level, 约定 1.3): dτ/dp = -(d inflow/dp)
+  / (d inflow/dt), both by central differences along S and along f; its row is -f+_i dτ/dp.
+- Fixed-time changes (inputs, seeds) do not move with p: S+ = G S-.
+
+Bounds (DESIGN §3, batch 23n 乙): a present linear cell past its bound by no more than its own
+absolute tolerance is put on the bound (counted per cell in ``snaps``); past it by more, the step
+is rejected and retried smaller, and a crossing whose rate still points outward at the bound stops
+the walk by name.  Output times are landed on exactly (no interpolation); crossings of extinction,
+activation and bounds are found on the step's dense output.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Callable, Mapping
+
+import numpy as np
+import scipy.sparse as sp
+from scipy.optimize import brentq
+from scipy.sparse.linalg import splu
+
+from . import absent, guard
+from .background import Jump, apply_jump, delta
+from .background_schema import Action
+from .flux_compile import Compiled
+from .integrate import ATOL, GMRES_MAXITER, GMRES_RESTART, GMRES_RTOL, RTOL, Change, min_step, set_inputs
+from .jacobian import AnalyticJacobian
+from .problems import Problem
+from .rhs import Inputs, Rhs
+
+# The formula's own constants (ode23s), not model numbers.
+D = 1.0 / (2.0 + math.sqrt(2.0))
+E32 = 6.0 + math.sqrt(2.0)
+# Step-size controller (numerical only, listed in the handback).
+SAFETY = 0.9           # aim a little under the tolerance so the next step is not rejected
+GROW = 5.0             # largest growth of h after a step
+SHRINK = 0.2           # largest cut of h after a rejected step
+FIRST = 0.01           # first step = FIRST x |y| / |f| in the error norm (Hairer's start heuristic)
+DIFF = 1e-6            # relative step of the central differences (∂f/∂input, d inflow/dp, d inflow/dt)
+
+
+@dataclass(frozen=True)
+class Onset:
+    """An event whose time ``t`` and intensity ``xi`` are unknowns: two sensitivity columns each.
+
+    At t: ``inputs`` are set (value, or (value, slope per hour) from t), then ``actions`` run as
+    background.apply_jump runs them (7.2, five ops, Δ from ξ by background.delta).  ``d_inputs``
+    gives (d value / dξ, d slope / dξ) for inputs whose value depends on ξ.
+    """
+    t: float
+    xi: float
+    actions: tuple[Action, ...] = ()
+    inputs: Mapping[str, float | tuple[float, float]] = field(default_factory=dict)
+    d_inputs: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+    trigger: str = "onset"
+
+
+@dataclass
+class SensResult:
+    t: np.ndarray                 # output times
+    y: np.ndarray                 # (len(t), n); nan where absent
+    S: np.ndarray                 # (len(t), n, m); 0 where absent
+    present: np.ndarray           # (len(t), n)
+    columns: list[str]            # names of the m columns: v0.., t[k], xi[k]
+    t_end: float
+    y_end: np.ndarray
+    S_end: np.ndarray
+    present_end: np.ndarray
+    stopped: list[Problem]
+    switches: list[tuple[float, str, str]]
+    snaps: dict[str, tuple[int, float]]      # cell -> (times put back on its bound, largest overshoot)
+    stats: dict[str, int]
+
+
+def gmres_columns(A, d: np.ndarray, B: np.ndarray, rtol: float = GMRES_RTOL, kmax: int = GMRES_RESTART,
+                  restarts: int = GMRES_MAXITER) -> tuple[np.ndarray, int, bool]:
+    """Solve A X = B for every column of B at once: GMRES on the Jacobi-scaled system (A / d) X = B / d.
+
+    Each column has its own Krylov space; the columns only share the loop (one sparse product per
+    iteration for all of them).  Stops when every scaled residual is below rtol x its scaled B.
+    Returns (X, iterations, converged).
+    """
+    B = B.reshape(len(B), -1)
+    n, m = B.shape
+    X = np.zeros((n, m))
+    Bs = B / d[:, None]
+    goal = rtol * np.linalg.norm(Bs, axis=0)
+    iters = 0
+    for _ in range(restarts):
+        R = Bs - (A @ X) / d[:, None]
+        beta = np.linalg.norm(R, axis=0)
+        cols = np.flatnonzero(beta > goal)
+        if not len(cols):
+            return X, iters, True
+        k = len(cols)
+        V = np.zeros((kmax + 1, n, k))
+        H = np.zeros((kmax + 1, kmax, k))
+        cs, sn, g = np.zeros((kmax, k)), np.zeros((kmax, k)), np.zeros((kmax + 1, k))
+        V[0], g[0] = R[:, cols] / beta[cols], beta[cols]
+        used = kmax
+        for j in range(kmax):
+            w = (A @ V[j]) / d[:, None]
+            for i in range(j + 1):                       # modified Gram-Schmidt
+                H[i, j] = np.einsum("nk,nk->k", w, V[i])
+                w -= H[i, j] * V[i]
+            hn = np.linalg.norm(w, axis=0)
+            H[j + 1, j] = hn
+            V[j + 1] = w / np.where(hn > 0, hn, 1.0)
+            for i in range(j):                           # earlier Givens rotations
+                a, b = H[i, j].copy(), H[i + 1, j].copy()
+                H[i, j], H[i + 1, j] = cs[i] * a + sn[i] * b, -sn[i] * a + cs[i] * b
+            r = np.hypot(H[j, j], H[j + 1, j])
+            safe = np.where(r > 0, r, 1.0)
+            cs[j], sn[j] = np.where(r > 0, H[j, j] / safe, 1.0), np.where(r > 0, H[j + 1, j] / safe, 0.0)
+            H[j, j], H[j + 1, j] = r, 0.0
+            g[j + 1], g[j] = -sn[j] * g[j], cs[j] * g[j]
+            iters += 1
+            if np.all(np.abs(g[j + 1]) <= goal[cols]):
+                used = j + 1
+                break
+        z = np.zeros((used, k))
+        for i in range(used - 1, -1, -1):
+            s = g[i] - np.einsum("lk,lk->k", H[i, i + 1:used], z[i + 1:used])
+            z[i] = np.where(H[i, i] != 0, s / np.where(H[i, i] != 0, H[i, i], 1.0), 0.0)
+        X[:, cols] += np.einsum("lnk,lk->nk", V[:used], z)
+    R = Bs - (A @ X) / d[:, None]
+    return X, iters, bool(np.all(np.linalg.norm(R, axis=0) <= goal))
+
+
+class Linear:
+    """One W per step, solved for any number of right-hand sides: sparse LU or batched Jacobi-GMRES."""
+
+    def __init__(self, kind: str, stats: dict):
+        if kind not in ("gmres", "lu"):
+            raise ValueError(f"linear must be 'gmres' or 'lu', not {kind!r}")
+        self.kind, self.stats = kind, stats
+
+    def factor(self, W: sp.csc_matrix) -> bool:
+        if not np.all(np.isfinite(W.data)):
+            return False
+        if self.kind == "lu":
+            try:
+                self.lu = splu(W)
+            except RuntimeError:          # exactly singular
+                return False
+        else:
+            self.W, self.d = W.tocsr(), W.diagonal()
+            if not np.all(self.d != 0):
+                return False
+        return True
+
+    def solve(self, B: np.ndarray) -> np.ndarray:
+        one = B.ndim == 1
+        self.stats["linear_columns"] += 1 if one else B.shape[1]
+        if self.kind == "lu":
+            return self.lu.solve(B)
+        X, iters, ok = gmres_columns(self.W, self.d, B)
+        self.stats["gmres_iterations"] += iters
+        self.stats["gmres_not_converged"] += int(not ok)
+        return X[:, 0] if one else X
+
+
+@dataclass
+class Step:
+    t: float
+    h: float
+    y: np.ndarray           # y+ (after the step)
+    f: np.ndarray           # f(t + h, y+)
+    k1: np.ndarray
+    k2: np.ndarray
+    y_mid: np.ndarray       # y + h/2 k1
+    err: float
+
+
+class Walk:
+    def __init__(self, c: Compiled, rtol: float, atol, linear: str, m: int, dfdp):
+        self.c, self.rtol, self.m, self.dfdp = c, rtol, m, dfdp
+        self.atol = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,)).copy()
+        self.rhs = Rhs(c)
+        self.jac = AnalyticJacobian(c, self.rhs)
+        self.feeds = absent.Feeds(c)
+        self.stats = {"steps": 0, "rejected": 0, "nfev": 0, "njev": 0, "linear_columns": 0,
+                      "gmres_iterations": 0, "gmres_not_converged": 0, "event_cuts": 0}
+        self.linear = Linear(linear, self.stats)
+        self.owner: dict[int, tuple[int, int, float, float, float, float]] = {}  # input -> (col t, col ξ, b, da, db, τ)
+        self.switches: list[tuple[float, str, str]] = []
+        self.snaps: dict[str, tuple[int, float]] = {}
+        self.h: float | None = None
+        self.out: list[tuple[float, np.ndarray, np.ndarray, np.ndarray]] = []
+
+    # ------------------------------------------------------------ pieces ---
+    @property
+    def present(self) -> np.ndarray:
+        return self.rhs.present
+
+    def f(self, t: float, y: np.ndarray) -> np.ndarray:
+        self.stats["nfev"] += 1
+        return self.rhs.evaluate(t, y).dy
+
+    def J(self, t: float, y: np.ndarray) -> sp.csc_matrix:
+        self.stats["njev"] += 1
+        return self.jac(t, y)
+
+    def shifted(self, t: float, y: np.ndarray, dvalue: np.ndarray):
+        """The right-hand side's evaluation with the input values moved by ``dvalue``."""
+        keep = self.rhs.inputs
+        self.rhs.inputs = Inputs(keep.value + dvalue, keep.slope, keep.since)
+        try:
+            self.stats["nfev"] += 1
+            return self.rhs.evaluate(t, y)
+        finally:
+            self.rhs.inputs = keep
+
+    def input_dirs(self, t: float) -> np.ndarray:
+        """(inputs x m): d input / d column, for inputs an onset set."""
+        out = np.zeros((len(self.c.inputs), self.m))
+        for j, (ct, cx, b, da, db, tau) in self.owner.items():
+            out[j, ct] = -b
+            out[j, cx] = da + db * (t - tau)
+        return out
+
+    def Fp(self, t: float, y: np.ndarray) -> np.ndarray:
+        """Explicit ∂f/∂p (n x m): onsets' inputs (central difference on the input) + the caller's dfdp."""
+        out = np.zeros((self.c.n, self.m))
+        if self.owner:
+            dirs = self.input_dirs(t)
+            value = self.rhs.inputs.at(t)
+            for j in sorted(self.owner):
+                e = np.zeros(len(self.c.inputs))
+                e[j] = DIFF * max(1.0, abs(value[j]))
+                g = (self.shifted(t, y, e).dy - self.shifted(t, y, -e).dy) / (2 * e[j])
+                out += np.outer(g, dirs[j])
+        if self.dfdp is not None:
+            out += np.asarray(self.dfdp(t, y, self.present.copy()), dtype=float).reshape(self.c.n, self.m)
+        out[~self.present] = 0.0
+        return out
+
+    def T(self, t: float, y: np.ndarray, f0: np.ndarray) -> np.ndarray:
+        if not np.any(self.rhs.inputs.slope):
+            return np.zeros_like(y)
+        dt = math.sqrt(np.finfo(float).eps) * max(1.0, abs(t))
+        return (self.f(t + dt, y) - f0) / dt
+
+    def norm(self, v: np.ndarray, y_a: np.ndarray, y_b: np.ndarray) -> float:
+        p = self.present
+        if not p.any():
+            return 0.0
+        scale = self.atol + self.rtol * np.maximum(np.abs(y_a), np.abs(y_b))
+        return float(np.sqrt(np.mean((v[p] / scale[p]) ** 2)))
+
+    def first_h(self, y: np.ndarray, f0: np.ndarray, room: float) -> float:
+        d0, d1 = self.norm(y, y, y), self.norm(f0, y, y)
+        h = FIRST * d0 / d1 if d0 > 1e-5 and d1 > 1e-5 else 1e-6
+        return min(h, room)
+
+    # ------------------------------------------------------------ the step ---
+    def attempt(self, t: float, y: np.ndarray, f0: np.ndarray, J, T: np.ndarray, h: float) -> Step | None:
+        W = (sp.identity(self.c.n, format="csc") - (h * D) * J).tocsc()
+        if not self.linear.factor(W):
+            return None
+        with np.errstate(all="ignore"):
+            k1 = self.linear.solve(f0 + h * D * T)
+            y_mid = y + 0.5 * h * k1
+            f1 = self.f(t + 0.5 * h, y_mid)
+            k2 = self.linear.solve(f1 - k1) + k1
+            y_new = y + h * k2
+            f2 = self.f(t + h, y_new)
+            k3 = self.linear.solve(f2 - E32 * (k2 - f1) - 2.0 * (k1 - f0) + h * D * T)
+            err = self.norm(h / 6.0 * (k1 - 2.0 * k2 + k3), y, y_new)
+        p = self.present
+        if not (np.isfinite(err) and np.all(np.isfinite(y_new[p])) and np.all(np.isfinite(f2[p]))):
+            return None
+        return Step(t, h, y_new, f2, k1, k2, y_mid, err)
+
+    def sens(self, st: Step, y: np.ndarray, S: np.ndarray, J) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The m columns over the accepted step, with the step's W: (S+, K1, K2)."""
+        t, h = st.t, st.h
+        K1 = self.linear.solve(J @ S + self.Fp(t, y))
+        S_mid = S + 0.5 * h * K1
+        G1 = self.J(t + 0.5 * h, st.y_mid) @ S_mid + self.Fp(t + 0.5 * h, st.y_mid)
+        K2 = self.linear.solve(G1 - K1) + K1
+        return S + h * K2, K1, K2
+
+    @staticmethod
+    def dense(t: float, h: float, x: np.ndarray, k1: np.ndarray, k2: np.ndarray):
+        """ode23s's continuous extension over [t, t + h]."""
+        def at(tt: float) -> np.ndarray:
+            s = (tt - t) / h
+            return x + h * (s * (1.0 - s) / (1.0 - 2.0 * D) * k1 + s * (s - 2.0 * D) / (1.0 - 2.0 * D) * k2)
+        return at
+
+    # ------------------------------------------------------------ bounds ---
+    def settle(self, y: np.ndarray) -> tuple[list[tuple[int, float]], list[tuple[int, float, int]]]:
+        """(cells within tolerance of their bound: (cell, overshoot)), (cells past it by more: (cell, bound, sign))."""
+        c, p = self.c, self.present
+        lin = p & (c.scale == 0)
+        small, big = [], []
+        for i in np.flatnonzero(lin & (c.domain >= 1) & (y < 0)).tolist():
+            (small.append((i, -float(y[i]))) if -y[i] <= self.atol[i] else big.append((i, 0.0, -1)))
+        for i in np.flatnonzero(lin & (c.domain == 2) & (y > 1)).tolist():
+            (small.append((i, float(y[i]) - 1.0)) if y[i] - 1.0 <= self.atol[i] else big.append((i, 1.0, +1)))
+        return small, big
+
+    def real_crossing(self, t: float, y: np.ndarray, big) -> bool:
+        """True when a cell past its bound, placed on the bound, is still pushed outward (DESIGN §3)."""
+        for i, bound, sign in big:
+            probe = y.copy()
+            probe[i] = bound
+            if not self.f(t, probe)[i] * sign > 0:
+                return False
+        return True
+
+    def crossed(self, sol, t_a: float, t_b: float, y_a: np.ndarray, big) -> list[Problem]:
+        out = [Problem("(积分)", None, "", f"上一个没出界的时刻 t = {t_a:.10g} h，第一次看到出界是 t = {t_b:.10g} h"
+                                         f"（下面各条是那一刻的样子）")]
+        for i, bound, sign in big:
+            if sign < 0:
+                t_x = absent.crossing_time(sol, i, bound, t_a, t_b, y_a[i])
+            else:
+                t_x = absent.crossing_time(lambda tt: -sol(tt), i, -bound, t_a, t_b, -y_a[i])
+            place = self.c.cell_places[i]
+            out.append(Problem(place.file, place.line, self.c.cells[i], f"约在 t = {t_x:.10g} h 越过 {bound:g}"))
+        return out
+
+    # ------------------------------------------------------------ switches ---
+    def switch(self, t: float, y: np.ndarray, S: np.ndarray, i: int, what: str, dtau: np.ndarray) -> None:
+        """Cell i goes absent / is activated at a time τ(p): S+ = G S- + (G f- - f+) dτ/dp, G = I without row i."""
+        f_minus = self.f(t, y)
+        if what == "absent":
+            self.present[i] = False
+        else:
+            y[i] = absent.activation_level(self.c, i)
+            self.present[i] = True
+        f_plus = self.f(t, y)
+        G_f = f_minus.copy()
+        G_f[i] = 0.0
+        S[i] = 0.0
+        if self.m:
+            S += np.outer(G_f - f_plus, dtau)
+            S[~self.present] = 0.0
+        self.switches.append((t, self.c.cells[i], what))
+
+    def inflow(self, t: float, y: np.ndarray, i: int, dvalue: np.ndarray | None = None) -> float:
+        ev = self.rhs.evaluate(t, y) if dvalue is None else self.shifted(t, y, dvalue)
+        return self.feeds.inflow(ev.flux, self.present).get(i, 0.0)
+
+    def activation_dtau(self, t: float, y: np.ndarray, S: np.ndarray, i: int) -> np.ndarray:
+        """dτ/dp where inflow(τ(p); p) = 0: -(d inflow/dp) / (d inflow/dt), central differences."""
+        if not self.m:
+            return np.zeros(0)
+        f0 = self.f(t, y)
+        size = 1.0 + float(np.max(np.abs(y[self.present]), initial=0.0))
+        fmax = float(np.max(np.abs(f0[self.present]), initial=0.0))
+        if fmax == 0.0:
+            return np.zeros(self.m)
+        e = DIFF * size / fmax
+        slope = self.rhs.inputs.slope
+        rate = (self.inflow(t + e, y + e * f0, i, e * slope) - self.inflow(t - e, y - e * f0, i, -e * slope)) / (2 * e)
+        dirs = self.input_dirs(t)
+        out = np.zeros(self.m)
+        for k in range(self.m):
+            s = float(np.max(np.abs(S[:, k]), initial=0.0)) + float(np.max(np.abs(dirs[:, k]), initial=0.0))
+            if s == 0.0:
+                continue
+            ek = DIFF * size / s
+            dp = (self.inflow(t, y + ek * S[:, k], i, ek * dirs[:, k])
+                  - self.inflow(t, y - ek * S[:, k], i, -ek * dirs[:, k])) / (2 * ek)
+            out[k] = -dp / rate if rate != 0 else 0.0
+        return out
+
+    def events_in(self, t_a: float, t_b: float, y_a: np.ndarray, y_b: np.ndarray, sol):
+        """Earliest extinction or activation in (t_a, t_b]: (τ, cell, what) or None."""
+        found = []
+        for i in absent.below(self.c, self.present, y_b).tolist():
+            t_c = absent.crossing_time(sol, i, self.c.extinction[i], t_a, t_b, y_a[i])
+            if self.f(t_c, sol(t_c) if t_c < t_b else y_b)[i] < 0:
+                found.append((t_c, i, "absent"))
+        for i in self.feeds.fed(self.rhs.evaluate(t_b, y_b).flux, self.present):
+            def g(tt: float, i: int = i) -> float:
+                return self.inflow(tt, sol(tt), i)
+            found.append((t_a if g(t_a) > 0 else brentq(g, t_a, t_b), i, "activated"))
+        return min(found) if found else None
+
+    def at_once(self, t: float, y: np.ndarray, S: np.ndarray) -> None:
+        """At a breakpoint: falling cells below extinction_log go absent; fed absent cells activate (rows to 0)."""
+        dy = self.f(t, y)
+        for i in absent.below(self.c, self.present, y).tolist():
+            if dy[i] < 0:
+                self.present[i] = False
+                S[i] = 0.0
+                self.switches.append((t, self.c.cells[i], "absent"))
+        while True:
+            fed = self.feeds.fed(self.rhs.evaluate(t, y).flux, self.present)
+            if not fed:
+                return
+            for i in fed:
+                y[i] = absent.activation_level(self.c, i)
+                self.present[i] = True
+                S[i] = 0.0
+                self.switches.append((t, self.c.cells[i], "activated"))
+
+    # ------------------------------------------------------------ segment ---
+    def segment(self, t: float, t_b: float, y: np.ndarray, S: np.ndarray, outs: list[float]):
+        """Integrate [t, t_b]; record outputs in (t, t_b]; return (t, y, S, stop problems)."""
+        f0 = J = T = None
+        rejected = False
+        while t < t_b:
+            if f0 is None:
+                f0 = self.f(t, y)
+                J = self.J(t, y)
+                T = self.T(t, y, f0)
+                if self.h is None:
+                    self.h = self.first_h(y, f0, t_b - t)
+            land = min([t_b] + [o for o in outs if o > t])
+            h_free = self.h
+            h = min(h_free, land - t)
+            st = self.attempt(t, y, f0, J, T, h)
+            if st is None or st.err > 1.0:
+                self.stats["rejected"] += 1
+                cut = SHRINK if st is None else max(SHRINK, SAFETY * st.err ** (-1.0 / 3.0))
+                self.h = h * cut
+                rejected = True
+                if self.h < min_step(t):
+                    return t, y, S, self.stuck(t, y, h, "误差估计或线性方程不收敛")
+                continue
+            t_new = land if h == land - t else t + h
+            y_new = st.y.copy()
+            sol = self.dense(t, h, y, st.k1, st.k2)
+            small, big = self.settle(y_new)
+            if big:
+                if self.real_crossing(t_new, y_new, big):
+                    return t_new, y_new, S, self.crossed(sol, t, t_new, y, big) + \
+                        guard.check(self.c, self.rhs.evaluate(t_new, y_new), y_new, self.present)
+                self.stats["rejected"] += 1
+                self.h = h / 2
+                if self.h < min_step(t):
+                    return t, y, S, self.stuck(t, y, h, "数值上出界，步长减半到底仍出界")
+                continue
+            for i, amount in small:
+                y_new[i] = 0.0 if self.c.domain[i] >= 1 and y_new[i] < 0 else 1.0
+            found = guard.check(self.c, self.rhs.evaluate(t_new, y_new), y_new, self.present)
+            if found:
+                self.stats["rejected"] += 1
+                self.h = h / 2
+                if self.h < min_step(t):
+                    return t, y, S, self.stuck(t, y, h, "试探点读到定义域外") + found
+                continue
+            for i, amount in small:
+                n, top = self.snaps.get(self.c.cells[i], (0, 0.0))
+                self.snaps[self.c.cells[i]] = (n + 1, max(top, amount))
+            self.stats["steps"] += 1
+            S_new, K1, K2 = self.sens(st, y, S, J) if self.m else (S, None, None)
+            grow = GROW if not rejected else 1.0
+            self.h = h * min(grow, SAFETY * st.err ** (-1.0 / 3.0) if st.err > 0 else grow)
+            if h < h_free:            # the step was cut to land on an output or a breakpoint
+                self.h = max(self.h, h_free)
+            rejected = False
+            event = self.events_in(t, t_new, y, y_new, sol)
+            if event is not None:
+                tau, i, what = event
+                y_c = sol(tau) if tau < t_new else y_new
+                S_c = (self.dense(t, h, S, K1, K2)(tau) if tau < t_new else S_new) if self.m else S
+                y_c, S_c = y_c.copy(), S_c.copy()
+                dtau = (-S_c[i] / self.f(tau, y_c)[i] if what == "absent" else self.activation_dtau(tau, y_c, S_c, i)) \
+                    if self.m else np.zeros(0)
+                self.switch(tau, y_c, S_c, i, what, dtau)
+                self.stats["event_cuts"] += 1
+                self.keep_outs(outs, tau, y_c, S_c)
+                t, y, S = tau, y_c, S_c
+                f0 = None
+                continue
+            t, y, S = t_new, y_new, S_new
+            f0 = None if small else st.f     # a cell put on its bound: f at the new state is evaluated afresh
+            self.keep_outs(outs, t, y, S)
+            if f0 is not None:
+                J = self.J(t, y)
+                T = self.T(t, y, f0)
+        return t, y, S, []
+
+    def keep_outs(self, outs: list[float], t: float, y: np.ndarray, S: np.ndarray) -> None:
+        while outs and outs[0] <= t:
+            self.record(outs.pop(0), y, S)
+
+    def record(self, t: float, y: np.ndarray, S: np.ndarray) -> None:
+        self.out.append((t, np.where(self.present, y, np.nan), np.where(self.present[:, None], S, 0.0),
+                         self.present.copy()))
+
+    def stuck(self, t: float, y: np.ndarray, h: float, why: str) -> list[Problem]:
+        ev = self.rhs.evaluate(t, y)
+        return [Problem("(积分)", None, "", f"t = {t:.10g} h: 步长缩到不能再缩（最后试的 h = {h:.3g} h），"
+                                           f"带灵敏度的前推走不下去：{why}")] + guard.check(self.c, ev, y, self.present)
+
+    # ------------------------------------------------------------ jumps ---
+    def onset(self, k: int, on: Onset, y: np.ndarray, S: np.ndarray, d0: int) -> list[Problem]:
+        """The onset's inputs, then its actions; columns t[k], ξ[k] per the jump formula (see the module text)."""
+        t = on.t
+        ct, cx = d0 + 2 * k, d0 + 2 * k + 1
+        f_minus = self.f(t, y)
+        problems = set_inputs(self.c, self.rhs, t, on.inputs, first=False)
+        index = {name: j for j, name in enumerate(self.c.inputs)}
+        for name in sorted(on.inputs):
+            if name in index:
+                v = on.inputs[name]
+                b = float(v[1]) if isinstance(v, tuple) else 0.0
+                da, db = on.d_inputs.get(name, (0.0, 0.0))
+                self.owner[index[name]] = (ct, cx, b, float(da), float(db), t)
+        S[:, ct] = f_minus
+        z = y.copy()
+        present = self.present.copy()
+        cells = self.c.index()
+        for a in on.actions:
+            i = cells[a.var]
+            d = delta(a, on.xi)
+            dd = a.intensity_scale * d if a.scaling == "exp" else (a.intensity_scale if a.scaling == "add" else 0.0)
+            if a.op == "add":
+                z[i] += d
+                S[i, cx] += dd
+            elif a.op == "subtract":
+                z[i] -= d
+                S[i, cx] -= dd
+            elif a.op == "scale_exp":
+                S[i] *= math.exp(d)
+                S[i, cx] += z[i] * math.exp(d) * dd
+                z[i] *= math.exp(d)
+            elif a.op == "approach_one":
+                S[i] *= math.exp(-d)
+                S[i, cx] += (1.0 - z[i]) * math.exp(-d) * dd
+                z[i] = 1.0 - (1.0 - z[i]) * math.exp(-d)
+            elif a.op == "seed_log":
+                if present[i]:
+                    wy, wd = 1.0 / (1.0 + math.exp(d - z[i])), 1.0 / (1.0 + math.exp(z[i] - d))
+                    S[i] *= wy
+                    S[i, cx] += wd * dd
+                    z[i] = float(np.logaddexp(z[i], d))
+                else:
+                    S[i] = 0.0
+                    S[i, cx] = dd
+                    z[i], present[i] = d, True
+        if on.actions:
+            problems += apply_jump(self.c, y, self.present, Jump(t, on.trigger, on.xi, tuple(on.actions)))
+        self.at_once(t, y, S)
+        S[:, ct] -= self.f(t, y)
+        S[~self.present] = 0.0
+        return problems
+
+    def change(self, ch: Change, y: np.ndarray, S: np.ndarray) -> list[Problem]:
+        """A fixed-time change: inputs (an onset's ownership of them ends), seeds (S row scaled or cleared)."""
+        problems = set_inputs(self.c, self.rhs, ch.t, ch.inputs, first=False)
+        index = {name: j for j, name in enumerate(self.c.inputs)}
+        for name in ch.inputs:
+            self.owner.pop(index.get(name, -1), None)
+        cells = self.c.index()
+        for name in sorted(ch.seeds):
+            i = cells.get(name)
+            if i is not None and self.present[i]:
+                S[i] *= 1.0 / (1.0 + math.exp(ch.seeds[name] - y[i]))
+            elif i is not None:
+                S[i] = 0.0
+            found = absent.seed(self.c, y, self.present, name, ch.seeds[name])
+            if found:
+                problems.append(found)
+            else:
+                self.switches.append((ch.t, name, "seeded"))
+        return problems
+
+
+def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
+        inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), onsets: tuple[Onset, ...] = (),
+        S0: np.ndarray | None = None, dfdp: Callable | None = None, t_out=(),
+        rtol: float = RTOL, atol=ATOL, linear: str = "gmres") -> SensResult:
+    """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
+
+    At one time: changes first, then onsets in the order given.  An output at a breakpoint shows the
+    state just before it; an output at t0 the state after t0's breakpoints (as integrate.run).
+    """
+    d0 = 0 if S0 is None else np.asarray(S0).reshape(c.n, -1).shape[1]
+    m = d0 + 2 * len(onsets)
+    columns = [f"v{k}" for k in range(d0)] + [f"{w}[{k}]" for k in range(len(onsets)) for w in ("t", "xi")]
+    w = Walk(c, rtol, atol, linear, m, dfdp)
+    w.rhs.present = np.array(present0, dtype=bool).copy()
+    y = np.array(y0, dtype=float)
+    S = np.zeros((c.n, m))
+    if d0:
+        S[:, :d0] = np.asarray(S0, dtype=float).reshape(c.n, d0)
+    S[~w.present] = 0.0
+    stopped = set_inputs(c, w.rhs, t0, dict(inputs0 or {}), first=True)
+    outs = sorted(float(t) for t in t_out if t0 <= t <= t_stop)
+    marks = sorted([(ch.t, 0, k) for k, ch in enumerate(changes) if t0 <= ch.t <= t_stop] +
+                   [(on.t, 1, k) for k, on in enumerate(onsets) if t0 <= on.t <= t_stop])
+    t = t0
+    while not stopped:
+        for when, kind, k in [mk for mk in marks if mk[0] == t]:
+            stopped += w.change(changes[k], y, S) if kind == 0 else w.onset(k, onsets[k], y, S, d0)
+            w.h = None
+        marks = [mk for mk in marks if mk[0] > t]
+        if stopped:
+            break
+        w.at_once(t, y, S)
+        found = guard.check(c, w.rhs.evaluate(t, y), y, w.present)
+        if found:
+            stopped += found
+            break
+        w.keep_outs(outs, t, y, S)
+        t_next = marks[0][0] if marks else t_stop
+        if t_next <= t:
+            break
+        t, y, S, stopped = w.segment(t, t_next, y, S, outs)
+    n_out = len(w.out)
+    return SensResult(
+        t=np.array([o[0] for o in w.out]), y=np.array([o[1] for o in w.out]).reshape(n_out, c.n),
+        S=np.array([o[2] for o in w.out]).reshape(n_out, c.n, m), present=np.array([o[3] for o in w.out],
+                                                                                    dtype=bool).reshape(n_out, c.n),
+        columns=columns, t_end=float(t), y_end=np.where(w.present, y, np.nan),
+        S_end=np.where(w.present[:, None], S, 0.0), present_end=w.present.copy(), stopped=stopped,
+        switches=w.switches, snaps=dict(w.snaps), stats=dict(w.stats))
