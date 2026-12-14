@@ -29,7 +29,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.special import expit
 
-from . import curves, expr
+from . import curves, expr, native
 from .rhs import MEMO
 from .flux_compile import KIND_ADD, KIND_ADD_GATE, KIND_TAU_GATE, ROLE_CODE, Compiled
 
@@ -148,6 +148,7 @@ class AnalyticJacobian:
         self.stale = 0
         self.memo: dict = {}             # entries by the right-hand side's exact inputs (rhs.state_key)
         self.first_derived = c.n + len(c.inputs)
+        self.native = native.attach(c)   # native.py: machine code when VESMED_V8_NATIVE=1, else None (Python)
         self.width = self.first_derived          # columns carried: cells, then the outside inputs
         self._groups()
         self._pairs()
@@ -218,6 +219,9 @@ class AnalyticJacobian:
         return tuple(a.copy() for a in got)
 
     def compute_entries(self, t: float, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        got = None if self.native is None else self.native.entries(self, t, y)   # native.py; None: Python
+        if got is not None:
+            return got
         ev = self.rhs.evaluate(t, y)
         rows, cols, vals = self.flux_entries(ev, y)
         if self.c.algebra is not None:
