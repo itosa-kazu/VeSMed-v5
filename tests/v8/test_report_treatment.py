@@ -27,7 +27,7 @@ class Curves(unittest.TestCase):
         self.assertIn("剂量 60 mg；input.drug_a 开时 = 1.5；开窗 [0, 24] h", text)
         self.assertIn("印的时刻：0, 24, 48 h", text)
         self.assertIn("20 岁（参考年龄）那一团", text)
-        self.assertIn("3 人，随机种子 0；解法 gmres，Jacobian analytic", text)
+        self.assertIn(f"3 人，随机种子 0；解法 {integrate.SOLVER}，Jacobian analytic", text)
         self.assertIn("动了的格：2 个（共 6 格）", text)                  # rx.a, and d.x through its clearance gate
         rows = [line for line in text.splitlines() if line.startswith(("rx.", "d."))]
         self.assertEqual(sorted(r.split(" | ")[0] for r in rows), ["d.x", "rx.a"])
@@ -58,7 +58,7 @@ class Curves(unittest.TestCase):
             seen.clear()
             _, text = run("--treatment", "proc_b", "--hours", "6", "--age", "20.01", "--people", "2",
                           "--solver", "lu", "--jacobian", "difference")
-        self.assertEqual(default, {("gmres", "analytic")})              # the walk to the age and both curve walks
+        self.assertEqual(default, {(integrate.SOLVER, integrate.JACOBIAN)})            # the walk to the age and both curve walks
         self.assertEqual(set(seen), {("lu", "difference")})
         self.assertIn("解法 lu，Jacobian difference", text)
 

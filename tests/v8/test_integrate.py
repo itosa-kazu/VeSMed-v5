@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from scipy.linalg import expm
@@ -64,6 +65,46 @@ class ClosedForm(unittest.TestCase):
         r = integrate.run(c, y, present, 0.0, 10.0, solver="gmres", jacobian="analytic")
         self.assertGreater(r.stats["linear_solves"], 0)                      # counted only on the GMRES path
         self.assertEqual(integrate.run(c, y, present, 0.0, 10.0).stats["linear_solves"], 0)
+
+    def test_group_walks_solve_newton_with_the_sensitivity_walks_lu(self):
+        """One switch (integrate_sens.LINEAR) chooses the linear solver of both walks; the LU path is
+        integrate_sens.Linear (diagonal pivots, every solve's residual checked): it agrees with GMRES and
+        counts one factorization per Newton matrix."""
+        from v8 import integrate_sens
+        self.assertEqual(integrate.SOLVER, integrate_sens.LINEAR)
+        a, m = linear_system()
+        c = compiled(m)
+        y, present = start(c, {f"d.s{i}": float(i + 1) for i in range(4)})
+        lu = integrate.run(c, y, present, 0.0, 10.0, t_out=[10.0], solver="lu", jacobian="analytic")
+        kr = integrate.run(c, y, present, 0.0, 10.0, t_out=[10.0], solver="gmres", jacobian="analytic")
+        self.assertEqual((lu.stats["steps"], lu.stats["rejected"]), (kr.stats["steps"], kr.stats["rejected"]))
+        np.testing.assert_allclose(lu.y, kr.y, rtol=1e-8)
+        self.assertGreater(lu.stats["nlu"], 0)
+        self.assertGreater(lu.stats["linear_columns"], 0)
+
+    def test_lu_residual_above_the_gmres_line_stops_the_walk_by_name(self):
+        """A Newton solve whose LU residual is above GMRES's line stops the walk there, by name; nothing else tried."""
+        from v8 import integrate_sens
+        a, m = linear_system()
+        c = compiled(m)
+        y, present = start(c, {f"d.s{i}": float(i + 1) for i in range(4)})
+        full = integrate.run(c, y, present, 0.0, 10.0, t_out=[10.0], solver="lu", jacobian="analytic")
+        calls = []
+
+        def miss(B, X):
+            calls.append(1)
+            if len(calls) == 40:
+                raise integrate_sens.LinearMiss(3e-7, 1)
+
+        with mock.patch.object(integrate_sens.Linear, "residual", side_effect=miss):
+            r = integrate.run(c, y, present, 0.0, 10.0, t_out=[10.0], solver="lu", jacobian="analytic")
+        self.assertEqual(len(calls), 40)
+        self.assertEqual(len(r.stopped), 1)
+        self.assertIn("稀疏 LU", r.stopped[0].message)
+        self.assertIn("不换解法", r.stopped[0].message)
+        self.assertLess(r.t_end, 10.0)
+        self.assertLess(r.stats["steps"], full.stats["steps"])
+        self.assertEqual(r.stats["linear_solves"], 0)    # GMRES never ran
 
     def test_first_order_clearance_half_life(self):
         k = 0.35

@@ -2,11 +2,15 @@
 
 - The Jacobian is the closed-form one (``jacobian="analytic"``, ``jacobian.py``)
   or a grouped finite difference over the compiler's sparsity pattern
-  (``"difference"``, ``fdjac``).  Linear systems are solved by GMRES with a
-  diagonal preconditioner (``solver="gmres"``) or by scipy's sparse LU
-  (``"lu"``).  Group walks, probes, drift and the report commands default to
-  ``SOLVER`` / ``JACOBIAN`` (analytic + GMRES, the pair measured on the real
-  model); ``run`` itself keeps LU + difference as its own default.
+  (``"difference"``, ``fdjac``).  Newton's linear systems are solved by the
+  sparse LU of ``integrate_sens.Linear`` (``solver="lu"``: diagonal pivots,
+  ``integrate_sens.LU_OPTIONS``; every solve's residual measured as GMRES measures
+  its own, above GMRES's line the run stops by name, nothing else is tried) or by
+  GMRES with a diagonal preconditioner (``"gmres"``, scipy's).  Group walks,
+  probes, drift and the report commands default to ``SOLVER`` / ``JACOBIAN``:
+  the solver is ``integrate_sens.LINEAR`` (one switch for both walks), the
+  Jacobian the analytic one; ``run`` itself keeps LU + difference as its own
+  default.
 - Breakpoints: at every ``Change`` the solver is restarted (new input values,
   seeded cells); no step crosses a change.
 - When the solver's step shrinks to nothing (scipy: "Required step size is
@@ -58,8 +62,16 @@ GMRES_RTOL = 1e-10     # GMRES residual relative to the right-hand side (bench_k
 GMRES_RESTART = 60     # Krylov basis size before restart (bench_krylov)
 GMRES_MAXITER = 20     # restarts per linear solve (bench_krylov); a miss is counted, Newton then decides
 FASTEST = 3            # how many fastest-changing cells a solver-failure report lists (printing only)
-SOLVER = "gmres"       # default of group walks, probes and reports ("lu" stays as a choice)
-JACOBIAN = "analytic"  # the same, for the Jacobian ("difference" stays as a choice)
+JACOBIAN = "analytic"  # default of group walks, probes and reports ("difference" stays as a choice)
+
+
+def __getattr__(name: str):
+    """``SOLVER``, the group walks' default linear solver, is ``integrate_sens.LINEAR`` (read where it is set, so one
+    switch chooses for the walks with and without sensitivities; imported late, as integrate_sens imports this)."""
+    if name == "SOLVER":
+        from .integrate_sens import LINEAR
+        return LINEAR
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @dataclass(frozen=True)
@@ -90,24 +102,35 @@ def min_step(t: float) -> float:
 
 
 class Solver(BDF):
-    """scipy's BDF; a Newton matrix that is not finite counts as a failed Newton iteration.
+    """scipy's BDF; a Newton matrix that is not finite (or, for the LU, exactly singular) counts as a failed Newton
+    iteration.
 
     A non-finite Jacobian comes from a predicted state outside some curve's
     domain; the solve then returns nan, Newton does not converge, and scipy halves
-    the step itself (no exception, no restart).  With ``krylov`` each linear
-    system is solved by diagonally preconditioned GMRES instead of sparse LU.
+    the step itself (no exception, no restart).  ``linear`` = "lu": each Newton
+    matrix is factored once by ``integrate_sens.Linear`` (the LU the walks with
+    sensitivities use) and every solve's residual is checked there
+    (``integrate_sens.LinearMiss`` goes up to ``Run.segment``, which stops by
+    name); "gmres": each linear system is solved by diagonally preconditioned
+    GMRES.
     """
 
-    def __init__(self, *args, stats: dict, krylov: bool, **kwargs):
+    def __init__(self, *args, stats: dict, linear: str, **kwargs):
         super().__init__(*args, **kwargs)
-        lu_direct, solve_direct = self.lu, self.solve_lu
+        from .integrate_sens import Linear
+        krylov = linear == "gmres"
 
         def lu(A):
             if not np.all(np.isfinite(A.data if sp.issparse(A) else A)):
                 stats["nonfinite_newton_matrix"] += 1
                 return None
             if not krylov:
-                return lu_direct(A)
+                self.nlu += 1
+                direct = Linear("lu", stats)
+                if not direct.factor(sp.csc_matrix(A)):
+                    stats["singular_newton_matrix"] += 1
+                    return None
+                return direct
             A = sp.csr_matrix(A)
             d = A.diagonal()
             return A, LinearOperator(A.shape, matvec=lambda v: v / d)
@@ -115,8 +138,8 @@ class Solver(BDF):
         def solve_lu(LU, b):
             if LU is None:
                 return np.full_like(b, np.nan)
-            if not krylov:
-                return solve_direct(LU, b)
+            if not krylov:   # counted by integrate_sens.Linear as linear_columns
+                return LU.solve(b)
             A, M = LU
             x, info = gmres(A, b, M=M, rtol=GMRES_RTOL, atol=0.0, restart=GMRES_RESTART, maxiter=GMRES_MAXITER)
             stats["linear_solves"] += 1
@@ -145,6 +168,8 @@ class Run:
         self.stats = {"steps": 0, "rejected": 0, "solver_starts": 0, "nfev": 0, "njev": 0, "nlu": 0,
                       "linear_solves": 0, "gmres_not_converged": 0, "nonfinite_newton_matrix": 0,
                       "step_errors": 0}
+        if solver == "lu":   # integrate_sens.Linear counts its columns; a singular LU is a failed Newton iteration
+            self.stats.update(linear_columns=0, singular_newton_matrix=0)
         self.switches: list[tuple[float, str, str]] = []
         self.feeds = absent.Feeds(c)
         self.out_t: list[float] = []
@@ -154,7 +179,7 @@ class Run:
     def solver_at(self, t: float, y: np.ndarray, t_bound: float, first_step: float | None):
         self.stats["solver_starts"] += 1
         kw = dict(rtol=self.rtol, atol=self.atol, jac=self.jac, first_step=first_step)
-        return Solver(self.watch, t, y, t_bound, stats=self.stats, krylov=self.solver == "gmres", **kw)
+        return Solver(self.watch, t, y, t_bound, stats=self.stats, linear=self.solver, **kw)
 
     def watch(self, t: float, y: np.ndarray) -> np.ndarray:
         """The right-hand side as the solver calls it; remembers the last trial point that read outside a domain."""
@@ -176,6 +201,7 @@ class Run:
 
     def segment(self, t_a: float, t_b: float, y: np.ndarray, outs: list[float]) -> tuple[float, np.ndarray, list[Problem]]:
         """Integrate [t_a, t_b]; record outputs in (t_a, t_b]; return (t, y, stop problems)."""
+        from .integrate_sens import LinearMiss   # late: integrate_sens imports this module
         s = self.solver_at(t_a, y, t_b, None)
         while True:
             if s.status == "finished" or s.t >= t_b:
@@ -186,6 +212,9 @@ class Run:
             try:
                 message = s.step()
                 failed = s.status == "failed"
+            except LinearMiss as miss:   # the LU's residual above GMRES's line: stop here by name, nothing else tried
+                self.keep(s)
+                return t_prev, y_prev, self.unsolved(t_prev, h_try, miss)
             except (RuntimeError, np.linalg.LinAlgError) as exc:   # e.g. a non-finite Jacobian -> singular LU
                 message, failed = f"{type(exc).__name__}: {exc}", True
                 self.stats["step_errors"] += 1
@@ -211,6 +240,12 @@ class Run:
             if found:
                 return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
             return t_prev, y_prev, self.explain(t_prev, y_prev, h_try, message)
+
+    def unsolved(self, t: float, h: float, miss) -> list[Problem]:
+        return [Problem("(积分)", None, "", f"t = {t:.10g} h（试的 h = {h:.3g} h）：牛顿迭代的线性方程用稀疏 LU 解出来，"
+                                           f"残差照 GMRES 的量法（矩阵的对角缩放、相对右端）最大 {miss.worst:.3g}"
+                                           f"（{miss.columns} 列），超过 GMRES 的收敛线 {GMRES_RTOL:g}；"
+                                           f"前推停在这里，不换解法")]
 
     def settle(self, s) -> list[tuple[int, float]]:
         """Rounding-level crossings in the step just taken, put back on the bound in the solver's own state.
