@@ -4,6 +4,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+from v8 import background_schema
 from v8.flux_compile import load
 from v8.names import Place
 
@@ -35,6 +36,18 @@ class Model:
             text += "variables_written:" + ("".join(f"\n  - {w}" for w in written) or " []") + "\n"
         self.files[file] = text + "fluxes:\n" + fluxes
         return self
+
+    def bg(self, text: str, file: str = "background_mechanisms/b.yaml") -> "Model":
+        """A background file, written as given (after a module_id line)."""
+        self.files[file] = "module_id: b\n" + text
+        return self
+
+    def load_all(self):
+        """Cells, population, fluxes and background, checked and compiled (background_schema.load)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            self.write(root)
+            return background_schema.load(root)
 
     def write(self, root: Path) -> None:
         files = dict(self.files)
