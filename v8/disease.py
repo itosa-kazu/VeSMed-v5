@@ -1,4 +1,4 @@
-"""Diseases (写法约定 t5c §7): read and check ``diseases/``; put an onset on a person.
+"""Diseases (写法约定 t5c §7): read and check ``diseases/``; put an onset on a person; the rate an onset comes at.
 
 Reading (甲).  One file, one disease (7).  Sections, as 7 / 7.1–7.3 / 0.2 / 2.4 write them:
 ``disease_id``, ``name_ja``, ``name_en`` (0.2: both labels required), ``propensity``
@@ -25,6 +25,10 @@ breakpoints between pieces; at each, ``background.apply_jump`` acts the instance
 ``on_onset`` with its ξ.  The partial derivatives the inverse batch needs are given
 in closed form: d(rate)/dξ and d(rate)/dt (``input_columns``), d(jump)/dξ and
 d(jump)/d(state) (``jump_derivatives``).
+
+Rate (丙).  λ(t) = exp(intercept + Σ terms(P(t))) per year (7.1); per hour λ/8766
+(0.4).  ``onset_log_density`` gives ln p(onset at t | person) = ln λ_h(t) - ∫_{t_from}^t
+λ_h along a walked trajectory, and its derivative in t (see that function).
 """
 from __future__ import annotations
 
@@ -574,6 +578,122 @@ def jump_derivatives(c: Compiled, y: np.ndarray, present: np.ndarray, actions, x
             e = math.exp(-d)
             diag[i], dxi[i], y[i] = e * diag[i], e * dxi[i] + (1.0 - y[i]) * e * dd, 1.0 - (1.0 - y[i]) * e
     return diag, dxi
+
+
+# -------------------------------------------------------------------- rate ---
+
+def factor_value(f: Factor, get, absent_value: float) -> tuple[float, dict[str, float]]:
+    """A curve of a weighted sum (§2.2) and its gradient by name; 1.3's absent rules as in ``rhs``."""
+    total, grad, all_absent = 0.0, {}, True
+    for p in f.parts:
+        x, gone = get(p.name)
+        if gone:
+            total += 0.0 if p.when_absent is None else p.when_absent
+            continue
+        all_absent = False
+        v, dv = (x, 1.0) if p.curve is None else (background.curve(p.curve, p.params, x), curve_slope(p.curve, x, p.params))
+        total += p.weight * v
+        grad[p.name] = grad.get(p.name, 0.0) + p.weight * dv
+    if all_absent and f.parts:
+        return absent_value, {}
+    slope = curve_slope(f.curve, total, f.params)
+    return background.curve(f.curve, f.params, total), {k: slope * v for k, v in grad.items()}
+
+
+def product(values: list[tuple[float, dict[str, float]]]) -> tuple[float, dict[str, float]]:
+    out, grad = 1.0, {}
+    for k, (v, g) in enumerate(values):
+        others = math.prod(w for m, (w, _) in enumerate(values) if m != k)
+        for name, d in g.items():
+            grad[name] = grad.get(name, 0.0) + others * d
+        out *= v
+    return out, grad
+
+
+class Hazard:
+    """ln λ (per year) of one disease from a person's state, with its gradient (7.1)."""
+
+    def __init__(self, d: Disease, cells: tuple[str, ...]):
+        self.d, self.index = d, {name: i for i, name in enumerate(cells)}
+
+    def log_rate(self, y: np.ndarray, present: np.ndarray, inputs: Mapping[str, float]) -> tuple[float, np.ndarray, dict]:
+        """(ln λ per year, d/d cells, d/d inputs).  A term whose cell is absent is 0 (1.3, single source)."""
+        def get(name: str):
+            i = self.index.get(name)
+            return (float(inputs[name]), False) if i is None else (float(y[i]), not present[i])
+        value, gy, gin = self.d.intercept, np.zeros(len(self.index)), {}
+        for f in self.d.terms:
+            gates = [factor_value(g, get, g.when_absent if g.when_absent is not None else
+                                  (1.0 if g.curve in curves.ABSENT_GATE_DEFAULT_ONE else 0.0)) for g in f.gates]
+            v, g = product([factor_value(f, get, 0.0)] + gates)
+            value += f.weight * v
+            for name, dv in g.items():
+                if name in self.index:
+                    gy[self.index[name]] += f.weight * dv
+                else:
+                    gin[name] = gin.get(name, 0.0) + f.weight * dv
+        return value, gy, gin
+
+    def input_names(self) -> list[str]:
+        return sorted({p.name for f in self.d.terms for g in (f,) + f.gates for p in g.parts if p.kind == "input"})
+
+
+@dataclass
+class Trajectory:
+    """A person walked before onset: sample times, stored values (nan absent), present, and input values."""
+    t: np.ndarray
+    y: np.ndarray
+    present: np.ndarray
+    inputs: list[dict[str, float]]
+
+
+def trajectory_of(course: Course, sch: background.Schedule, hz: Hazard) -> Trajectory:
+    """A walked course as samples, with the inputs the propensity reads (bg.*, 6.4.5) taken from the schedule."""
+    names = hz.input_names()
+    inputs = [{n: (sch.ref_age + t / HOURS_PER_YEAR if n == CLOCK else sch.value(n, t)) for n in names}
+              for t in course.t.tolist()]
+    return Trajectory(course.t, course.y, course.present, inputs)
+
+
+def onset_log_density(hz: Hazard, tr: Trajectory, t: float, t_from: float | None = None) -> tuple[float, float]:
+    """(ln p(onset at t | person), its derivative in t), t in hours, density per hour.
+
+    ln p = ln λ_h(t) - ∫_{t_from}^{t} λ_h(s) ds, λ_h = λ / 8766 (7.1 per year, 0.4).
+    Between samples the state (and every input) is taken on the straight line
+    between the two samples; a cell absent at either end is absent inside.  The
+    integral is the trapezoid rule over the samples (and the partial interval up to
+    t).  The derivative is that of this same quantity, exactly: d ln λ/dt from the
+    gradient times the line's slope, minus the trapezoid's own derivative.
+    ``t_from`` defaults to the first sample; t and t_from must lie within the samples.
+    """
+    t_from = float(tr.t[0]) if t_from is None else t_from
+    lo, hi = float(tr.t[0]), float(tr.t[-1])
+    if not (lo <= t_from <= hi and lo <= t <= hi):
+        raise ValueError(f"t = {t!r}, t_from = {t_from!r} must lie in the samples [{lo!r}, {hi!r}]")
+    lam = np.array([math.exp(hz.log_rate(np.nan_to_num(tr.y[k]), tr.present[k], tr.inputs[k])[0]) / HOURS_PER_YEAR
+                    for k in range(len(tr.t))])
+    cum = np.r_[0.0, np.cumsum(np.diff(tr.t) * (lam[1:] + lam[:-1]) / 2.0)]
+
+    def at(s: float) -> tuple[float, float, float, float]:
+        """(ln λ_h(s), d ln λ_h / ds, Λ(s), dΛ/ds) on the samples' lines."""
+        i = min(int(np.searchsorted(tr.t, s, side="right")) - 1, len(tr.t) - 2)
+        h = tr.t[i + 1] - tr.t[i]
+        w = (s - tr.t[i]) / h
+        both = tr.present[i] & tr.present[i + 1]
+        on_end = tr.present[i] if w == 0 else tr.present[i + 1] if w == 1 else both
+        y = np.nan_to_num((1 - w) * tr.y[i] + w * tr.y[i + 1]) if 0 < w < 1 else np.nan_to_num(tr.y[i if w == 0 else i + 1])
+        dy = np.where(both, np.nan_to_num((tr.y[i + 1] - tr.y[i]) / h), 0.0)
+        names = sorted(tr.inputs[i])
+        x = {n: (1 - w) * tr.inputs[i][n] + w * tr.inputs[i + 1][n] for n in names}
+        v, gy, gin = hz.log_rate(y, on_end, x)
+        dlog = float(gy @ dy) + sum(d * (tr.inputs[i + 1][n] - tr.inputs[i][n]) / h for n, d in gin.items())
+        lam_s = math.exp(v) / HOURS_PER_YEAR
+        part = (s - tr.t[i]) * (lam[i] + lam_s) / 2.0
+        dpart = (lam[i] + lam_s) / 2.0 + (s - tr.t[i]) * lam_s * dlog / 2.0
+        return v - math.log(HOURS_PER_YEAR), dlog, cum[i] + part, dpart
+
+    log_lam, dlog, big, dbig = at(t)
+    return log_lam - (big - at(t_from)[2]), dlog - dbig
 
 
 # ------------------------------------------------------------------ report ---
