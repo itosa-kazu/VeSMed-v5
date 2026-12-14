@@ -339,7 +339,7 @@ class Walk:
 
     # ------------------------------------------------------------ the step ---
     def attempt(self, t: float, y: np.ndarray, f0: np.ndarray, J, T: np.ndarray, h: float) -> Step | None:
-        W = (sp.identity(self.c.n, format="csc") - (h * D) * J).tocsc()
+        W = self.jac.shift(J, h * D)        # = (sp.identity(n, format="csc") - (h * D) * J).tocsc(), bit for bit
         if not self.linear.factor(W):
             return None
         with np.errstate(all="ignore"):
