@@ -129,7 +129,7 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
         return finish()
     readings = ci.readings(os_.entries)
     entries = ci.treatment_entries()
-    plan, found = treatment.read(m.treatments, entries)
+    plan, found = treatment.read(m.treatments, entries, ci.age_years, case_io.reference_age(names))
     res["readings_used"] = len(readings)
     if found:
         steps.stop(row, [str(p) for p in found])

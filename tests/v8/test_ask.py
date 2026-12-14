@@ -110,6 +110,19 @@ class Stops(unittest.TestCase):
             self.assertIn(f"【{title}】", text)
         self.assertIn("没有算出来", text)
 
+    def test_a_treatment_without_a_start_reads_with_the_ages(self):
+        """t6c 8 第 2 条 start_h: null: the entry passes the presentation age and the reference age to
+        treatment.read, so step 1 reads it (before, it stopped: the start needs both ages)."""
+        tx = [{"treatment_id": "drug_a", "start": None, "stop": None, "source": "a"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = toy_root(tmp)
+            out = Path(tmp) / "out"
+            ask.main([str(case_file(tmp, treatments=tx)), str(root), "--out", str(out), "--people", "4",
+                      "--audit-budget", "4", "--ahead-h", "6"])
+            res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+        step1 = [r for r in res["steps"] if r["step"].startswith("1 ")]
+        self.assertEqual([r["stops"] for r in step1], [[]], res.get("traceback"))
+
 
 class Coordinates(unittest.TestCase):
     def test_every_person_is_centre_plus_basis_times_their_v(self):
