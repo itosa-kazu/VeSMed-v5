@@ -62,7 +62,8 @@ class Fluxes(unittest.TestCase):
         self.assertIn("m.yaml:8: fluxes[0]: t = 2.5 h: hill 要求输入 x ≥ 0，读到 -1.5（来自 d.s）", joined)
         self.assertIn("m.yaml:9: fluxes[1]: t = 2.5 h: production 的值 = -1.5/h 为负，方向反转了", joined)
         self.assertIn("m.yaml:10: fluxes[2]: t = 2.5 h: tau_eff = -3，要 > 0", joined)
-        self.assertIn("m.yaml:11: fluxes[3]: t = 2.5 h: transfer 的通量为负（-1/h），要从不在（absent）的 d.l 往回搬", joined)
+        self.assertIn("m.yaml:11: fluxes[3]: t = 2.5 h: transfer 的通量为负（-1/h），要从不在（absent）的 d.l 往回搬："
+                      "约定 1.3 说负的 transfer 通量流向 absent 的 to 端时程序停下报错", joined)
         self.assertIn("m.yaml:12: fluxes[4]: t = 2.5 h: ln 要求 x + offset > 0，读到 -1.5（来自 d.s）", joined)
 
     def test_absent_ends_and_base_from(self):
