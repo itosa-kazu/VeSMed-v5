@@ -5,6 +5,7 @@ attribute of the walk's objects is either kept or named with the reason it need 
 before the first onset)."""
 from __future__ import annotations
 
+import importlib.util
 import unittest
 
 import numpy as np
@@ -19,6 +20,7 @@ from v8 import hypotheses as hy, integrate_sens as isens, laplace as lp, walk_ck
 from v8.integrate import Change
 
 TOL = dict(rtol=1e-6, atol=1e-8)
+HAS_NUMBA = importlib.util.find_spec("numba") is not None
 
 
 def result_bytes(r: isens.SensResult) -> list:
@@ -229,7 +231,7 @@ class StateLists(unittest.TestCase):
     def test_every_attribute_is_kept_or_named(self):
         for cls in wc.STORED:
             self.assertEqual(set(wc.STORED[cls]) & set(wc.NOT_STORED[cls]), set(), cls)
-        for linear in ("lu", "gmres"):
+        for linear in ("lu", "gmres") + (("lu_native",) if HAS_NUMBA else ()):
             for w in self.walks(linear):
                 for cls, obj in wc.parts(w).items():
                     self.assertEqual(type(obj).__name__, cls)

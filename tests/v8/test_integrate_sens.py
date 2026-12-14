@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import subprocess
 import sys
@@ -108,6 +109,106 @@ class LinearSolve(unittest.TestCase):
         self.assertIn("不换解法", r.stopped[0].message)
         self.assertLess(r.stats["steps"], full.stats["steps"])
         self.assertEqual(r.stats["gmres_iterations"], 0)
+
+
+HAS_NUMBA = importlib.util.find_spec("numba") is not None
+
+
+def random_w(rng, n, dense, dominant):
+    """A sparse W with every diagonal stored: random pattern, values in [-1, 1], diagonal made dominant or not."""
+    A = sp.random(n, n, density=dense, random_state=rng, data_rvs=lambda k: rng.uniform(-1, 1, k)).tocsc()
+    A = (A + sp.diags(rng.uniform(1.0, 2.0, n) * (n * dense + 1.0 if dominant else 1.0))).tocsc()
+    A.sum_duplicates()
+    A.sort_indices()
+    return A
+
+
+@unittest.skipUnless(HAS_NUMBA, "numba not installed")
+class NativeLU(unittest.TestCase):
+    """Linear("lu_native"): scipy's LU (same options) in machine code.  Arbitrary numbers, no medical content."""
+
+    def stats(self):
+        return {"linear_columns": 0, "gmres_iterations": 0, "gmres_not_converged": 0}
+
+    def test_solves_as_scipy_does_to_rounding(self):
+        rng = np.random.default_rng(7)
+        st = self.stats()
+        for k in range(40):
+            n = int(rng.integers(2, 60))
+            W = random_w(rng, n, float(rng.uniform(0.02, 0.3)), dominant=k % 2 == 0)
+            a, b = isens.Linear("lu", st), isens.Linear("lu_native", st)
+            if not a.factor(W):
+                continue
+            self.assertTrue(b.factor(W))
+            for B in (rng.normal(size=n), rng.normal(size=(n, 3)), np.zeros((n, 2))):
+                try:
+                    xa = a.solve(B)
+                except isens.LinearMiss as miss:
+                    with self.assertRaises(isens.LinearMiss) as got:
+                        b.solve(B)
+                    self.assertEqual(got.exception.columns, miss.columns)
+                    continue
+                xb = b.solve(B)
+                self.assertEqual(xa.shape, xb.shape)
+                np.testing.assert_allclose(xb, xa, rtol=1e-9, atol=1e-12 * float(np.max(np.abs(xa), initial=1.0)))
+        self.assertGreater(st["linear_columns"], 0)
+
+    def test_keeps_a_row_that_reads_only_itself(self):
+        W = sp.csc_matrix(np.array([[1.014, 0.0, 0.0, 0.0], [1.88, 3.477, 0.64, 1.377], [0.262, 2.61, 1.0, 0.0],
+                                    [2.144, -2.798, 1.378, -0.946]]))
+        lin = isens.Linear("lu_native", self.stats())
+        self.assertTrue(lin.factor(W))
+        self.assertIsNotNone(lin.fac)
+        x = lin.solve(np.array([0.0, 0.443, 0.051, -0.38]))
+        self.assertEqual(x[0], 0.0)
+        np.testing.assert_allclose(W @ x, [0.0, 0.443, 0.051, -0.38], atol=1e-9)
+
+    def test_residual_above_the_gmres_line_is_named(self):
+        lin = isens.Linear("lu_native", self.stats())
+        self.assertTrue(lin.factor(sp.csc_matrix(np.array([[1.0, 1e10], [1e10, 1.0]]))))
+        with self.assertRaises(isens.LinearMiss) as got:
+            lin.solve(np.array([[1.0, 1.0], [1.0, 0.0]]))
+        self.assertGreater(got.exception.worst, integrate.GMRES_RTOL)
+        self.assertEqual(got.exception.columns, 1)
+        ok = isens.Linear("lu_native", self.stats())
+        self.assertTrue(ok.factor(sp.csc_matrix(np.array([[4.0, 1.0], [1.0, 3.0]]))))
+        ok.solve(np.array([[1.0, 0.0], [1.0, 0.0]]))
+        with np.errstate(all="ignore"):
+            x = ok.solve(np.array([np.nan, 1.0]))
+        self.assertTrue(np.isnan(x).all())
+
+    def test_a_pivot_off_the_diagonal_is_left_to_scipy(self):
+        """A diagonal that is 0 once eliminated (SuperLU takes another row there), a pattern without its diagonal, and
+        an exactly singular W: scipy factors them, as kind "lu" does."""
+        st = self.stats()
+        for W in (sp.csc_matrix(np.array([[2.0, -2.0, -1.0], [1.0, 1.0, -1.0], [-2.0, 1.0, 1.0]])),
+                  sp.csc_matrix(np.array([[0.0, 2.0], [3.0, 1.0]]))):
+            a, b = isens.Linear("lu", st), isens.Linear("lu_native", st)
+            self.assertTrue(a.factor(W))
+            self.assertTrue(b.factor(W))
+            self.assertIsNone(b.fac)
+            B = np.arange(1.0, W.shape[0] + 1)
+
+            def outcome(lin):
+                try:
+                    with np.errstate(all="ignore"):
+                        return lin.solve(B).tobytes()
+                except isens.LinearMiss as miss:      # a zero diagonal: the residual's scale d is 0 (both kinds)
+                    return repr((miss.worst, miss.columns))
+            self.assertEqual(outcome(a), outcome(b))
+        self.assertFalse(isens.Linear("lu_native", st).factor(sp.csc_matrix(np.array([[1.0, 2.0], [2.0, 4.0]]))))
+        self.assertFalse(isens.Linear("lu_native", st).factor(sp.csc_matrix(np.array([[1.0, np.inf], [0.0, 1.0]]))))
+
+    def test_walk_as_with_scipy(self):
+        a, m = linear_system()
+        c = compiled(m)
+        y, present = start(c, {f"d.s{i}": float(i + 1) for i in range(4)})
+        ra = isens.run(c, y, present, 0.0, 10.0, S0=np.eye(4), t_out=[3.0, 10.0], linear="lu", **FD)
+        rb = isens.run(c, y, present, 0.0, 10.0, S0=np.eye(4), t_out=[3.0, 10.0], linear="lu_native", **FD)
+        self.assertEqual(rb.stopped, [])
+        self.assertEqual(ra.stats, rb.stats)
+        np.testing.assert_allclose(rb.y, ra.y, rtol=1e-12)
+        np.testing.assert_allclose(rb.S, ra.S, rtol=1e-12, atol=1e-15)
 
 
 class ClosedForm(unittest.TestCase):

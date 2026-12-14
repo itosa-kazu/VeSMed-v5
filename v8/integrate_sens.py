@@ -81,6 +81,10 @@ DIFF = 1e-6            # relative step of the central differences (d inflow/dp, 
 # real case (504 cells, about 1200 nonzeros, 274 W): 1.4 ms per step against 21.5 ms for "gmres" (Jacobi-GMRES,
 # integrate.GMRES_*, bench_krylov); a dense LU of the same W took 363 ms.  "gmres" stays as the other choice.
 LINEAR = "lu"
+# "lu_native" (12-15, v8-step (d)): the same LU in machine code (native_lu.py), 916 -> 41 us per factorization and
+# 68 -> 18 us per one-column solve on that W; it differs from SuperLU at the level of rounding (supernodes against
+# columns), and that was enough to turn one fit (a start resting on a flat point, where whether L rose was decided
+# by rounding) another way: log Z moved by 2e-5.  So it is not the default; it is there to be chosen.
 # The LU keeps its pivots on the diagonal (SuperLU's symmetric mode with a symmetric ordering, and a diagonal pivot
 # threshold of 0: another row is taken only where the diagonal is exactly 0).  Then a cell whose rate reads nothing
 # but itself is solved from its own row alone, as in the exact solution: a non-negative cell held at exactly 0 stays
@@ -188,18 +192,74 @@ class LinearMiss(Exception):
         self.worst, self.columns = worst, columns
 
 
+class LuPlan:
+    """What the "lu_native" LU of one W pattern needs, made once per pattern (``lu_plan``): SuperLU's own order for
+    it (splu with LU_OPTIONS on the same pattern with values that keep every pivot on the diagonal; that order
+    depends on the pattern only), W's columns in that order, and the fill of L and U (native_lu.symbolic)."""
+
+    def __init__(self, W: sp.csc_matrix):
+        from . import native_lu
+        self.k = native_lu
+        n = W.shape[0]
+        col = np.repeat(np.arange(n), np.diff(W.indptr))
+        on_diag = col == W.indices
+        self.ok = bool(np.count_nonzero(on_diag) == n)     # every diagonal stored (else scipy factors this pattern)
+        if not self.ok:
+            return
+        self.diag = np.flatnonzero(on_diag)[np.argsort(col[on_diag], kind="stable")]   # W.data place of W[j, j]
+        dummy = sp.csc_matrix((np.where(on_diag, n + 1.0, 1.0), W.indices, W.indptr), shape=W.shape)
+        lu = splu(dummy, **LU_OPTIONS)
+        self.ok = bool(np.array_equal(lu.perm_r, lu.perm_c))
+        if not self.ok:
+            return
+        pinv = np.asarray(lu.perm_c, dtype=np.int64)        # original index -> place in the order
+        self.q = np.argsort(pinv).astype(np.int64)            # place in the order -> original index
+        lens = np.diff(W.indptr).astype(np.int64)[self.q]
+        self.a_ptr = np.r_[0, np.cumsum(lens)].astype(np.int64)
+        self.a_src = (np.repeat(W.indptr[self.q].astype(np.int64) - self.a_ptr[:-1], lens)
+                      + np.arange(len(W.indices), dtype=np.int64))
+        self.a_row = pinv[W.indices[self.a_src]]
+        self.l_ptr, self.l_row, self.u_ptr, self.u_row = native_lu.symbolic(n, self.a_ptr, self.a_row)
+
+
+_LU_PLANS: dict = {}      # W's pattern -> LuPlan, shared by every walk of the process
+LU_PLANS_KEPT = 64        # patterns kept (a pass meets a handful; not a model number)
+
+
+def lu_plan(W: sp.csc_matrix) -> LuPlan:
+    key = (W.shape[0], W.indptr.tobytes(), W.indices.tobytes())
+    plan = _LU_PLANS.get(key)
+    if plan is None:
+        plan = LuPlan(W)
+        if len(_LU_PLANS) >= LU_PLANS_KEPT:
+            _LU_PLANS.pop(next(iter(_LU_PLANS)))
+        _LU_PLANS[key] = plan
+    return plan
+
+
 class Linear:
-    """One W per step, solved for any number of right-hand sides: sparse LU or batched Jacobi-GMRES."""
+    """One W per step, solved for any number of right-hand sides: sparse LU (scipy's, or the same factorization in
+    machine code, "lu_native") or batched Jacobi-GMRES."""
 
     def __init__(self, kind: str, stats: dict):
-        if kind not in ("gmres", "lu"):
-            raise ValueError(f"linear must be 'gmres' or 'lu', not {kind!r}")
+        if kind not in ("gmres", "lu", "lu_native"):
+            raise ValueError(f"linear must be 'gmres', 'lu' or 'lu_native', not {kind!r}")
         self.kind, self.stats = kind, stats
 
     def factor(self, W: sp.csc_matrix) -> bool:
         if not np.all(np.isfinite(W.data)):
             return False
-        if self.kind == "lu":
+        if self.kind == "lu_native":
+            plan = lu_plan(W)
+            if plan.ok:
+                l_val, u_val, u_diag = np.empty(len(plan.l_row)), np.empty(len(plan.u_row)), np.empty(W.shape[0])
+                if plan.k.factor(W.data, plan.a_ptr, plan.a_row, plan.a_src, plan.l_ptr, plan.l_row, plan.u_ptr,
+                                 plan.u_row, l_val, u_val, u_diag) < 0:
+                    self.fac = (plan, l_val, u_val, u_diag)
+                    self.W, self.d = W, W.data[plan.diag]
+                    return True
+            self.fac = None        # a pivot that is not on the diagonal (or a pattern without its diagonal): scipy
+        if self.kind in ("lu", "lu_native"):
             try:
                 self.lu = splu(W, **LU_OPTIONS)
             except RuntimeError:          # exactly singular
@@ -230,7 +290,16 @@ class Linear:
     def solve(self, B: np.ndarray) -> np.ndarray:
         one = B.ndim == 1
         self.stats["linear_columns"] += 1 if one else B.shape[1]
-        if self.kind == "lu":
+        if self.kind == "lu_native" and self.fac is not None:
+            plan, l_val, u_val, u_diag = self.fac
+            W = self.W
+            X, bad, worst = plan.k.solve(np.ascontiguousarray(B.reshape(len(B), -1), dtype=np.float64), plan.q,
+                                         plan.l_ptr, plan.l_row, l_val, plan.u_ptr, plan.u_row, u_val, u_diag,
+                                         W.indptr, W.indices, W.data, self.d, GMRES_RTOL)
+            if bad:
+                raise LinearMiss(float(worst), int(bad))
+            return X[:, 0] if one else X
+        if self.kind in ("lu", "lu_native"):
             X = self.lu.solve(B)
             self.residual(B, X)
             return X
