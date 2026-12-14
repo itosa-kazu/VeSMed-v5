@@ -32,6 +32,15 @@ f- the right-hand side just before, f+ just after (new inputs, cells switched).
   / (d inflow/dt), both by central differences along S and along f; its row is -f+_i dτ/dp.
 - Fixed-time changes (inputs, seeds) do not move with p: S+ = G S-.
 
+A disease with its own fluxes joins the system only at its onset (b6 第 13 条: before onset they are not compiled
+in at all).  An onset may therefore carry the system to walk from then on (``Onset.system``, e.g.
+``disease.compiled_for`` of the instances active after it): the cells are the same, the fluxes and the inputs read
+differ.  At the onset the walk takes f- from the old system, swaps the right-hand side, the analytic Jacobian and
+the feeds, carries every input over by name (value at τ, slope), sets the onset's own inputs, runs the actions, and
+takes f+ from the new system: the same jump formula, so the t column is G f- - f+ across the swap.  Inputs that only
+a later system reads may be given from the start (``inputs0``) or by changes; they are held by name until a system
+reads them.  Onsets at one time act in the order of ``Onset.name`` (b6 第 13 条: by instance name), then column order.
+
 Bounds (DESIGN §3, batch 23n 乙): a present linear cell past its bound by no more than its own
 absolute tolerance is put on the bound (counted per cell in ``snaps``); past it by more, the step
 is rejected and retried smaller, and a crossing whose rate still points outward at the bound stops
@@ -83,6 +92,8 @@ class Onset:
     inputs: Mapping[str, float | tuple[float, float]] = field(default_factory=dict)
     d_inputs: Mapping[str, tuple[float, float]] = field(default_factory=dict)
     trigger: str = "onset"
+    name: str = ""                                     # instance name: onsets at one time act in this order
+    system: Compiled | None = field(default=None, compare=False)   # the system from this onset on (None: keep)
 
 
 @dataclass
@@ -209,6 +220,9 @@ class Walk:
         self.rhs = Rhs(c)
         self.jac = AnalyticJacobian(c, self.rhs)
         self.feeds = absent.Feeds(c)
+        self.reads = set(c.inputs)
+        self.known = set(c.inputs)                     # inputs any system of this walk reads (``run`` adds the onsets')
+        self.held: dict[str, tuple[float, float, float]] = {}   # inputs no current flux reads: name -> (value, slope, since)
         self.stats = {"steps": 0, "rejected": 0, "nfev": 0, "njev": 0, "linear_columns": 0,
                       "gmres_iterations": 0, "gmres_not_converged": 0, "event_cuts": 0}
         self.linear = Linear(linear, self.stats)
@@ -519,13 +533,61 @@ class Walk:
         return [Problem("(积分)", None, "", f"t = {t:.10g} h: 步长缩到不能再缩（最后试的 h = {h:.3g} h），"
                                            f"带灵敏度的前推走不下去：{why}")] + guard.check(self.c, ev, y, self.present)
 
+    # ------------------------------------------------------------ systems ---
+    def given(self, t: float, given: Mapping, first: bool = False) -> list[Problem]:
+        """Inputs at t: those the current system reads go in (``integrate.set_inputs``); those only a later system reads
+        are held by name; a name no system of the walk reads is named by set_inputs as before."""
+        here = {}
+        for name, v in given.items():
+            if name in self.reads or name not in self.known:
+                here[name] = v
+            else:
+                a, b = v if isinstance(v, tuple) else (v, 0.0)
+                self.held[name] = (float(a), float(b), t)
+        return set_inputs(self.c, self.rhs, t, here, first)
+
+    def use(self, c: Compiled, t: float) -> tuple[list[str], list[Problem]]:
+        """Walk ``c`` from t on: same cells, its own fluxes and inputs.  Returns (inputs c reads that nothing carried
+        over, problems)."""
+        if c is self.c:
+            return [], []
+        if tuple(c.cells) != tuple(self.c.cells):
+            return [], [Problem("(起病)", None, "", f"t = {t:.10g} h: 起病后的系统和起病前的格不同（{c.n} 格对 "
+                                                   f"{self.c.n} 格），灵敏度的行接不上")]
+        value, slope = self.rhs.inputs.at(t), self.rhs.inputs.slope
+        for j, name in enumerate(self.c.inputs):
+            self.held[name] = (float(value[j]), float(slope[j]), t)
+        owned = {self.c.inputs[j]: v for j, v in self.owner.items()}
+        present = self.present.copy()
+        self.c, self.reads = c, set(c.inputs)
+        self.rhs = Rhs(c)
+        self.rhs.present = present
+        self.jac = AnalyticJacobian(c, self.rhs)
+        self.feeds = absent.Feeds(c)
+        v, s, missing = np.zeros(len(c.inputs)), np.zeros(len(c.inputs)), []
+        for j, name in enumerate(c.inputs):
+            if name in self.held:
+                a, b, since = self.held.pop(name)
+                v[j], s[j] = a + b * (t - since), b
+            else:
+                missing.append(name)
+        self.rhs.inputs = Inputs(v, s, t)
+        index = {name: j for j, name in enumerate(c.inputs)}
+        self.owner = {index[name]: o for name, o in owned.items() if name in index}
+        return missing, []
+
     # ------------------------------------------------------------ jumps ---
     def onset(self, k: int, on: Onset, y: np.ndarray, S: np.ndarray, d0: int) -> list[Problem]:
         """The onset's inputs, then its actions; columns t[k], ξ[k] per the jump formula (see the module text)."""
         t = on.t
         ct, cx = d0 + 2 * k, d0 + 2 * k + 1
         f_minus = self.f(t, y)
+        missing, problems = self.use(on.system, t) if on.system is not None else ([], [])
+        if problems:
+            return problems
         problems = set_inputs(self.c, self.rhs, t, on.inputs, first=False)
+        problems += [Problem("(输入)", None, name, f"t = {t:.10g} h 起病后的系统读这个输入，起点、变化、起病都没给它的值")
+                     for name in missing if name not in on.inputs]
         index = {name: j for j, name in enumerate(self.c.inputs)}
         for name in sorted(on.inputs):
             if name in index:
@@ -574,7 +636,7 @@ class Walk:
 
     def change(self, ch: Change, y: np.ndarray, S: np.ndarray) -> list[Problem]:
         """A fixed-time change: inputs (an onset's ownership of them ends), seeds (S row scaled or cleared)."""
-        problems = set_inputs(self.c, self.rhs, ch.t, ch.inputs, first=False)
+        problems = self.given(ch.t, ch.inputs)
         index = {name: j for j, name in enumerate(self.c.inputs)}
         for name in ch.inputs:
             self.owner.pop(index.get(name, -1), None)
@@ -599,8 +661,10 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
         rtol: float = RTOL, atol=ATOL, linear: str = "gmres") -> SensResult:
     """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
 
-    At one time: changes first, then onsets in the order given.  An output at a breakpoint shows the
-    state just before it; an output at t0 the state after t0's breakpoints (as integrate.run).
+    At one time: changes first, then onsets by ``Onset.name``, then in the order given.  An output at a breakpoint
+    shows the state just before it; an output at t0 the state after t0's breakpoints (as integrate.run).
+    An onset with a ``system`` walks that system from then on; ``inputs0`` and ``changes`` may name inputs only a
+    later system reads (held until then).
     """
     d0 = 0 if S0 is None else np.asarray(S0).reshape(c.n, -1).shape[1]
     m = d0 + 2 * len(onsets)
@@ -612,20 +676,23 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     if d0:
         S[:, :d0] = np.asarray(S0, dtype=float).reshape(c.n, d0)
     S[~w.present] = 0.0
-    stopped = set_inputs(c, w.rhs, t0, dict(inputs0 or {}), first=True)
+    for on in onsets:
+        if on.system is not None:
+            w.known |= set(on.system.inputs)
+    stopped = w.given(t0, dict(inputs0 or {}), first=True)
     outs = sorted(float(t) for t in t_out if t0 <= t <= t_stop)
-    marks = sorted([(ch.t, 0, k) for k, ch in enumerate(changes) if t0 <= ch.t <= t_stop] +
-                   [(on.t, 1, k) for k, on in enumerate(onsets) if t0 <= on.t <= t_stop])
+    marks = sorted([(ch.t, 0, "", k) for k, ch in enumerate(changes) if t0 <= ch.t <= t_stop] +
+                   [(on.t, 1, on.name, k) for k, on in enumerate(onsets) if t0 <= on.t <= t_stop])
     t = t0
     while not stopped:
-        for when, kind, k in [mk for mk in marks if mk[0] == t]:
+        for when, kind, _, k in [mk for mk in marks if mk[0] == t]:
             stopped += w.change(changes[k], y, S) if kind == 0 else w.onset(k, onsets[k], y, S, d0)
             w.h = None
         marks = [mk for mk in marks if mk[0] > t]
         if stopped:
             break
         w.at_once(t, y, S)
-        found = guard.check(c, w.rhs.evaluate(t, y), y, w.present)
+        found = guard.check(w.c, w.rhs.evaluate(t, y), y, w.present)
         if found:
             stopped += found
             break

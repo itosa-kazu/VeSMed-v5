@@ -62,7 +62,7 @@ class Glue(unittest.TestCase):
             want -= p * d2            # E[-∂² ln P] = Σ P_k (∂ ln P_k)²
         self.assertAlmostEqual(G.fisher(o, pred, lk.reading(o, "1+")), want, places=5)
 
-    def test_a_disease_with_fluxes_is_refused_by_name(self):
+    def test_a_disease_with_fluxes_carries_its_system(self):
         m = obs_model()
         m.files["diseases/a.yaml"] = TOY + ("variables_written: [a.x, a.y]\nfluxes:\n"
                                             "  - {target: a.y, role: production, source: disease.intensity, kernel: linear, weight: 1.0}\n")
@@ -70,7 +70,11 @@ class Glue(unittest.TestCase):
             m.write(Path(tmp) / "model")
             dm = D.load(Path(tmp) / "model")
         h = G.Onsets(dm, dm.model.compiled, [("toy_a", "")], [lambda t: (0.0, 0.0, 0.0)])
-        self.assertTrue(any("integrate_sens 一条路只走一个系统" in p for p in h.problems), h.problems)
+        self.assertEqual(h.problems, [])
+        on, = h.onsets(np.array([1.0, 0.3]))
+        self.assertIs(on.system, h.system_all())
+        self.assertEqual(on.inputs, {D.local(D.LOCAL_INTENSITY, "toy_a"): 0.3})
+        self.assertEqual(on.name, "toy_a")
 
     def test_toy_disease_and_checks_give_a_finite_evidence(self):
         c, d = C, DM.diseases["toy_a"]

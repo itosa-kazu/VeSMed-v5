@@ -20,6 +20,10 @@ p = number of unknowns.  Exact when the course is linear in θ and everything is
 A direction A does not bound (an eigenvalue at numerical zero: neither the findings nor the prior
 hold it) is reported by the columns it moves; no ridge is added and no evidence is given.
 
+The evidence step walks one notch tighter: a forward built by ``walk`` carries ``forward.final``, the same walk at
+rtol and atol × EVIDENCE_TIGHTEN; once LM stops, L, g and A at θ* are taken again from it (the error control is on
+the state only, so the columns of S, hence A and its log det, are good to fewer digits than the state; b7a 第 19 行).
+
 Several starts (numerical, against local maxima): each start is fitted; maxima closer than one
 posterior standard deviation (Mahalanobis² < 1 under the better one's A) are one peak; the
 evidences of distinct peaks add (log-sum-exp).
@@ -45,6 +49,7 @@ LAMBDA0 = 1e-3         # LM damping at the start, relative to diag(A)
 LAMBDA_STEP = 10.0     # damping up after a failed trial, down after a good one
 LAMBDA_MAX = 1e16      # damping at which no step can improve L any more: stop and report
 SAME_PEAK = 1.0        # Mahalanobis² below which two maxima are one peak for the Gaussian approximation
+EVIDENCE_TIGHTEN = 0.1  # the evidence step's tolerances relative to the search's: one notch (a decade) tighter
 
 
 @dataclass
@@ -112,8 +117,9 @@ def joint(v_prior: Prior, d: int, hypothesis: Hypothesis | None) -> Prior:
 
 def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: float, times: Sequence[float],
          hypothesis: Hypothesis | None = None, inputs0: Mapping | None = None, changes: tuple[Change, ...] = (),
-         dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = "gmres") -> Forward:
-    """θ -> Course by integrate_sens: y0 = centre + basis v, onsets from the hypothesis."""
+         dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = "gmres", final: bool = True) -> Forward:
+    """θ -> Course by integrate_sens: y0 = centre + basis v, onsets from the hypothesis.  ``forward.final``: the same
+    walk one notch tighter, for the evidence step (``final=False``: none)."""
     basis = np.asarray(basis, dtype=float).reshape(c.n, -1)
     d = basis.shape[1]
     times = tuple(float(t) for t in times)
@@ -127,6 +133,10 @@ def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: floa
             return Course(np.zeros((len(times), c.n)), np.zeros((len(times), c.n, len(theta))),
                           np.zeros((len(times), c.n), dtype=bool), r.stopped or ["(没走到最后一个所见的时刻)"])
         return Course(np.nan_to_num(r.y), r.S, r.present, [])
+    if final:
+        forward.final = walk(c, centre, basis, present, t0, times, hypothesis, inputs0, changes, dfdp,
+                             rtol * EVIDENCE_TIGHTEN, np.asarray(atol, dtype=float) * EVIDENCE_TIGHTEN, linear,
+                             final=False)
     return forward
 
 
@@ -213,6 +223,13 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
             break
     else:
         message = f"{MAX_ITER} 次试步用完（|g| = {np.linalg.norm(cur.grad):.3g}）"
+    tight = getattr(forward, "final", None)
+    if tight is not None:
+        again = evaluate(cur.theta, tight, likelihood, prior)
+        if again is None:
+            message = (message + "；" if message else "") + "收紧一档的前推在峰上走不下去，证据用搜索那一档的"
+        else:
+            cur = again
     return peak(cur, names, converged, trials, message)
 
 
