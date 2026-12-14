@@ -91,17 +91,19 @@ class Entry(unittest.TestCase):
     def test_the_pairs_bound_carries_both_onset_priors_mass(self):
         """丙1 (DESIGN §6): a pair's bound is log p_sat + log m_a + log m_b, m the mass of each disease's own onset prior
         over its walk's window: here a constant rate e^intercept per year (no covariates) times the lag (median 5 h,
-        log_sd 0.5) over [reach, 0), reach the lag's 1 − tol quantile, so log m = intercept − ln 8766 + ln(1 − tol)."""
+        log_sd 0.5) over [reach, 0), reach the lag's 1 − tol quantile, times the presentation window 168 h (t6d 7.1), so
+        log m = intercept − ln 8766 + ln 168 + ln(1 − tol); the same disease twice takes off ln 2! (t6d 7.1), as the
+        evidence's own prior does (laplace_glue.Onsets.log_prior)."""
         import re
         from v8 import hypotheses
         rows = {r["key"]: r for r in self.res["search"]["rows"]}
-        m = {d: float(DISEASES[d].split("intercept: ")[1].split("}")[0]) - math.log(8766.0) + math.log(1.0 - hypotheses.TOL)
-             for d in DISEASES}
+        m = {d: float(DISEASES[d].split("intercept: ")[1].split("}")[0]) - math.log(8766.0) + math.log(168.0)
+             + math.log(1.0 - hypotheses.TOL) for d in DISEASES}
         for a, b in (("toy_a", "toy_a"), ("toy_a", "toy_b"), ("toy_b", "toy_b")):
             why = [w for w in rows[f"{a}+{b}"]["why"] if w.startswith("上界：")]
             self.assertEqual(len(why), 1, rows[f"{a}+{b}"]["why"])
             got = float(re.search(r"log m (\S+)$", why[0]).group(1))
-            self.assertAlmostEqual(got, m[a] + m[b], delta=2e-4)
+            self.assertAlmostEqual(got, m[a] + m[b] - (math.log(2.0) if a == b else 0.0), delta=2e-4)
 
     def test_unassessed_words_carried_as_they_are(self):
         rows = {r["key"]: r for r in self.res["search"]["rows"]}

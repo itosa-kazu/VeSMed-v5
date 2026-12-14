@@ -634,6 +634,9 @@ class WalkProblem:
         seeds = [[np.asarray(e, dtype=float) for e in self.starts_for(d)] for d in key]
         starts = tuple(np.concatenate(c) for c in itertools.product(*seeds))
         mass = sum((self.log_mass_for(d) or 0.0) if self.log_mass_for else 0.0 for d in key)
+        if self.log_mass_for:       # the same symmetry factor the hypothesis' own prior takes off (7.1, t6d)
+            from .laplace_glue import log_symmetry
+            mass -= log_symmetry(key)
         return Candidate(key, hyp, starts, min(mass, 0.0), any(d in self.catchall for d in key),
                          list(problems) + more, notes)
 

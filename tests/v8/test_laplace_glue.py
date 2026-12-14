@@ -81,12 +81,30 @@ class Glue(unittest.TestCase):
         prior c and the toy's lognormal lag, median 10 h, log_sd 0.5): c · Φ((ln Δt_max − ln 10) / 0.5)."""
         from scipy.stats import norm
         h = G.Onsets(DM, C, [("toy_a", "")], [lambda t: (-9.0, 0.0, 0.0)], presented_at=0.0)
-        for lo in (-3.0, -20.0, -400.0):
-            want = -9.0 + math.log(norm.cdf((math.log(-lo) - math.log(10.0)) / 0.5))
+        for lo in (-3.0, -20.0, -400.0):    # t6d 7.1: each onset prior carries the presentation window 168 h
+            want = -9.0 + math.log(168.0) + math.log(norm.cdf((math.log(-lo) - math.log(10.0)) / 0.5))
             self.assertAlmostEqual(h.log_mass(0, lo), want, delta=2e-4)
         t = -7.0
         self.assertEqual(h.onset_log_prior(0, t)[0] + G.intensity_prior(DM.diseases["toy_a"], 0.3)[0],
                          h.log_prior(np.array([t, 0.3]))[0])
+
+    def test_each_instance_carries_the_presentation_window_and_a_repeated_disease_its_symmetry(self):
+        """q6 第 1 条 (写法约定 t6d 7.1): ln p_d(t) = ln(Δt_pres · λ_h) + ln p_lag, Δt_pres = 168 h, once per instance;
+        the same disease twice in one hypothesis takes off ln 2!; two different diseases take off nothing."""
+        d = DM.diseases["toy_a"]
+        tp = lambda t: (-9.0, 0.0, 0.0)
+        one = G.Onsets(DM, C, [("toy_a", "")], [tp])
+        self.assertAlmostEqual(one.onset_log_prior(0, -7.0)[0], -9.0 + math.log(168.0) + G.lag_prior(d, 7.0)[0],
+                               places=12)
+        self.assertAlmostEqual(one.log_prior(np.array([-7.0, 0.3]))[0],
+                               -9.0 + math.log(168.0) + G.lag_prior(d, 7.0)[0] + G.intensity_prior(d, 0.3)[0], places=12)
+        two = G.Onsets(DM, C, [("toy_a", "toy_a#1"), ("toy_a", "toy_a#2")], [tp, tp])
+        e = np.array([-7.0, 0.3, -5.0, -0.2])
+        each = [-9.0 + math.log(168.0) + G.lag_prior(d, -t)[0] + G.intensity_prior(d, x)[0]
+                for t, x in ((-7.0, 0.3), (-5.0, -0.2))]
+        self.assertAlmostEqual(two.log_prior(e)[0], sum(each) - math.log(2.0), places=12)
+        self.assertEqual(G.log_symmetry(["a", "b"]), 0.0)
+        self.assertAlmostEqual(G.log_symmetry(["a", "b", "a", "a"]), math.log(6.0), places=14)
 
     def test_toy_disease_and_checks_give_a_finite_evidence(self):
         c, d = C, DM.diseases["toy_a"]

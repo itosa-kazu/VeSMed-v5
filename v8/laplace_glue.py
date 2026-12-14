@@ -16,12 +16,14 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
   to it there.  A disease with neural blocks is refused by name (b6 第 8 条: not compiled yet).
   The prior per onset: ln λ_h(P_pre(t)) from ``disease.onset_log_rate`` (its own derivative; the second by a
   central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form), plus
+  ln Δt_pres (``PRESENTATION_WINDOW_H``, t6d 7.1, q6 第 1 条) plus
   ln p_lag(Δt = presented_at - t) of the disease's onset_lag_h (lognormal, closed form): 写法约定 t5e 7.1 puts the
   lag into the onset time's prior ("起病与就诊呈现的联合先验密度为瞬时发生率 λ_h(P_pre(t_onset)) 与滞后先验密度
   p_lag(t0 - t_onset) 之积", Gemini 12-14 16:27), so ``lag`` is on by default (``lag=False`` leaves it out, for
   tests).  The rate's term is the rate alone (q4 12-14, 7.1 now: 「不减 −∫_{t_from}^{t_onset} λ_{d,h}(s) ds
   生存项」); ``disease.onset_log_density`` (b6, with the survival term) is no longer used here.  Diseases not in a
-  hypothesis get no factor (7.1, q4 第 2 条: 「不乘其余未列之病的 ∏_{d∉H} exp(−∫λ_{d,h} ds)」).
+  hypothesis get no factor (7.1, q4 第 2 条: 「不乘其余未列之病的 ∏_{d∉H} exp(−∫λ_{d,h} ds)」); a disease that appears
+  m_d times in one hypothesis takes off ln(m_d!) (``log_symmetry``, t6d 7.1).
 - Background and treatment: ``laplace.walk(c, ..., inputs0=treatment.after_presentation(c_all, sch, plan, t0),
   changes=plan.changes(c_all, t0, t_end))`` with ``c = hypothesis.c`` (the system before any onset) and
   ``c_all = hypothesis.system_all()`` (every instance's fluxes in): inputs only a disease's fluxes read are held until
@@ -36,6 +38,19 @@ import numpy as np
 
 from . import disease as D, integrate_sens, laplace, likelihood as lk
 from .integrate_sens import DIFF
+
+# 写法约定 t6d 7.1 (q6 第 1 条): the clinical presentation window Δt_pres each onset prior is multiplied by, so that
+# Δt_pres · λ_h is dimensionless: 「presentation_window_h = 168.0（7 天 = 1 周）」.
+PRESENTATION_WINDOW_H = 168.0
+
+
+def log_symmetry(disease_ids) -> float:
+    """Σ_d ln(m_d!) over one unordered hypothesis' disease ids, m_d how often disease d appears in it (7.1, q6 第 1 条:
+    「若同一个 disease_id 在同一无序假设中出现 m_d ≥ 2 次 … 减去对称因子 Σ_d ln(m_d!)」); 0.0 when none repeats."""
+    counts: dict[str, int] = {}
+    for did in disease_ids:
+        counts[did] = counts.get(did, 0) + 1
+    return float(sum(math.lgamma(m + 1) for m in counts.values() if m > 1))
 
 
 def input_vector(c, given: Mapping[str, Any]) -> np.ndarray:
@@ -191,6 +206,7 @@ class Onsets:
         self.names = tuple(label or did for did, label in self.instances)
         self.time_priors = tuple(time_priors)
         self.lag, self.presented_at = lag, float(presented_at)
+        self.log_symmetry = log_symmetry(did for did, _ in self.instances)
         self.problems: list[str] = []
         for did, _ in self.instances:
             d = dm.diseases.get(did)
@@ -235,9 +251,11 @@ class Onsets:
         return tuple(out)
 
     def onset_log_prior(self, k: int, t: float) -> tuple[float, float, float]:
-        """(ln p(instance k's onset at t), d/dt, -d²/dt²): its time prior times the onset_lag_h density (7.1) when
-        the lag is on; the onset-time part of ``log_prior`` (the intensity's is the rest)."""
+        """(ln p(instance k's onset at t), d/dt, -d²/dt²): its time prior times the presentation window Δt_pres
+        (``PRESENTATION_WINDOW_H``, 7.1: ln(Δt_pres · λ_h)) times the onset_lag_h density (7.1) when the lag is on; the
+        onset-time part of ``log_prior`` (the intensity's and the symmetry's are the rest)."""
         lt, dt, it = self.time_priors[k](t)
+        lt = lt + math.log(PRESENTATION_WINDOW_H)
         if self.lag:
             ll, dl, il = lag_prior(self.dm.diseases[self.instances[k][0]], self.presented_at - t)
             lt, dt, it = lt + ll, dt - dl, it + il       # Δt = presented_at - t: d/dt = -d/dΔt, d²/dt² = d²/dΔt²
@@ -260,4 +278,4 @@ class Onsets:
             total += lt + lx
             g[2 * k], g[2 * k + 1] = dt, dx
             info[2 * k, 2 * k], info[2 * k + 1, 2 * k + 1] = it, ix
-        return total, g, info
+        return total - self.log_symmetry, g, info
