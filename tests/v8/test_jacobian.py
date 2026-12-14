@@ -58,6 +58,10 @@ FLUXES = """\
   - {target: c.z, role: clearance, weight: 1.0}
   - {target: c.s, role: production, weight: 0.2,
      gates: [{vars: [{var: c.z, transform: exp}], transform: hill, K: 1.0, n: 2.0, when_absent: 0.25}]}
+  - {target: c.f, role: clearance, source: c.f, kernel: linear, weight: 0.02,
+     gates: [{vars: [{var: c.z, transform: exp, when_absent: 0.3}, {var: c.b, weight: 0.5}], transform: hill, K: 1.0,
+              n: 1.5}]}
+  - {role: transfer, from: c.z, to: c.b, source: c.a, kernel: linear, weight: 0.01}
 """
 CELLS = (("c.a", "linear", "concentration"), ("c.b", "linear", "concentration"), ("c.f", "linear", "fraction"),
          ("c.s", "signed", "balance"), ("c.l", "log", "concentration"), ("c.k", "log_capacity", "capacity"),

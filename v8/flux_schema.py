@@ -11,8 +11,11 @@ the cells -- the read-only clock ``bg.age_years`` (§6.2.1), a background input
 (``background_inputs[].name``, §6.1) or a treatment input
 (``input.<treatment_id>``, §8).  Only those names are looked up here; the
 sections that define them are checked by later batches.  A flux that reads a
-derived quantity (§4) is checked but not compiled in this batch.  Disease files
-(``disease_id``, §7) are checked as a whole by a later batch.
+derived quantity (§4) is checked here and compiled with the derived quantities
+(``flux_compile``).  Disease files (``disease_id``, §7) are checked as a whole by a
+later batch; so are the files under ``treatments/`` (§8) and ``observations/`` (§9):
+here only their top-level sections are recognised (an unknown one is reported),
+and the sections are listed as not checked.
 """
 from __future__ import annotations
 
@@ -41,10 +44,15 @@ ROLE_FIELDS = {
     "target_equilibrium": COMMON + ("target", "tau_h", "base", "base_from", "gates", "add_terms"),
 }
 GATE_FIELDS = ("var", "vars", "transform", "when_absent")
-PART_FIELDS = ("var", "weight", "transform")
+PART_FIELDS = ("var", "weight", "transform", "when_absent")   # when_absent: 约定 1.3（该分量自定的 when_absent）
 ADD_FIELDS = ("var", "vars", "transform", "weight", "gates")   # 约定 2.1 第 4 条
 TAU_FIELDS = ("base", "gates")
 FILE_KEYS = ("module_id", "variables_written", "fluxes")
+# 约定 0.1 directories whose sections later batches check; 8 and 9 list what such a file declares.
+LATER_DIRS = {
+    "treatments": ("module_id", "treatments", "variables_written", "fluxes"),   # 约定 8 说明
+    "observations": ("module_id", "observations"),                             # 约定 9 (module_id: 1 注)
+}
 # 约定 6.3: the background blocks besides fluxes that write cells (checked by background_schema).
 WRITING_BLOCKS = (("baseline_shifts", None, "target"), ("events", "actions", "var"))
 ALL_PARAMS = tuple(sorted({p for spec in curves.CURVES.values() for p, _ in spec.params}))
@@ -60,6 +68,7 @@ class Part:
     weight: float
     curve: str | None             # None = the value itself
     params: tuple[float, ...]
+    when_absent: float | None = None   # this summand's contribution while its cell is absent (约定 1.3); None = 0.0
 
 
 @dataclass(frozen=True)
@@ -262,7 +271,8 @@ class Reader:
 
     # ------------------------------------------------------------ inputs ---
     def part(self, item: Any, where: str) -> Part | None:
-        """One entry of ``sources`` / ``vars``: {var, weight (default 1.0), transform (optional)}."""
+        """One entry of ``sources`` / ``vars``: {var, weight (default 1.0), transform (optional),
+        when_absent (optional: this entry's own contribution while its cell is absent, 约定 1.3)}."""
         if not isinstance(item, YMap):
             self.report(None, where, f"要写成 {{var: 名字, weight: 数}} 的映射，读到的是{describe(item)}")
             return None
@@ -273,9 +283,10 @@ class Reader:
         got = self.read_name(item["var"], item.key_lines["var"], where_join(where, "var"))
         weight = self.number(item, "weight", where, 1.0)
         curve, params = self.curve(item, "transform", where, required=False)
+        when_absent = self.number(item, "when_absent", where, 0.0) if "when_absent" in item else None
         if got is None or weight is None or ("transform" in item and curve is None):
             return None
-        return Part(got[0], got[1], weight, curve, params)
+        return Part(got[0], got[1], weight, curve, params, when_absent)
 
     def parts(self, m: YMap, one: str, many: str, where: str, required: bool) -> tuple[Part, ...] | None:
         """``one: name`` or ``many: [{var, weight}]`` (§2.2); None when unreadable or missing."""
@@ -527,9 +538,9 @@ def block_items(doc: YMap, key: str, inner: str | None) -> list[tuple[str, YMap]
 
 def read_written_list(reader: Reader, doc: YMap) -> dict[str, int] | None:
     if "variables_written" not in doc:
-        for key in ("fluxes",) + tuple(b for b, _, _ in WRITING_BLOCKS):
+        for key in ("fluxes", "neural_blocks") + tuple(b for b, _, _ in WRITING_BLOCKS):
             if key in doc:
-                rule = "约定 2.4" if key == "fluxes" else "约定 6.3"
+                rule = "约定 2.4" if key in ("fluxes", "neural_blocks") else "约定 6.3"
                 reader.report(doc.key_lines[key], "variables_written", f"有 {key} 却缺 variables_written（{rule}）")
                 break
         return None
@@ -580,7 +591,12 @@ def check_fluxes(tree: Tree, s: Schema, inputs: dict[str, Place] | None = None) 
             continue
         if "/patient_schema/" in f"/{display}":   # batch 1 reports any key there that is not a cell or population
             continue
-        if any(k in doc for k in ("fluxes", "variables_written") + tuple(b for b, _, _ in WRITING_BLOCKS)):
+        later_dir = later_dir_of(display)
+        if later_dir is not None:
+            later_file(fs, display, doc, later_dir)
+            continue
+        if any(k in doc for k in ("fluxes", "variables_written", "neural_blocks")
+               + tuple(b for b, _, _ in WRITING_BLOCKS)):
             check_file(s, fs, display, doc)
         later = [str(k) for k in doc if k not in FILE_KEYS + ("variables", "population")]
         if later:
@@ -589,3 +605,25 @@ def check_fluxes(tree: Tree, s: Schema, inputs: dict[str, Place] | None = None) 
         names = sorted({p.name for p in flux.reads() if p.kind == "derived"})
         fs.not_checked.append(f"{flux.place.text()}: {flux.place.where} 读代数量 {', '.join(names)}，这一批不编译")
     return fs
+
+
+def later_dir_of(display: str) -> str | None:
+    """The 约定 0.1 directory (treatments / observations) a file sits in, when it is one a later batch checks."""
+    for name in sorted(LATER_DIRS):
+        if f"/{name}/" in f"/{display}":
+            return name
+    return None
+
+
+def later_file(fs: FluxSchema, display: str, doc: YMap, dir_name: str) -> None:
+    """A treatments / observations file: its top-level sections recognised (约定 8, 9), none checked or compiled."""
+    known = LATER_DIRS[dir_name]
+    for key in doc:
+        if key not in known:
+            hint = closest(str(key), list(known))
+            fs.problems.append(Problem(display, doc.key_lines[key], str(key),
+                                       f"{dir_name}/ 的文件里认不出的顶层段 {key!r}（约定 {'8' if dir_name == 'treatments' else '9'}："
+                                       f"这类文件只写 {'、'.join(known)}）" + (f"（最像：{hint}）" if hint else "")))
+    kept = [str(k) for k in doc if k in known and k != "module_id"]
+    if kept:
+        fs.not_checked.append(f"{display}: {', '.join(kept)}")

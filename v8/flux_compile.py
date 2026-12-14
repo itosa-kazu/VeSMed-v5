@@ -6,6 +6,8 @@ Layout (every array is plain numpy; the same input files give the same bytes):
   reads (``bg.age_years``, background and treatment inputs) by name after them.
   A "slot" is a cell number, or ``len(cells) + input number``.
 - a *part* is one summand ``weight * transform(slot)`` of a weighted sum (§2.2);
+  while its cell is absent it contributes its own ``when_absent`` (0.0 when not
+  written), the other summands unchanged (§1.3);
 - a *factor* is a curve of the sum of its parts: a flux kernel, a gate, a gate
   on ``tau_h``, or one ``add_terms`` entry.  Kernels and gates multiply into a
   product group (one per flux, one more per ``tau_h`` with gates, one more per
@@ -61,13 +63,14 @@ class Compiled:
     p_weight: np.ndarray
     p_curve: np.ndarray          # curves.CURVE_ID, -1 = the value itself
     p_params: np.ndarray
+    p_absent: np.ndarray         # contribution while the part's slot is absent (its when_absent, else 0.0; §1.3)
     # factors
     f_curve: np.ndarray
     f_params: np.ndarray
     f_kind: np.ndarray
     f_group: np.ndarray          # product group (kernel / gate / tau gate) or sum group (add term)
     f_flux: np.ndarray
-    f_absent_value: np.ndarray   # value when any part reads an absent cell (§1.3)
+    f_absent_value: np.ndarray   # value when every part reads an absent cell (§1.3)
     f_weight: np.ndarray         # add terms: weight; others 1.0
     f_add_gates: np.ndarray      # add terms: product group of the term's own gates, -1 if none; others -1
     # fluxes
@@ -140,14 +143,15 @@ class _Builder:
     def part(self, factor_no: int, p: Part) -> None:
         curve = -1 if p.curve is None else curves.CURVE_ID[p.curve]
         params = p.params if p.params else (0.0,) * curves.WIDTH
-        self.parts.append((factor_no, self.slot[p.name], p.weight, curve, params))
+        self.parts.append((factor_no, self.slot[p.name], p.weight, curve, params,
+                           0.0 if p.when_absent is None else p.when_absent))
 
     def factor(self, f: Factor, kind: int, group: int, flux_no: int, add_gates: int = -1) -> None:
         if kind in (KIND_GATE, KIND_TAU_GATE, KIND_ADD_GATE):
             absent = f.when_absent if f.when_absent is not None else (
                 1.0 if f.curve in curves.ABSENT_GATE_DEFAULT_ONE else 0.0)
         else:
-            absent = 0.0     # a kernel or add term reading an absent cell gives 0 (§1.3)
+            absent = 0.0     # a kernel or add term whose parts are all absent gives 0 (§1.3)
         no = len(self.factors)
         self.factors.append((curves.CURVE_ID[f.curve], f.params, kind, group, flux_no, absent, f.weight, add_gates))
         for p in f.parts:
@@ -220,7 +224,7 @@ def _compiled_from(b: _Builder, s: Schema) -> Compiled:
         extinction=np.array([float("nan") if cell.extinction_log is None else float(cell.extinction_log)
                              for cell in cells], dtype=float),
         p_factor=arr(P, 0, np.int64), p_slot=arr(P, 1, np.int64), p_weight=arr(P, 2, float),
-        p_curve=arr(P, 3, np.int64), p_params=params(P, 4),
+        p_curve=arr(P, 3, np.int64), p_params=params(P, 4), p_absent=arr(P, 5, float),
         f_curve=arr(F, 0, np.int64), f_params=params(F, 1), f_kind=arr(F, 2, np.int8),
         f_group=arr(F, 3, np.int64), f_flux=arr(F, 4, np.int64), f_absent_value=arr(F, 5, float),
         f_weight=arr(F, 6, float), f_add_gates=arr(F, 7, np.int64),

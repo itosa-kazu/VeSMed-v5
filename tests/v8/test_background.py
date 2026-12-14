@@ -120,12 +120,25 @@ class Jumps(unittest.TestCase):
         found = B.apply_jump(C, y, present, B.Jump(3.0, "bg.x", -2.0, (
             Action("d.hb", "subtract", 0.5, "none", 1.0, place), Action("d.scar", "approach_one", 0.1, "add", 1.0, place))))
         text = "\n".join(p.text() for p in found)
-        self.assertIn("approach_one 的 delta = -1.9 < 0", text)
+        self.assertIn("approach_one 的 Δ = -1.9 < 0（约定 7.2 要 Δ ≥ 0）", text)
         self.assertIn("t = 3 h bg.x 的 events 之后: d.hb = -0.3，出了定义域（不为负）", text)
         y, present = self.state({})
-        present[C.index()["d.germ"]] = True
-        found = B.apply_jump(C, y, present, B.Jump(1.0, "bg.x", 0.0, (Action("d.germ", "seed_log", 1.0, "none", 1.0, place),)))
-        self.assertIn("这格已经在了", found[0].text())
+        found = B.apply_jump(C, y, present, B.Jump(1.0, "bg.x", 0.0, (Action("d.germ", "add", 1.0, "none", 1.0, place),)))
+        self.assertIn("events[0].actions[0]: t = 1 h bg.x: d.germ 现在不在（absent），约定 7.2 说对 absent 的 log 格用 add "
+                      "报错停下，激活要用 seed_log", found[0].text())
+
+    def test_add_and_subtract_act_in_storage_and_seed_adds_amounts(self):
+        """7.2: add / subtract are u ± Δ on log_capacity and on a log cell that is there; seed_log onto a cell
+        that is there adds physical amounts (1.3)."""
+        y, present = self.state({})
+        i, place = C.index(), Place("(test)", None, "")
+        cap0 = y[i["d.cap"]]
+        present[i["d.germ"]], y[i["d.germ"]] = True, 0.7
+        acts = (Action("d.cap", "add", 0.3, "exp", 0.5, place), Action("d.cap", "subtract", 0.1, "none", 1.0, place),
+                Action("d.germ", "subtract", 0.2, "add", 1.0, place), Action("d.germ", "seed_log", 1.5, "none", 1.0, place))
+        self.assertEqual(B.apply_jump(C, y, present, B.Jump(2.0, "bg.x", 0.4, acts)), [])
+        self.assertAlmostEqual(y[i["d.cap"]], cap0 + 0.3 * math.exp(0.5 * 0.4) - 0.1, places=14)
+        self.assertAlmostEqual(y[i["d.germ"]], math.log(math.exp(0.7 - (0.2 + 0.4)) + math.exp(1.5)), places=14)
 
 
 if __name__ == "__main__":

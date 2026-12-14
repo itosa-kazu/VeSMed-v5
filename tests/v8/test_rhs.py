@@ -111,6 +111,66 @@ class Absent(unittest.TestCase):
         self.assertAlmostEqual(dy["d.b"], 1.0 / (1.0 + math.log(2.0)))   # inv_hill reads ln C as written
         self.assertAlmostEqual(dy["d.c"], math.log(2.0))
 
+    def test_one_absent_summand_does_not_zero_the_others(self):
+        """约定 1.3 (t5b): in sources / vars an absent summand contributes 0.0 (or its own when_absent); only a
+        whole group absent gives the factor's absent value (0; a gate's when_absent, inv_hill 1.0)."""
+        c = compiled(Model().cell("d.l", scale="log", category="load", absent=True, extinction=-5.0)
+                     .cell("d.m", scale="log", category="load", absent=True)
+                     .cell("d.x", mean=1.0).cell("d.a", mean=1.0).cell("d.b", mean=1.0).cell("d.c", mean=1.0)
+                     .cell("d.s", scale="signed", category="balance", mean=0.0)
+                     .mech("""\
+  - target: d.a
+    role: production
+    sources: [{var: d.l, transform: exp, weight: 2.0}, {var: d.x, weight: 0.5}]
+    kernel: hill
+    K: 1.0
+    n: 1.0
+    weight: 1.0
+  - target: d.b
+    role: production
+    weight: 1.0
+    gates: [{vars: [{var: d.l, transform: exp, when_absent: 0.7}, {var: d.x}], transform: linear}]
+  - target: d.c
+    role: production
+    weight: 1.0
+    gates: [{vars: [{var: d.l}, {var: d.m, when_absent: 0.7}], transform: inv_hill, K: 1.0, n: 1.0}]
+  - target: d.s
+    role: target_equilibrium
+    base: 1.0
+    tau_h: 2.0
+    add_terms:
+      - {vars: [{var: d.l, transform: exp}, {var: d.x, weight: 3.0}]}
+      - {var: d.m, weight: 5.0}
+""", ["d.a", "d.b", "d.c", "d.s"]))
+        x = 2.0
+        dy, ev = rate(c, {"d.x": x, "d.s": 0.0}, present={"d.l": False, "d.m": False})
+        self.assertAlmostEqual(dy["d.a"], (0.5 * x) / (1.0 + 0.5 * x), places=14)   # hill of the present summand only
+        self.assertAlmostEqual(dy["d.b"], 0.7 + x, places=14)                        # the absent one's own when_absent
+        self.assertEqual(dy["d.c"], 1.0)                                             # whole group absent: inv_hill 1.0
+        self.assertAlmostEqual(dy["d.s"], (1.0 + 3.0 * x + 0.0 - 0.0) / 2.0, places=14)
+        self.assertEqual(ev.part_absent.tolist().count(True), 6)
+        dy, _ = rate(c, {"d.x": x, "d.s": 0.0, "d.l": math.log(3.0), "d.m": 0.0})
+        self.assertAlmostEqual(dy["d.a"], (6.0 + 0.5 * x) / (1.0 + 6.0 + 0.5 * x), places=14)
+        self.assertAlmostEqual(dy["d.b"], 3.0 + x, places=14)
+        self.assertAlmostEqual(dy["d.s"], (1.0 + 3.0 + 3.0 * x + 0.0) / 2.0, places=14)
+
+    def test_transfer_from_an_absent_cell_moves_nothing(self):
+        c = compiled(Model().cell("d.l", scale="log", category="load", absent=True, extinction=-5.0)
+                     .cell("d.k", scale="log", category="load", mean=0.0).cell("d.x", mean=1.0)
+                     .mech("  - {role: transfer, from: d.l, to: d.x, source: d.k, kernel: exp, weight: 0.5}\n",
+                           ["d.l", "d.x"]))
+        dy, ev = rate(c, {"d.k": 1.0, "d.x": 1.0}, present={"d.l": False})
+        self.assertEqual((dy["d.x"], ev.flux[0], bool(ev.flux_off[0])), (0.0, 0.0, True))
+        dy, ev = rate(c, {"d.k": 1.0, "d.x": 1.0, "d.l": 0.0})
+        self.assertAlmostEqual(dy["d.x"], 0.5 * math.e, places=14)
+
+    def test_per_year_equilibrium_divides_by_8766(self):
+        c = compiled(Model().cell("d.s", scale="signed", category="balance", mean=0.0)
+                     .mech("  - {target: d.s, role: target_equilibrium, base: 3.0, tau_h: 2.0, rate_unit: per_year}\n",
+                           ["d.s"]))
+        dy, _ = rate(c, {"d.s": 1.0})
+        self.assertAlmostEqual(dy["d.s"], (3.0 - 1.0) / 2.0 / 8766.0, places=16)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,11 @@
 - An absent-capable cell that crosses below its extinction_log while falling
   goes absent at the crossing time (found on the step's dense output); the
   solver restarts there.
+- An absent log cell that a production flux (or a transfer's ``to`` end) feeds
+  with a value strictly > 0 is activated (约定 1.3): at a breakpoint at once,
+  inside a step at the time that inflow turns positive (found on the step's
+  dense output); the solver restarts there.  A cell activated this way can feed
+  another at the same moment; that one is activated then too.
 """
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ from typing import Mapping
 import numpy as np
 import scipy.sparse as sp
 from scipy.integrate import BDF
+from scipy.optimize import brentq
 from scipy.sparse.linalg import LinearOperator, gmres
 
 from . import absent, guard
@@ -58,7 +64,7 @@ class Result:
     y_end: np.ndarray
     present_end: np.ndarray
     stopped: list[Problem]         # empty = ran to the end
-    switches: list[tuple[float, str, str]]   # (t, cell, "seeded" | "absent")
+    switches: list[tuple[float, str, str]]   # (t, cell, "seeded" | "absent" | "activated")
     stats: dict[str, int]
 
 
@@ -119,6 +125,7 @@ class Run:
                       "linear_solves": 0, "gmres_not_converged": 0, "nonfinite_newton_matrix": 0,
                       "step_errors": 0}
         self.switches: list[tuple[float, str, str]] = []
+        self.feeds = absent.Feeds(c)
         self.out_t: list[float] = []
         self.out_y: list[np.ndarray] = []
         self.out_p: list[np.ndarray] = []
@@ -224,21 +231,54 @@ class Run:
         return out
 
     def accept(self, s, t_prev: float, y_prev: np.ndarray, t_b: float, outs: list[float]):
-        """Record outputs of an accepted step; cut it at an extinction (a new solver starts there)."""
+        """Record outputs of an accepted step; cut it at an extinction or an activation (a new solver starts there)."""
         self.stats["steps"] += 1
         sol = s.dense_output()
-        cut = self.extinction(sol, t_prev, s.t, y_prev, s.y)
+        cuts = [cut for cut in (self.extinction(sol, t_prev, s.t, y_prev, s.y), self.activation(sol, t_prev, s.t, s.y))
+                if cut is not None]
+        cut = min(cuts, key=lambda cut: cut[0]) if cuts else None
         t_new = s.t if cut is None else cut[0]
         while outs and outs[0] <= t_new:
             tt = outs.pop(0)
             self.record(tt, sol(tt) if tt < s.t else s.y)
         if cut is not None:
-            t_c, y_c, i = cut
-            self.rhs.present[i] = False
-            self.switches.append((t_c, self.c.cells[i], "absent"))
+            t_c, y_c, i, what = cut
+            if what == "absent":
+                self.rhs.present[i] = False
+            else:
+                y_c[i] = absent.activation_level(self.c, i)
+                self.rhs.present[i] = True
+            self.switches.append((t_c, self.c.cells[i], what))
+            self.activate_now(t_c, y_c)
             self.keep(s)
             return self.solver_at(t_c, y_c, t_b, None)
         return s
+
+    def activation(self, sol, t_a: float, t_b: float, y_b: np.ndarray):
+        """Earliest time in [t_a, t_b] where a positive inflow into an absent log cell begins (约定 1.3)."""
+        present = self.rhs.present
+        fed = self.feeds.fed(self.rhs.evaluate(t_b, y_b).flux, present)
+        found = []
+        for i in fed:
+            def inflow(t: float, i: int = i) -> float:
+                return self.feeds.inflow(self.rhs.evaluate(t, sol(t)).flux, present)[i]
+            t_c = t_a if inflow(t_a) > 0 else brentq(inflow, t_a, t_b)
+            found.append((t_c, i))
+        if not found:
+            return None
+        t_c, i = min(found)
+        return t_c, (sol(t_c) if t_c < t_b else y_b.copy()), i, "activated"
+
+    def activate_now(self, t: float, y: np.ndarray) -> None:
+        """Activate every absent log cell fed with a strictly positive inflow now, and those that feeds in turn."""
+        while True:
+            fed = self.feeds.fed(self.rhs.evaluate(t, y).flux, self.rhs.present)
+            if not fed:
+                return
+            for i in fed:
+                y[i] = absent.activation_level(self.c, i)
+                self.rhs.present[i] = True
+                self.switches.append((t, self.c.cells[i], "activated"))
 
     def extinction(self, sol, t_a: float, t_b: float, y_a: np.ndarray, y_b: np.ndarray):
         """Earliest time in (t_a, t_b] where a falling absent-capable cell is below its extinction_log."""
@@ -248,7 +288,7 @@ class Run:
         for t_c, i in sorted(found):
             y_c = sol(t_c) if t_c < t_b else y_b.copy()
             if self.rhs.evaluate(t_c, y_c).dy[i] < 0:
-                return t_c, y_c, i
+                return t_c, y_c, i, "absent"
         return None
 
     def falling_below_now(self, t: float, y: np.ndarray) -> None:
@@ -306,11 +346,12 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
         marks = [m for m in marks if m.t > t]
         if stopped:
             break
+        r.falling_below_now(t, y)
+        r.activate_now(t, y)
         found = guard.check(c, r.rhs.evaluate(t, y), y, r.rhs.present)
         if found:   # already outside at a breakpoint: no step can help
             stopped += found
             break
-        r.falling_below_now(t, y)
         while outs and outs[0] <= t:
             r.record(outs.pop(0), y)
         t_next = marks[0].t if marks else t_stop

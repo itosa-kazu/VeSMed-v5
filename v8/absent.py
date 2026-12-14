@@ -4,8 +4,12 @@
   cell from then on (the program guards >= 0);
 - ``log`` + ``absent_by_default``: starts *absent*: not integrated, read as
   physical 0 (see ``rhs``).  ``seed`` activates it with an initial ln C (the
-  disease file's ``seed_log``, a later batch); it goes back to absent when its
-  value is below its own ``extinction_log`` while d(ln C)/dt < 0.
+  disease file's ``seed_log``, a later batch); seeding a cell that is already
+  there adds the physical amounts, ln(e^u + e^seed).  A production flux, or a
+  transfer's ``to`` end, that is strictly positive into an absent cell
+  activates it at extinction_log + 0.5 (-1.5 when it has no extinction_log;
+  both numbers are the convention's own words, 1.3).  It goes back to absent
+  when its value is below its own ``extinction_log`` while d(ln C)/dt < 0.
 
 The stored number of an absent cell is never read; results show it as nan.
 """
@@ -16,8 +20,13 @@ from typing import Mapping
 import numpy as np
 from scipy.optimize import brentq
 
-from .flux_compile import Compiled
+from .flux_compile import ROLE_CODE, Compiled
 from .problems import Problem
+
+# 约定 1.3, written there as numbers: an absent log cell fed by a positive inflow starts at
+# extinction_log + ACTIVATE_ABOVE_EXTINCTION, or at ACTIVATE_WITHOUT_EXTINCTION when it has no extinction_log.
+ACTIVATE_ABOVE_EXTINCTION = 0.5
+ACTIVATE_WITHOUT_EXTINCTION = -1.5
 
 
 def initial_state(c: Compiled, values: Mapping[str, float]) -> tuple[np.ndarray, np.ndarray, list[Problem]]:
@@ -45,21 +54,49 @@ def initial_state(c: Compiled, values: Mapping[str, float]) -> tuple[np.ndarray,
 
 
 def seed(c: Compiled, y: np.ndarray, present: np.ndarray, name: str, value: float) -> Problem | None:
-    """Activate one absent log cell with stored value ``value`` (= ln C0)."""
+    """Activate one absent log cell with stored value ``value`` (= ln C0); a cell already there gets
+    ln(e^u + e^value), the physical amounts added (约定 1.3, 7.2)."""
     index = c.index()
     if name not in index:
         return Problem("(播入)", None, name, "要播入的格不存在")
     i = index[name]
     place = c.cell_places[i]
-    if not c.absent_log[i]:
-        return Problem(place.file, place.line, name, "只有 log + absent_by_default 的格能播入（约定 1.3）")
-    if present[i]:
-        return Problem(place.file, place.line, name, "这格已经在了；约定 1.3 / 7.2 只说播入不在的格，没说在的时候再播是什么意思")
+    if c.scale[i] != 1:
+        return Problem(place.file, place.line, name, "seed_log 只用于 scale: log 的格（约定 7.2）")
     if not np.isfinite(value):
         return Problem(place.file, place.line, name, f"播入值要是有限数，读到 {value!r}")
-    y[i] = value
+    y[i] = np.logaddexp(y[i], value) if present[i] else value
     present[i] = True
     return None
+
+
+def activation_level(c: Compiled, i: int) -> float:
+    """The stored value an absent log cell starts from when a positive inflow activates it (约定 1.3)."""
+    if np.isfinite(c.extinction[i]):
+        return float(c.extinction[i]) + ACTIVATE_ABOVE_EXTINCTION
+    return ACTIVATE_WITHOUT_EXTINCTION
+
+
+class Feeds:
+    """The contributions that can activate an absent log cell: production fluxes and transfers' ``to`` ends."""
+
+    def __init__(self, c: Compiled):
+        role = c.x_role[c.k_flux]
+        to_end = (role == ROLE_CODE["transfer"]) & (c.k_cell == c.x_to[c.k_flux]) & (c.k_cell != c.x_from[c.k_flux])
+        k = np.flatnonzero(((role == ROLE_CODE["production"]) | to_end) & c.absent_log[c.k_cell])
+        self.c, self.k_flux, self.k_cell = c, c.k_flux[k], c.k_cell[k]
+
+    def inflow(self, flux: np.ndarray, present: np.ndarray) -> dict[int, float]:
+        """Absent cell -> its largest feeding flux (only cells that have a feeding flux)."""
+        out: dict[int, float] = {}
+        for j, i in zip(self.k_flux.tolist(), self.k_cell.tolist()):
+            if not present[i]:
+                out[i] = max(out.get(i, -np.inf), float(flux[j]))
+        return out
+
+    def fed(self, flux: np.ndarray, present: np.ndarray) -> list[int]:
+        """Absent cells some feeding flux pushes into with a value strictly > 0, by cell number."""
+        return sorted(i for i, f in self.inflow(flux, present).items() if f > 0)
 
 
 def below(c: Compiled, present: np.ndarray, y: np.ndarray) -> np.ndarray:

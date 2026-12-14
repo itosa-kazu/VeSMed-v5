@@ -80,6 +80,40 @@ class Clean(unittest.TestCase):
         self.assertNotIn("这一批不编译", text)
         self.assertEqual(loaded.compiled.derived, ("d.sum",))
 
+    def test_a_summand_may_carry_its_own_when_absent(self):
+        # 约定 1.3 (t5b):「每一个 absent 分量仅将该分量自身的贡献记为 0.0（或该分量自定的 when_absent）」
+        loaded, found = check("  - {target: d.x, role: production, weight: 1.0, gates: [{vars: [{var: d.y, "
+                              "when_absent: 0.25}, {var: d.s}], transform: linear}]}\n", ["d.x"])
+        self.assertEqual(found, [])
+        parts = loaded.fluxes.fluxes[0].gates[0].parts
+        self.assertEqual([p.when_absent for p in parts], [0.25, None])
+        self.assertEqual(sorted(loaded.compiled.p_absent.tolist()), [0.0, 0.25])
+
+    def test_treatment_and_observation_files_are_recognised_not_compiled(self):
+        # 约定 8 (t5b): a treatments file declares module_id, treatments, variables_written and fluxes only;
+        # 9: observations.  This batch recognises those sections and lists them as not checked.
+        m = base()
+        m.files["treatments/t.yaml"] = ("module_id: tx\ntreatments:\n  - {treatment_id: drug_a}\n"
+                                        "variables_written: [d.x]\n"
+                                        "fluxes:\n  - {target: d.x, role: production, source: input.drug_a, "
+                                        "kernel: linear, weight: 1.0}\n")
+        m.files["observations/o.yaml"] = "module_id: obs\nobservations:\n  - {observation_id: a}\n"
+        loaded, found = check("  - {target: d.s, role: signed_rate, source: input.drug_a, kernel: linear, weight: 1.0}\n",
+                              ["d.s"], model=m)
+        self.assertEqual(found, [])
+        self.assertEqual(len(loaded.fluxes.fluxes), 1)                 # the mechanism's; the treatment's not compiled
+        self.assertEqual(loaded.compiled.inputs, ("input.drug_a",))
+        text = "\n".join(loaded.not_checked)
+        self.assertIn("model/treatments/t.yaml: treatments, variables_written, fluxes", text)
+        self.assertIn("model/observations/o.yaml: observations", text)
+        m.files["treatments/t.yaml"] += "variables:\n  - {name: rx.a}\n"
+        m.files["observations/o.yaml"] += "observation: []\n"
+        _, found = check("  - {target: d.s, role: signed_rate, weight: 1.0}\n", ["d.s"], model=m)
+        self.assertTrue(any("treatments/t.yaml:7: variables: treatments/ 的文件里认不出的顶层段 'variables'（约定 8" in f
+                            for f in found), found)
+        self.assertTrue(any("observations/o.yaml:4: observation: observations/ 的文件里认不出的顶层段 'observation'"
+                            "（约定 9：这类文件只写 module_id、observations）（最像：observations）" in f for f in found), found)
+
     def test_module_id_only_documents(self):
         # 约定 1 注 (t3): recognised, no check on what it holds.
         m = base().mech("  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 0.1}\n", ["d.x"])
@@ -141,6 +175,10 @@ class Problems(unittest.TestCase):
                  written=("d.x", "d.s"), want="列了 d.s，本文件却没有通路写它")
         self.one("  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 1.0}\n",
                  written=None, want="有 fluxes 却缺 variables_written")
+        m = base()   # 约定 2.4 (t5b): a file with neural_blocks needs variables_written too
+        m.files["mechanisms/n.yaml"] = "module_id: n\nneural_blocks: []\n"
+        self.assertTrue(any("n.yaml:2: variables_written: 有 neural_blocks 却缺 variables_written（约定 2.4）" in f
+                            for f in problems(m.load())), problems(m.load()))
 
     def test_target_equilibrium(self):
         self.one("  - {target: d.x, role: target_equilibrium, tau_h: 1.0, base: 1.0, base_from: d.s}\n",

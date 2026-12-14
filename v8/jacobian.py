@@ -2,9 +2,10 @@
 
 Mirrors ``rhs.Rhs.evaluate`` term by term, by the chain rule:
 - the twelve curves of §2.3 (one closed-form slope each, ``curve_slope``);
-- a part (weight * transform(value)), a factor (curve of the weighted sum; a
-  factor reading an absent cell is a constant), a product group (exact product
-  of the other factors), the add_terms sum;
+- a part (weight * transform(value); a part reading an absent cell is its
+  constant when_absent), a factor (curve of the weighted sum; a factor whose
+  parts are all absent is a constant), a product group (exact product of the
+  other factors), the add_terms sum; a transfer whose ``from`` is absent is 0;
 - the five roles: rate roles weight * product; target_equilibrium
   (T_eq - current) / tau_eff with its base, base_from, gates, tau gates and
   add_terms (each term weight * transform * prod(its own gates)); in physical
@@ -251,7 +252,8 @@ class AnalyticJacobian:
                 np.where(kind == KIND_ADD_GATE, rate / tau * c.f_weight[term] * ev.factor[term] * others * dT,
                 np.where(kind == KIND_TAU_GATE, -ev.flux[j] / tau * c.x_tau_base[j] * others,
                          rate / tau * ev.base[j] * others * dT))))
-            g_part = d_flux[c.p_factor] * dfac[c.p_factor] * c.p_weight * dpv
+            d_flux = np.where(ev.flux_off[j], 0.0, d_flux)
+            g_part = np.where(ev.part_absent, 0.0, d_flux[c.p_factor] * dfac[c.p_factor] * c.p_weight * dpv)
             conv = np.where(c.k_convert, np.exp(-y[c.k_cell]), 1.0)
             kk, k = self.pair_contrib, self.pair_part
             rows = [c.k_cell[kk]]
@@ -328,7 +330,9 @@ class AnalyticJacobian:
             return
         total = alg.factor_in[key]
         outer = 1.0 if f.curve is None else curve_slope(f.curve, total, f.params)
-        for slot, w, cname, params in f.parts:
+        for slot, w, cname, params, _ in f.parts:
+            if alg.absent[slot]:   # an absent part contributes its constant when_absent
+                continue
             inner = 1.0
             if cname is not None:
                 inner = curve_slope(cname, float(alg.v[slot]), params)

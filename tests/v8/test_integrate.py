@@ -199,8 +199,50 @@ class Absent(unittest.TestCase):
             "  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 1.0}\n", ["d.x"]))
         y, present = start(c, {"d.x": 1.0})
         r = integrate.run(c, y, present, 0.0, 5.0, changes=(Change(1.0, seeds={"d.x": 0.0}),))
-        self.assertIn("只有 log + absent_by_default 的格能播入", r.stopped[0].message)
+        self.assertIn("seed_log 只用于 scale: log 的格", r.stopped[0].message)
         self.assertEqual(r.t_end, 1.0)
+
+
+class Activation(unittest.TestCase):
+    """约定 1.3 (t5b): a production (or a transfer's to end) strictly > 0 into an absent log cell activates it at
+    extinction_log + 0.5, or -1.5 without an extinction_log."""
+
+    def test_at_once_and_in_a_chain(self):
+        c = compiled(Model().cell("d.a", scale="log", category="load", absent=True, extinction=-4.0)
+                     .cell("d.b", scale="log", category="load", absent=True)
+                     .cell("d.c", scale="log", category="load", absent=True)
+                     .mech("""\
+  - {target: d.a, role: production, weight: 0.3}
+  - {target: d.b, role: production, source: d.a, kernel: exp, weight: 0.2}
+  - {target: d.c, role: clearance, weight: 1.0}
+""", ["d.a", "d.b", "d.c"]))
+        y, present = start(c, {})
+        r = integrate.run(c, y, present, 0.0, 1.0, t_out=[0.0, 1.0], **TIGHT)
+        self.assertEqual(r.stopped, [])
+        self.assertEqual(r.switches, [(0.0, "d.a", "activated"), (0.0, "d.b", "activated")])
+        a, b, cc = (c.cells.index(n) for n in ("d.a", "d.b", "d.c"))
+        self.assertEqual((r.y[0, a], r.y[0, b]), (-3.5, -1.5))
+        self.assertAlmostEqual(r.y[1, a], -3.5 + 0.3, places=9)
+        self.assertFalse(r.present[1, cc])                     # a clearance never activates
+
+    def test_when_the_inflow_turns_positive_inside_a_step(self):
+        c = compiled(Model().cell("d.s", scale="signed", category="balance", mean=0.0)
+                     .cell("d.l", scale="log", category="load", absent=True, extinction=-6.0)
+                     .cell("d.k", scale="log", category="load", absent=True)
+                     .mech("""\
+  - {target: d.s, role: signed_rate, weight: 1.0}
+  - {target: d.l, role: production, source: d.s, kernel: linear, weight: 1.0}
+  - {role: transfer, from: d.l, to: d.k, kernel: exp, weight: 0.1, space: physical}
+""", ["d.s", "d.l", "d.k"]))
+        y, present = start(c, {"d.s": -2.0})
+        r = integrate.run(c, y, present, 0.0, 5.0, t_out=[1.0, 5.0], **TIGHT)
+        self.assertEqual(r.stopped, [])
+        self.assertEqual([(w, n) for _, n, w in r.switches], [("activated", "d.l"), ("activated", "d.k")])
+        self.assertAlmostEqual(r.switches[0][0], 2.0, places=8)           # d.s = -2 + t turns positive at t = 2
+        self.assertEqual(r.switches[1][0], r.switches[0][0])               # its transfer feeds d.k at once
+        l = c.cells.index("d.l")
+        self.assertTrue(np.isnan(r.y[0, l]))
+        self.assertAlmostEqual(r.y[1, l], -5.5 + 4.5 - 0.3, places=6)      # d lnC/dt = d.s - e^-u (0.1 C)
 
 
 class SameBytes(unittest.TestCase):

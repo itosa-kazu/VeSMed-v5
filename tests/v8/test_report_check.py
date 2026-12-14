@@ -24,8 +24,8 @@ class ReportCheck(unittest.TestCase):
         files = self.run_report(bad)
         self.assertEqual(sorted(files), ["名字表_试.txt", "读核结果_试.txt", "这一批没核的段.txt"])
         check = files["读核结果_试.txt"]
-        self.assertIn("问题 2 条", check)   # the add on a log_capacity cell, and d.load listed but not written
-        self.assertIn("01_blocks.yaml:13: events[1].actions[0].op: 约定 7.2 只写了 add", check)
+        self.assertIn("问题 1 条", check)   # d.load listed but not written (an add on a log_capacity cell is 7.2's)
+        self.assertNotIn("events[1].actions[0].op", check)
         self.assertIn("bg.allergen | アレルゲン曝露 | Allergen | recent_exposure", files["名字表_试.txt"])
         self.assertIn("model/observations/o.yaml | observations | 2", files["这一批没核的段.txt"])
         self.assertEqual(files, self.run_report(bad))

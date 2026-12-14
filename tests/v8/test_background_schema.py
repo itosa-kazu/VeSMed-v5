@@ -184,17 +184,22 @@ class Problems(unittest.TestCase):
     def test_events(self):
         self.has("bg.smoke 是 time_course；events 只由 past_event / recent_exposure 触发",
                  blocks=BLOCKS.replace("trigger: bg.allergen", "trigger: bg.smoke"))
-        self.has("约定 7.2 只写了 add 用在 linear / signed 格上", blocks=BLOCKS.replace("{var: d.load, op: add",
-                                                                                   "{var: d.cap, op: add"))
-        self.has("seed_log 只用于 absent_by_default 的 log 格", blocks=BLOCKS.replace("{var: d.germ, op: seed_log",
-                                                                                   "{var: d.load, op: seed_log"))
+        for target in ("d.cap", "d.germ"):   # 7.2: add / subtract on log_capacity and on log cells (there or not: runtime)
+            problems, _ = texts(model(blocks=BLOCKS.replace("{var: d.load, op: add", "{var: %s, op: add" % target)))
+            self.assertFalse(any("op" in p and target in p for p in problems), problems)
+        self.has("seed_log 只用于 scale: log 的格（约定 7.2）", blocks=BLOCKS.replace("{var: d.germ, op: seed_log",
+                                                                                  "{var: d.load, op: seed_log"))
         self.has("approach_one 专用于 0 到 1 的比例 / 占有率格", blocks=BLOCKS.replace("{var: d.scar, op: approach_one",
                                                                                    "{var: d.hb, op: approach_one"))
         self.has("scale_exp 只用于 linear 的不为负或 0 到 1 格", blocks=BLOCKS.replace("{var: d.hb, op: subtract",
                                                                                   "{var: d.s, op: scale_exp"))
-        self.has("approach_one 要 delta ≥ 0", blocks=BLOCKS.replace("op: approach_one, value: 0.2",
-                                                                   "op: approach_one, value: -0.2"))
-        self.has("actions[1]: 缺 scale_with_intensity", blocks=BLOCKS.replace(", scale_with_intensity: none", ""))
+        self.has("approach_one 要 Δ ≥ 0（约定 7.2）", blocks=BLOCKS.replace("op: approach_one, value: 0.2",
+                                                                          "op: approach_one, value: -0.2"))
+        bare = BLOCKS.replace(", scale_with_intensity: none", "")   # 7.2: none or not written
+        problems, _ = texts(model(blocks=bare))
+        self.assertEqual(problems, [])
+        self.has("approach_one 要 Δ ≥ 0（约定 7.2），value -0.2 配 scale_with_intensity: none", blocks=bare.replace(
+            "op: approach_one, value: 0.2, scale_with_intensity: exp, intensity_scale: 0.4", "op: approach_one, value: -0.2"))
         self.has("events[0].actions: 要写成非空列表", blocks=BLOCKS.replace(
             "  - trigger: bg.old_mi\n    actions:\n      - {var: d.scar, op: approach_one, value: 0.2, "
             "scale_with_intensity: exp, intensity_scale: 0.4}\n      - {var: d.hb, op: subtract, value: 0.5, "

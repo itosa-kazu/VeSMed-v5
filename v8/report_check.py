@@ -24,7 +24,8 @@ from .yaml_load import YMap, YSeq
 
 # Display only: rough labels for the kinds of problem this batch adds (the rest as in report_schema).
 MORE_KINDS = (
-    (r"^约定 7\.2 只写了", "事件动作的 op 用在约定没写到的尺度上"), (r"只用于|专用于|是给 linear 格的", "op 与格的种类对不上"),
+    (r"只用于|专用于|是给 linear 格的", "op 与格的种类对不上"),
+    (r"认不出的顶层段", "认不出的顶层段"),
     (r"本文件却没有通路写它|不在本文件的 variables_written 里|却缺 variables_written", "variables_written 对不上"),
     (r"互相读成了环", "背景先验读成了环"), (r"^这里只能读|是格；这里只能读", "背景先验读了格"),
 )
@@ -43,8 +44,9 @@ def check_report(m: Model, tag: str) -> str:
     out = [f"读核结果（{tag}）", "",
            f"读了 {len(tree.docs)} 个 YAML 文件；问题 {len(m.problems)} 条，告警 {len(m.warnings)} 条。"
            "每条一行：文件:行号: 位置: 哪里不对，按文件、行号排。", "",
-           "这一次核了：格、人群起点、通路（fluxes，含背景文件里的）、背景输入与先验（background_inputs）、"
-           "baseline_shifts、events、variables_written。没核的段见「这一批没核的段」。", ""]
+           "这一次核了：格、人群起点、通路（fluxes，含背景文件里的）、代数量（derived）、小网络（neural_blocks）、"
+           "背景输入与先验（background_inputs）、baseline_shifts、events、variables_written；"
+           "treatments/、observations/ 的文件只认了顶层段。没核的段见「这一批没核的段」。", ""]
     out.append(render(m.problems).rstrip("\n") if m.problems else "没有问题。")
     if m.warnings:
         out += ["", "告警（不算错，单列；约定 6.4 第 5 条）：", ""] + [render(m.warnings).rstrip("\n")]
@@ -128,8 +130,8 @@ def names_report(m: Model, tag: str) -> str:
 def unchecked_report(m: Model, tag: str) -> str:
     tree, fs = m.loaded.tree, m.loaded.fluxes
     out = [f"这一批没核的段（{tag}）", "",
-           "下面这些段属于后面几批（小网络 neural_blocks、代数量 derived、检查、治疗、病），这一次没有核它们的内容，"
-           "也没有编译；不是说它们有错。", ""]
+           "下面这些段属于后面几批（检查 observations、治疗 treatments 和它们文件里的 variables_written、fluxes，"
+           "病，以及 probes），这一次没有核它们的内容，也没有编译；不是说它们有错。", ""]
     rows = []
     for line in m.not_checked:
         head, sep, tail = line.partition(": ")
@@ -139,11 +141,12 @@ def unchecked_report(m: Model, tag: str) -> str:
         for key in tail.split(", "):
             rows.append([head, key, count(doc, key)])
     out += table(["文件", "段", "项数"], rows) if rows else ["  没有"]
-    out += ["", "读了代数量的通路（字段已核；代数量接上之前不编译）：", ""]
-    later = sorted(fs.later, key=lambda x: (x.place.file, x.place.line or 0))
-    out += table(["位置", "通路", "读到的代数量"],
-                 [[x.place.text(), x.place.where, "、".join(sorted({p.name for p in x.reads() if p.kind == "derived"}))]
-                  for x in later]) if later else ["  没有"]
+    if m.loaded.algebra is None and fs.later:   # only without derived quantities: then they cannot be compiled
+        out += ["", "读了代数量的通路（字段已核；这套文件里没有代数量的定义可接，不编译）：", ""]
+        later = sorted(fs.later, key=lambda x: (x.place.file, x.place.line or 0))
+        out += table(["位置", "通路", "读到的代数量"],
+                     [[x.place.text(), x.place.where, "、".join(sorted({p.name for p in x.reads() if p.kind == "derived"}))]
+                      for x in later])
     return "\n".join(out) + "\n"
 
 

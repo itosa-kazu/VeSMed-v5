@@ -9,8 +9,10 @@ What is checked (each one names the cell or the flux by ``file:line``):
 - tau_eff not > 0 and, in physical space on a log-type cell, T_eq not > 0
   (§2.1.4); a production / clearance whose value turned negative
   (direction reversed, §2.4); a flux value that is not finite;
-- a transfer moving something into or out of an absent cell, and a base_from
-  reading an absent cell (the convention does not say what these mean).
+- a base_from reading an absent cell (§1.3: the program stops and reports);
+  a transfer with a negative flux into an absent ``to`` (§1.3 says a transfer
+  whose ``from`` is absent moves nothing and a positive flux into an absent
+  ``to`` activates it; a negative one is not said).
 
 Only fluxes that write at least one present cell are checked.
 """
@@ -95,9 +97,10 @@ def check_cells(c: Compiled, ev: Eval, y: np.ndarray, present: np.ndarray) -> li
 def check_curves(c: Compiled, ev: Eval, active: np.ndarray) -> list[Problem]:
     out = []
     live = ~ev.factor_absent & active[c.f_flux]
+    live_part = ~ev.part_absent & live[c.p_factor]
     for cid in CHECKED_CURVES:
         name = curves.NAMES[cid]
-        idx = np.flatnonzero((c.p_curve == cid) & live[c.p_factor])
+        idx = np.flatnonzero((c.p_curve == cid) & live_part)
         bad = idx[curves.domain_bad(name, ev.part_in[idx], c.p_params[idx])]
         for k in bad.tolist():
             out.append(flux_problem(c, ev, int(c.f_flux[c.p_factor[k]]),
@@ -125,14 +128,14 @@ def check_fluxes(c: Compiled, ev: Eval, active: np.ndarray, present: np.ndarray)
             out.append(flux_problem(c, ev, j, f"space: physical 的平衡值 T_eq = {fmt(ev.target[j])}，"
                                               f"要 > 0 才能取 ln（约定 2.1 第 4 条）"))
         if role == eq and c.x_base_slot[j] >= 0 and c.x_base_slot[j] < c.n and absent[c.x_base_slot[j]]:
-            out.append(flux_problem(c, ev, j, f"base_from 读的 {c.cells[c.x_base_slot[j]]} 现在不在（absent），"
-                                              f"约定 1.3 没说这时平衡目标取什么"))
+            out.append(flux_problem(c, ev, j, f"base_from 读的 {c.cells[c.x_base_slot[j]]} 现在不在（absent）："
+                                              f"约定 1.3 说 base_from 不得指向 absent 的 log 格，程序停下"))
         if not np.isfinite(f):
             out.append(flux_problem(c, ev, j, f"通量成了 {float(f)!r}，不是有限数"))
         elif one_way[j] and f < 0:
             out.append(flux_problem(c, ev, j, f"{ROLE_NAME[role]} 的值 = {fmt(f)}/h 为负，方向反转了（约定 2.4）"))
-        if role == transfer and f != 0 and (absent[c.x_from[j]] or absent[c.x_to[j]]):
-            end = c.cells[c.x_from[j]] if absent[c.x_from[j]] else c.cells[c.x_to[j]]
-            out.append(flux_problem(c, ev, j, f"transfer 在搬（{fmt(f)}/h），可 {end} 现在不在（absent）："
-                                              f"约定 1.3 说不在的格不参与计算，2.1 说 transfer 守恒，两句在这里对不上"))
+        if role == transfer and f < 0 and absent[c.x_to[j]]:
+            out.append(flux_problem(c, ev, j, f"transfer 的通量为负（{fmt(f)}/h），要从不在（absent）的 "
+                                              f"{c.cells[c.x_to[j]]} 往回搬：约定 1.3 只说 from 不在时通量为 0、"
+                                              f"正通量进不在的 to 时自动激活，负通量进不在的 to 没说"))
     return out

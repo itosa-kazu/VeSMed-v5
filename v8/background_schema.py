@@ -13,8 +13,8 @@ What is read, with every field name copied from §6:
 - ``baseline_shifts`` (6.3.1): target, source, op (add / scale_exp), weight.
 - ``events`` (6.3.2): trigger (a past_event or recent_exposure input) and
   actions: var, op (add / subtract / seed_log / scale_exp / approach_one),
-  value, scale_with_intensity (exp / add / none, 7.2), intensity_scale
-  (default 1.0, 7).
+  value, scale_with_intensity (exp / add / none, not written = none, 7.2),
+  intensity_scale (default 1.0, 7).
 - ``fluxes`` of background files are checked by ``flux_schema`` like any other.
 - disease files that read a ``bg.*`` name get a warning (6.4.5), listed apart.
 
@@ -347,11 +347,11 @@ class BgReader(Reader):
         if m is None:
             return None
         self.unknown_fields(m, where, ACTION_FIELDS)
-        self.need(m, where, ("op", "value", "scale_with_intensity"))
+        self.need(m, where, ("op", "value"))   # scale_with_intensity: 7.2「none 或省略」
         var = self.written(m, "var", where)
         op = self.choice(m, "op", where, ACTION_OPS, "") if "op" in m else None
         value = self.number(m, "value", where, None)
-        scaling = self.choice(m, "scale_with_intensity", where, SCALINGS, "") if "scale_with_intensity" in m else None
+        scaling = self.choice(m, "scale_with_intensity", where, SCALINGS, "") if "scale_with_intensity" in m else "none"
         scale = self.number(m, "intensity_scale", where, 1.0)   # 7: 可选，默认 1.0
         cell = self.s.cells.get(var) if var else None
         if cell is not None and op:
@@ -360,7 +360,7 @@ class BgReader(Reader):
                 self.report(m.key_lines["op"], where_join(where, "op"), rule)
         if op == "approach_one" and value is not None and value < 0 and scaling in ("exp", "none"):
             self.report(m.key_lines["value"], where_join(where, "value"),
-                        f"approach_one 要 delta ≥ 0（约定 6.3 第 2 条），value {value!r} 配 {scaling} 时 delta 恒为负")
+                        f"approach_one 要 Δ ≥ 0（约定 7.2），value {value!r} 配 scale_with_intensity: {scaling} 时 Δ 恒为负")
         bad, self.bad = self.bad, before or self.bad
         if bad or None in (var, op, value, scaling, scale) or op == "" or scaling == "":
             return None
@@ -368,17 +368,18 @@ class BgReader(Reader):
 
 
 def action_rule(op: str, cell) -> str | None:
-    """What 6.3.2 / 7.2 say each op is for; None when this cell is one of them."""
+    """What 6.3.2 / 7.2 say each op is for; None when this cell is one of them.
+
+    add / subtract: every scale (7.2: linear, signed, log_capacity, and a log cell
+    that is there -- whether it is there is known only when the event acts).
+    """
     where = f"{cell.name} 是 {cell.scale}、{cell.category}" + ("、absent_by_default" if cell.absent_by_default else "")
-    if op in ("add", "subtract") and cell.scale not in ("linear", "signed"):
-        return (f"约定 7.2 只写了 {op} 用在 linear / signed 格上（6.3 第 2 条照 7.2），{where}；"
-                f"log / log_capacity 格上的 {op} 约定没说（6.3 第 1 条的 add 只说了 baseline_shifts）")
-    if op == "seed_log" and not (cell.scale == "log" and cell.absent_by_default):
-        return f"seed_log 只用于 absent_by_default 的 log 格（约定 7.2、1.3），{where}"
+    if op == "seed_log" and cell.scale != "log":
+        return f"seed_log 只用于 scale: log 的格（约定 7.2），{where}"
     if op == "scale_exp" and not (cell.scale == "linear" and cell.domain in (NONNEG, UNIT)):
-        return f"scale_exp 只用于 linear 的不为负或 0 到 1 格（约定 6.3 第 2 条），{where}"
+        return f"scale_exp 只用于 linear 的不为负或 0 到 1 格（约定 6.3 第 2 条、7.2），{where}"
     if op == "approach_one" and not (cell.scale == "linear" and cell.domain == UNIT):
-        return f"approach_one 专用于 0 到 1 的比例 / 占有率格（约定 6.3 第 2 条），{where}"
+        return f"approach_one 专用于 0 到 1 的比例 / 占有率格（约定 6.3 第 2 条、7.2），{where}"
     return None
 
 

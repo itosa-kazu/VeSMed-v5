@@ -1,6 +1,7 @@
 """Absent cells (约定 1.3, 答问 7): starting state, seeding, which cells may go absent."""
 from __future__ import annotations
 
+import math
 import unittest
 
 import numpy as np
@@ -44,8 +45,9 @@ class Seed(unittest.TestCase):
         y, present, _ = absent.initial_state(c, {"d.x": 2.0})
         self.assertIsNone(absent.seed(c, y, present, "d.l", 3.5))
         self.assertEqual((y[0], present[0]), (3.5, True))
-        self.assertIn("这格已经在了", absent.seed(c, y, present, "d.l", 1.0).message)
-        self.assertIn("只有 log + absent_by_default", absent.seed(c, y, present, "d.v", 1.0).message)
+        self.assertIsNone(absent.seed(c, y, present, "d.l", 1.0))     # already there: physical amounts add (1.3)
+        self.assertAlmostEqual(y[0], math.log(math.exp(3.5) + math.exp(1.0)), places=14)
+        self.assertIn("seed_log 只用于 scale: log 的格", absent.seed(c, y, present, "d.v", 1.0).message)
         self.assertIn("播入值要是有限数", absent.seed(c, y, present, "d.m", float("nan")).message)
 
     def test_below_needs_an_extinction_log(self):

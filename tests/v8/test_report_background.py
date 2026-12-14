@@ -34,14 +34,14 @@ class Report(unittest.TestCase):
         self.assertIn("走到就诊的 3 人", text)
 
     def test_problems_stop_it_unless_asked(self):
-        bad = model(blocks=BLOCKS.replace("{var: d.hb, op: subtract", "{var: d.cap, op: subtract"))
+        bad = model(blocks=BLOCKS.replace("{var: d.hb, op: subtract", "{var: d.hb, op: approach_one"))
         code, text = run(bad)
         self.assertEqual(code, 1)
         self.assertIn("模型有问题，没有走", text)
         code, text = run(bad, "--despite-problems")
         self.assertEqual(code, 0)
         self.assertIn("问题所在的段", text)
-        self.assertIn("约定 7.2 只写了 subtract", text)
+        self.assertIn("approach_one 专用于 0 到 1 的比例 / 占有率格", text)
 
 
 if __name__ == "__main__":

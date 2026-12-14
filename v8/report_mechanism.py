@@ -80,9 +80,9 @@ def check_report(loaded: Loaded, tag: str) -> str:
     for display in sorted(loaded.tree.docs):
         doc = loaded.tree.docs[display]
         if is_background(display) and isinstance(doc, YMap):
-            out.append(f"  {display}: {', '.join(str(k) for k in doc)}（背景，约定 6，另一批在做）")
+            out.append(f"  {display}: {', '.join(str(k) for k in doc)}（背景，约定 6，见背景读核 report_check）")
     if skipped:
-        out.append(f"  （背景文件里程序现在的读法报了 {len(skipped)} 条，没列；背景那一批会按约定 6 重核）")
+        out.append(f"  （背景文件里的 {len(skipped)} 条在背景读核里列）")
     out += [f"  {line}" for line in loaded.not_checked
             if not is_background(line.split(":")[0]) and "/probes/" not in f"/{line.split(':')[0]}"]
     out += ["", "读通的数目："] + [f"  {line}" for line in counts(loaded)]

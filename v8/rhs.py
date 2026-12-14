@@ -16,10 +16,14 @@ itself otherwise, §1.1).  Per flux:
   needs T_eq > 0 (§2.1.4; ``guard`` names it otherwise);
 - ``rate_unit: per_year``: divided by 8766 hours (约定 0.4).
 
-An absent cell (§1.3) is not integrated (its rate is 0); a kernel or add term
-reading it gives 0, a gate reading it gives its ``when_absent`` (default 0.0,
-inv_hill 1.0).  Nothing is clipped: out-of-domain inputs give what the formula
-gives, and ``guard`` reports them by name.
+An absent cell (§1.3) is not integrated (its rate is 0).  In a weighted sum
+(``sources`` / ``vars``) a summand reading it contributes its own ``when_absent``
+(0.0 when not written) and the other summands count as usual; only when every
+summand of a kernel, gate or add term is absent does the whole factor take its
+absent value: 0 for a kernel or add term, a gate's ``when_absent`` (default 0.0,
+inv_hill 1.0).  A transfer whose ``from`` is absent moves nothing (§1.3).
+Nothing is clipped: out-of-domain inputs give what the formula gives, and
+``guard`` reports them by name.
 """
 from __future__ import annotations
 
@@ -50,13 +54,15 @@ class Eval:
     t: float
     part_in: np.ndarray        # value each part's transform reads
     factor_in: np.ndarray      # weighted sum each factor's curve reads
-    factor_absent: np.ndarray  # bool: some part of the factor reads an absent cell
+    part_absent: np.ndarray    # bool: the part reads an absent value (it contributes its when_absent)
+    factor_absent: np.ndarray  # bool: every part of the factor reads an absent value (the factor takes its absent value)
     factor: np.ndarray         # factor value (after the absent rule)
     product: np.ndarray        # product groups
     tau: np.ndarray            # per flux (nan unless target_equilibrium)
     base: np.ndarray           # per flux base value (nan unless target_equilibrium)
     target: np.ndarray         # per flux T_eq as written (physical value in physical space; nan unless eq)
     flux: np.ndarray           # per flux, before sign and conversion, per hour
+    flux_off: np.ndarray       # bool per flux: a transfer whose from is absent (its flux is 0, §1.3)
     contribution: np.ndarray   # per contribution, in stored units per hour
     dy: np.ndarray
     algebra: object = None     # batch 3: algebra.AlgEval (derived values, block outputs) when the model has them
@@ -75,6 +81,8 @@ class Rhs:
         self.prod_starts = np.flatnonzero(np.r_[True, groups[1:] != groups[:-1]]) if len(order) else order
         self.prod_owner = groups[self.prod_starts] if len(order) else order
         self.add = np.flatnonzero(c.f_kind == KIND_ADD)
+        self.parts_per_factor = np.bincount(c.p_factor, minlength=len(c.f_curve))
+        self.transfer = np.flatnonzero(c.x_role == ROLE_CODE["transfer"])
         self.eq = np.flatnonzero(c.x_role == EQ)
         self.rate = np.flatnonzero(c.x_role != EQ)
         self.eq_convert = c.x_physical[self.eq] & np.isin(c.scale[c.x_target[self.eq]], (1, 2))
@@ -101,8 +109,10 @@ class Rhs:
             for cid, idx in self.part_groups:
                 pv[idx] = curves.apply(curves.NAMES[cid], part_in[idx], c.p_params[idx])
             nf = len(c.f_curve)
-            factor_in = np.bincount(c.p_factor, c.p_weight * pv, minlength=nf)
-            factor_absent = np.bincount(c.p_factor, absent_slot[c.p_slot], minlength=nf) > 0
+            part_absent = absent_slot[c.p_slot]
+            factor_in = np.bincount(c.p_factor, np.where(part_absent, c.p_absent, c.p_weight * pv), minlength=nf)
+            factor_absent = np.bincount(c.p_factor, part_absent, minlength=nf) == self.parts_per_factor
+            factor_absent &= self.parts_per_factor > 0
             raw = np.empty(nf)
             for cid, idx in self.factor_groups:
                 raw[idx] = curves.apply(curves.NAMES[cid], factor_in[idx], c.f_params[idx])
@@ -120,7 +130,9 @@ class Rhs:
             base = np.full(nx, np.nan)
             target = np.full(nx, np.nan)
             r = self.rate
-            flux[r] = c.x_weight[r] * product[c.x_main[r]]
+            flux_off = np.zeros(nx, dtype=bool)
+            flux_off[self.transfer] = absent_slot[c.x_from[self.transfer]]
+            flux[r] = np.where(flux_off[r], 0.0, c.x_weight[r] * product[c.x_main[r]])
             e = self.eq
             if len(e):
                 base_e = np.where(c.x_base_slot[e] >= 0, v[np.maximum(c.x_base_slot[e], 0)], c.x_base[e])
@@ -138,9 +150,9 @@ class Rhs:
             if alg is not None:   # batch 3: small-network outputs that write cells
                 dy = dy + self.algebra.rates(y, alg)
             dy[~self.present] = 0.0
-        return Eval(t=t, part_in=part_in, factor_in=factor_in, factor_absent=factor_absent, factor=factor,
-                    product=product, tau=tau, base=base, target=target, flux=flux, contribution=contribution, dy=dy,
-                    algebra=alg)
+        return Eval(t=t, part_in=part_in, factor_in=factor_in, part_absent=part_absent, factor_absent=factor_absent,
+                    factor=factor, product=product, tau=tau, base=base, target=target, flux=flux, flux_off=flux_off,
+                    contribution=contribution, dy=dy, algebra=alg)
 
 
 def _by_curve(ids: np.ndarray) -> list[tuple[int, np.ndarray]]:

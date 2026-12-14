@@ -311,7 +311,7 @@ def schedule(bg: BackgroundSchema, items: Mapping[str, Item], ref: float, age_t0
 # ------------------------------------------------------------ state jumps ---
 
 def delta(a: Action, xi: float) -> float:
-    """7.2: exp -> value * e^(scale ξ); add -> value + scale ξ; none -> value."""
+    """7.2: exp -> value * e^(scale ξ); add -> value + scale ξ; none or not written -> value."""
     if a.scaling == "exp":
         return a.value * math.exp(a.intensity_scale * xi)
     if a.scaling == "add":
@@ -331,11 +331,21 @@ def apply_shifts(c: Compiled, y: np.ndarray, present: np.ndarray, shifts: list[S
 
 
 def apply_jump(c: Compiled, y: np.ndarray, present: np.ndarray, jump: Jump) -> list[Problem]:
-    """6.3.2 / 7.2: one event's actions on the state, in the order written."""
+    """6.3.2 / 7.2: one event's actions on the state, in the order written.
+
+    add / subtract act on the stored value (u ± Δ) of any cell that is there; on
+    an absent log cell they stop the person by name (7.2: activate with seed_log).
+    seed_log activates an absent log cell at Δ, or adds physical amounts to one
+    that is there (1.3).
+    """
     index, problems = c.index(), []
     for a in jump.actions:
         i, d = index[a.var], delta(a, jump.xi)
-        if a.op == "seed_log":
+        if a.op in ("add", "subtract") and not present[i]:
+            problems.append(Problem(a.place.file, a.place.line, a.place.where,
+                                    f"t = {jump.t:.10g} h {jump.trigger}: {a.var} 现在不在（absent），约定 7.2 说对 absent 的 "
+                                    f"log 格用 {a.op} 报错停下，激活要用 seed_log"))
+        elif a.op == "seed_log":
             found = absent.seed(c, y, present, a.var, d)
             if found:
                 problems.append(found)
@@ -345,9 +355,9 @@ def apply_jump(c: Compiled, y: np.ndarray, present: np.ndarray, jump: Jump) -> l
             y[i] -= d
         elif a.op == "scale_exp":
             y[i] *= math.exp(d)
-        elif d < 0:   # approach_one needs delta >= 0 (6.3.2)
+        elif d < 0:   # approach_one needs delta >= 0 (6.3.2, 7.2)
             problems.append(Problem(a.place.file, a.place.line, a.place.where,
-                                    f"approach_one 的 delta = {d!r} < 0（约定 6.3 第 2 条要 ≥ 0）"))
+                                    f"approach_one 的 Δ = {d!r} < 0（约定 7.2 要 Δ ≥ 0）"))
         else:
             y[i] = 1.0 - (1.0 - y[i]) * math.exp(-d)
     return problems + outside(c, y, present, f"t = {jump.t:.10g} h {jump.trigger} 的 events 之后")

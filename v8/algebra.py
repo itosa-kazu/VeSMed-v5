@@ -8,10 +8,13 @@
 - Slots: a derived quantity has a slot after the cells and the outside inputs
   (numbered by name), so a flux, a gate or another derived quantity reads it
   like any value.
-- Absent cells (§1.3): an output gate reading an absent cell takes its
-  ``when_absent`` (default 0.0, inv_hill 1.0), as every gate does.  §1.3 does not
-  say what a derived quantity or a block input is when it reads an absent cell:
-  its value is then nan and marked, and ``guard`` stops the walk by name.
+- Absent cells (§1.3): in a weighted sum (``vars``) a summand reading an absent
+  value contributes its own ``when_absent`` (0.0 when not written) and the other
+  summands count as usual.  When every summand is absent, a gate (an output
+  gate of a block) takes its ``when_absent`` (default 0.0, inv_hill 1.0), as
+  every gate does; §1.3 does not say what a derived quantity's ``product`` item,
+  a formula or a block input is then: its value is nan and marked, and
+  ``guard`` stops the walk by name.
 - Rates of block outputs (§3 point 3): ``rate_per_h`` adds the output to the
   cell's rate (``space: physical`` on a log / log_capacity cell: times e^-u;
   ``rate_unit: per_year``: / 8766); ``target_equilibrium`` adds
@@ -106,8 +109,10 @@ def _listed_names(tree: Tree) -> dict[str, Place]:
 
 @dataclass(frozen=True)
 class CFactor:
-    """A factor on slots: curve(sum of weight * transform(value[slot])); curve None = the sum itself."""
-    parts: tuple[tuple[int, float, str | None, tuple[float, ...]], ...]
+    """A factor on slots: curve(sum of weight * transform(value[slot])); curve None = the sum itself.
+
+    Each part is (slot, weight, transform, params, contribution while the slot is absent)."""
+    parts: tuple[tuple[int, float, str | None, tuple[float, ...], float], ...]
     curve: str | None
     params: tuple[float, ...]
     absent_value: float | None           # gates: the value when a part reads an absent value
@@ -171,7 +176,8 @@ def _cfactor(f: Factor, slot: dict[str, int], gate: bool) -> CFactor:
     if gate:
         absent = f.when_absent if f.when_absent is not None else (
             1.0 if f.curve in curves.ABSENT_GATE_DEFAULT_ONE else 0.0)
-    parts = tuple((slot[p.name], float(p.weight), p.curve, tuple(p.params)) for p in f.parts)
+    parts = tuple((slot[p.name], float(p.weight), p.curve, tuple(p.params),
+                   0.0 if p.when_absent is None else float(p.when_absent)) for p in f.parts)
     return CFactor(parts, f.curve, tuple(f.params), absent, f.place)
 
 
@@ -238,17 +244,21 @@ class Evaluator:
         self.names = tuple(c.cells) + tuple(c.inputs) + tuple(c.derived)
 
     def factor(self, f: CFactor, v, absent, key, ev: AlgEval, who: str) -> tuple[float, bool]:
-        """(value, read something absent).  Gates take their absent value; others are marked."""
-        hit = [s for s, _, _, _ in f.parts if absent[s]]
-        if hit and f.absent_value is not None:
+        """(value, read something absent and stopped).  An absent part contributes its when_absent; all parts
+        absent: a gate takes its absent value, anything else is marked."""
+        hit = [s for s, *_ in f.parts if absent[s]]
+        if len(hit) == len(f.parts) and f.absent_value is not None:
             ev.factor_in[key], ev.factor_val[key] = np.nan, f.absent_value
             ev.absent_keys.add(key)
             return f.absent_value, False
-        if hit:
+        if len(hit) == len(f.parts):
             ev.absent_reads.append((who, f.place, self.names[hit[0]]))
             return np.nan, True
         total = 0.0
-        for s, w, cname, params in f.parts:
+        for s, w, cname, params, when_absent in f.parts:
+            if absent[s]:
+                total += when_absent
+                continue
             x = float(v[s])
             if cname is not None:
                 self.domain(ev, who, f.place, cname, x, params, self.names[s])
@@ -413,8 +423,8 @@ def problems_at(c, ev: AlgEval, t: float, present: np.ndarray) -> list[Problem]:
             out.append(Problem(place.file, place.line, name, f"t = {t:.10g} h: 代数量 {name} = {x:.6g}，出了 0 到 1 的范围"))
     for who, place, name in ev.absent_reads:
         out.append(Problem(place.file, place.line, place.where,
-                           f"t = {t:.10g} h: {who} 读的 {name} 现在不在（absent）；约定 1.3 只说了通路的 source、门和检查"
-                           f"读不在的格时取什么，没说代数量和小网络的输入"))
+                           f"t = {t:.10g} h: {who} 读的 {name} 现在不在（absent）；约定 1.3 说了通路、门、add_terms 和检查"
+                           f"读不在的格时取什么，没说代数量的式子、product 项和小网络输入（整组都不在时）取什么"))
     for who, place, cname, x, source in ev.bad_curves:
         out.append(Problem(place.file, place.line, place.where,
                            f"t = {t:.10g} h: {who}: {curves.DOMAIN_WORDS[cname]}，读到 {x:.6g}（来自 {source}）"))
