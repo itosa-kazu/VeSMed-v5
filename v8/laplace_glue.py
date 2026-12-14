@@ -95,7 +95,7 @@ class Findings:
                     self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
                     continue
                 value, d = lk.loglik(o, pred, r)
-                slope = np.asarray(pred.slope, dtype=float)[:n]   # a derived reading's row runs on over the inputs
+                slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
                 logp += value
                 grad[k] += d * slope
                 rows[k].append(math.sqrt(fisher(o, pred, r)) * slope)

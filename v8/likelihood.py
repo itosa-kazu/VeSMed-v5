@@ -10,6 +10,10 @@ Prediction: continuous gives the location mu (the median: both noise families ar
 act on); binary p = p_min + (p_max - p_min) * sigmoid(intercept + sum w_k phi_k prod g) (§9 rule 1); ordinal the
 latent score eta and P(level <= k) = sigmoid(c_k - eta) (cumulative logistic).  Each with its partial derivative
 by every stored cell value (through derived quantities by the analytic chain of ``jacobian.derived_rows``).
+One shape for every slope: ``Prediction.slope`` and ``State.row`` are (n,), over the stored cells only.
+``derived_rows`` runs on over the outside inputs (columns n ..); those columns are left out here: nothing the
+likelihood is asked about moves an input (the fit's unknowns act on the cells), and an input's own value is read
+as it is.
 
 Likelihood (§9 rules 2, 3): a number with ``resolution`` r is the rounding interval [y - r/2, y + r/2]
 (probability by the CDF); without resolution, the density of the reading y in its unit; "< L" is P(Y <= L) and
@@ -37,7 +41,8 @@ from .observe import Noise, Observation
 
 class State:
     """One person at one moment: stored cell values, which cells are there, input values; the derived quantities
-    evaluated from them, and d(derived)/d(stored cells) by the analytic chain (``jacobian.derived_rows``)."""
+    evaluated from them, and d(derived)/d(stored cells) by the analytic chain (``jacobian.derived_rows``, its first
+    n columns: the cells; the input columns after them are left out, see the module text)."""
 
     def __init__(self, c, y: np.ndarray, present: np.ndarray, inputs: np.ndarray | None = None,
                  slopes: bool = True, t: float = 0.0):
@@ -70,7 +75,7 @@ class State:
             jac = _jacobian(c)
             G, _ = jac.derived_rows(_Ev(ev))
             for k, name in enumerate(p.derived):
-                self.rows[name] = G.get(p.first_slot + k, np.zeros(self.n))
+                self.rows[name] = np.asarray(G.get(p.first_slot + k, np.zeros(self.n)), dtype=float)[:self.n].copy()
 
     def absent(self, name: str) -> bool:
         i = self.cell.get(name)
