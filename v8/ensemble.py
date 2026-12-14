@@ -24,11 +24,11 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from . import absent, background, integrate, manifest
+from . import absent, background, integrate, manifest, treatment
 from .background import Item, Schedule
 from .background_schema import Model, load
 from .flux_compile import Compiled
@@ -70,28 +70,36 @@ class Group:
 
 
 def group_key(fingerprint: Mapping[str, str], age: float, reported: Mapping, n: int, seed: int, rtol: float,
-              solver: str) -> str:
-    text = json.dumps({"version": CACHE_VERSION, "model": fingerprint["model_combined"],
-                       "code": fingerprint["code_combined"], "age": age, "reported": reported, "n": n, "seed": seed,
-                       "rtol": rtol, "solver": solver}, sort_keys=True, ensure_ascii=False)
+              solver: str, treatments: Sequence[Mapping] = ()) -> str:
+    keyed = {"version": CACHE_VERSION, "model": fingerprint["model_combined"], "code": fingerprint["code_combined"],
+             "age": age, "reported": reported, "n": n, "seed": seed, "rtol": rtol, "solver": solver}
+    if treatments:   # batch 5: treatments declared as on before presentation (约定 6.3 第 4 条)
+        keyed["treatments"] = [dict(e) for e in treatments]
+    text = json.dumps(keyed, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]], n: int, seed: int,
          cache_dir: Path | None = None, solver: str = "lu", rtol: float = integrate.RTOL,
-         model: Model | None = None) -> tuple[Group | None, list[Problem]]:
-    """The group for one presentation age and one reported background; (None, problems) when it cannot start."""
+         model: Model | None = None, treatments: Sequence[Mapping] = ()) -> tuple[Group | None, list[Problem]]:
+    """The group for one presentation age and one reported background; (None, problems) when it cannot start.
+
+    ``treatments``: the case's treatment entries (约定 8 第 1 条); those on before presentation are on in the walk.
+    """
     model = model or load(Path(root))
     if model.compiled is None:
         return None, list(model.problems) or [Problem("(模型)", None, "", "没有编译结果")]
     ages = sorted({a for a, _ in model.loaded.schema.reference_ages})
     if len(ages) != 1:
         return None, [Problem("(模型)", None, "", f"reference_age_years 要恰好一个值，读到 {ages}")]
-    key = group_key(manifest.build(Path(root)), age_years, reported, n, seed, rtol, solver)
+    plan, found = treatment.read(model.treatments, treatments)
+    if found:
+        return None, found
+    key = group_key(manifest.build(Path(root)), age_years, reported, n, seed, rtol, solver, treatments)
     if cache_dir is not None and (Path(cache_dir) / f"{key}.npz").exists():
         return read_cache(Path(cache_dir), key), []
     clock = time.perf_counter()
-    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol).run(key)
+    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol, plan).run(key)
     g.seconds = time.perf_counter() - clock
     if cache_dir is not None:
         write_cache(Path(cache_dir), g)
@@ -100,10 +108,11 @@ def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]]
 
 class Walker:
     def __init__(self, model: Model, ref: float, age: float, reported: Mapping, n: int, seed: int, solver: str,
-                 rtol: float):
+                 rtol: float, plan: "treatment.Plan | None" = None):
         self.m, self.c, self.bg = model, model.compiled, model.background
         self.ref, self.age, self.reported, self.n, self.seed = ref, age, reported, n, seed
         self.solver, self.rtol = solver, rtol
+        self.plan = plan   # batch 5: the case's treatments (None or empty: every input.* is 0.0, 约定 6.3 第 4 条)
         self.stats: dict[str, int] = {}
 
     def run(self, key: str) -> Group:
@@ -140,6 +149,8 @@ class Walker:
         c = self.c
         items, found = background.draw(self.bg, self.ref, self.age, self.reported, self.seed, k)
         sch, more = background.schedule(self.bg, items, self.ref, self.age)
+        if self.plan is not None:
+            treatment.into_schedule(sch, self.plan)
         y, present, first = absent.initial_state(c, dict(zip(people.cells, people.stored[k].tolist())))
         found = found + more + first
         if not found:
