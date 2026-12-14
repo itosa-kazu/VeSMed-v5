@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from test_disease import TOY_A, toy_model
-from v8 import report_disease
+from v8 import integrate, report_disease
 
 BG = ("background_inputs:\n  - {name: bg.toy_flag, name_ja: 旗, name_en: Flag, unit: '1', kind: binary, "
       "prior: {link: constant, probability: 0.5}}\n")
@@ -49,7 +49,7 @@ class Report(unittest.TestCase):
         self.assertIn("### 强度 ξ = 0（分位点 0.5）", text)
         self.assertIn("\ntoy.load | セル | u | 0 | 2 | 1.098\n", text)
         self.assertIn("加治疗后的病程", text)
-        self.assertIn("解法 gmres，Jacobian analytic。", text)
+        self.assertIn(f"解法 {integrate.SOLVER}，Jacobian analytic。", text)
         self.assertIn("舍入贴边（", text)
 
     def test_refuses_an_unknown_disease_or_a_model_with_problems(self):

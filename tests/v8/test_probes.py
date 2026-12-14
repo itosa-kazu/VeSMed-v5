@@ -205,9 +205,9 @@ class Defaults(unittest.TestCase):
         with mock.patch.object(probes.integrate, "run", spy):
             probes.drift(c, y0, p0, {}, 1.0)
             probes.drift(c, y0, p0, {}, 1.0, solver="lu", jacobian="difference")
-        self.assertEqual(seen, [("gmres", "analytic"), ("lu", "difference")])
+        self.assertEqual(seen, [(integrate.SOLVER, integrate.JACOBIAN), ("lu", "difference")])
         w = ensemble.Walker(mock.Mock(compiled=c), 20.0, 75.0, {}, 1, 0)
-        self.assertEqual((w.solver, w.jacobian), ("gmres", "analytic"))
+        self.assertEqual((w.solver, w.jacobian), (integrate.SOLVER, integrate.JACOBIAN))
         key = lambda j: ensemble.group_key({"model_combined": "m", "code_combined": "c"}, 75.0, {}, 1, 0,  # noqa: E731
                                            integrate.RTOL, "gmres", j)
         self.assertNotEqual(key("analytic"), key("difference"))
