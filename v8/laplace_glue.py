@@ -234,15 +234,28 @@ class Onsets:
                                             name=name, system=systems.get(k)))
         return tuple(out)
 
+    def onset_log_prior(self, k: int, t: float) -> tuple[float, float, float]:
+        """(ln p(instance k's onset at t), d/dt, -d²/dt²): its time prior times the onset_lag_h density (7.1) when
+        the lag is on; the onset-time part of ``log_prior`` (the intensity's is the rest)."""
+        lt, dt, it = self.time_priors[k](t)
+        if self.lag:
+            ll, dl, il = lag_prior(self.dm.diseases[self.instances[k][0]], self.presented_at - t)
+            lt, dt, it = lt + ll, dt - dl, it + il       # Δt = presented_at - t: d/dt = -d/dΔt, d²/dt² = d²/dΔt²
+        return lt, dt, it
+
+    def log_mass(self, k: int, lo: float) -> float:
+        """log ∫_lo^presented_at p(instance k's onset at t) dt of ``onset_log_prior`` (DESIGN §6: m_H of the pairs'
+        bound, the mass of the prior the evidence integrates over a walk starting at ``lo``; the intensity prior is a
+        normalised density and adds nothing)."""
+        from .hypotheses import onset_log_mass
+        return onset_log_mass(lambda t: self.onset_log_prior(k, t)[0], lo, self.presented_at)
+
     def log_prior(self, events: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
         K = len(self.instances)
         g, info, total = np.zeros(2 * K), np.zeros((2 * K, 2 * K)), 0.0
         for k, (did, _) in enumerate(self.instances):
             d, t = self.dm.diseases[did], float(events[2 * k])
-            lt, dt, it = self.time_priors[k](t)
-            if self.lag:
-                ll, dl, il = lag_prior(d, self.presented_at - t)
-                lt, dt, it = lt + ll, dt - dl, it + il       # Δt = presented_at - t: d/dt = -d/dΔt, d²/dt² = d²/dΔt²
+            lt, dt, it = self.onset_log_prior(k, t)
             lx, dx, ix = intensity_prior(d, float(events[2 * k + 1]))
             total += lt + lx
             g[2 * k], g[2 * k + 1] = dt, dx

@@ -4,6 +4,7 @@ no medical content); nothing here scores a result."""
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,6 +87,21 @@ class Entry(unittest.TestCase):
             self.assertIn(f"【{title}】", self.text)
         self.assertNotIn("这一段写不出来", self.text)
         self.assertIn("急性病都没有", self.text)   # the toy diseases move nothing; the background-only one leads
+
+    def test_the_pairs_bound_carries_both_onset_priors_mass(self):
+        """丙1 (DESIGN §6): a pair's bound is log p_sat + log m_a + log m_b, m the mass of each disease's own onset prior
+        over its walk's window: here a constant rate e^intercept per year (no covariates) times the lag (median 5 h,
+        log_sd 0.5) over [reach, 0), reach the lag's 1 − tol quantile, so log m = intercept − ln 8766 + ln(1 − tol)."""
+        import re
+        from v8 import hypotheses
+        rows = {r["key"]: r for r in self.res["search"]["rows"]}
+        m = {d: float(DISEASES[d].split("intercept: ")[1].split("}")[0]) - math.log(8766.0) + math.log(1.0 - hypotheses.TOL)
+             for d in DISEASES}
+        for a, b in (("toy_a", "toy_a"), ("toy_a", "toy_b"), ("toy_b", "toy_b")):
+            why = [w for w in rows[f"{a}+{b}"]["why"] if w.startswith("上界：")]
+            self.assertEqual(len(why), 1, rows[f"{a}+{b}"]["why"])
+            got = float(re.search(r"log m (\S+)$", why[0]).group(1))
+            self.assertAlmostEqual(got, m[a] + m[b], delta=2e-4)
 
     def test_unassessed_words_carried_as_they_are(self):
         rows = {r["key"]: r for r in self.res["search"]["rows"]}
