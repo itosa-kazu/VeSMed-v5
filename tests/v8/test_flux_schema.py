@@ -40,7 +40,8 @@ class Clean(unittest.TestCase):
         K: 1.0
         n: 2.0
     add_terms:
-      - {var: d.s, kernel: linear, weight: 0.1}
+      - {var: d.s, transform: linear, weight: 0.1}
+      - {var: d.x, gates: [{var: d.f, transform: one_minus}]}
 """, ["d.x", "d.y", "d.s", "d.f"])
         self.assertEqual(found, [])
         fx = loaded.fluxes.fluxes
@@ -53,7 +54,11 @@ class Clean(unittest.TestCase):
         self.assertEqual(transfer.kernel.parts[0].name, "d.x")   # source defaults to from (2.1.5)
         self.assertIsNone(fx[2].kernel)                           # no source: kernel(input) = 1.0
         eq = fx[5]
-        self.assertEqual((eq.tau_base, len(eq.tau_gates), eq.base_from.name, len(eq.add_terms)), (4.0, 1, "d.f", 1))
+        self.assertEqual((eq.tau_base, len(eq.tau_gates), eq.base_from.name, len(eq.add_terms)), (4.0, 1, "d.f", 2))
+        # 约定 2.1 第 4 条: transform defaults to linear (identity), weight to 1.0, gates are optional
+        bare = eq.add_terms[1]
+        self.assertEqual((bare.curve, bare.params[:3], bare.weight, len(bare.gates)), ("linear", (0.0, 1.0, 0.0), 1.0, 1))
+        self.assertIn("d.f", [p.name for p in eq.reads()])
         self.assertEqual([(p.name, p.weight, p.curve) for p in eq.gates[0].parts],
                          [("d.x", 0.5, None), ("d.s", 1.0, "exp")])
 
@@ -72,6 +77,12 @@ class Clean(unittest.TestCase):
         text = "\n".join(loaded.not_checked)
         self.assertIn("background_inputs, treatments, derived", text)
         self.assertIn("读代数量 d.sum，这一批不编译", text)
+
+    def test_module_id_only_documents(self):
+        # 约定 1 注 (t3): recognised, no check on what it holds.
+        m = base().mech("  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 0.1}\n", ["d.x"])
+        m.files["mechanisms/m.yaml"] = m.files["mechanisms/m.yaml"].replace("module_id: m", "module_id: 12")
+        self.assertEqual(problems(m.load()), [])
 
     def test_disease_file_is_left_to_its_batch(self):
         loaded, found = check("  - {target: d.x, role: production, weight: 1.0, source: disease.intensity, "
@@ -136,8 +147,13 @@ class Problems(unittest.TestCase):
         self.one("  - {target: d.x, role: target_equilibrium, tau_h: 0.0, base: 1.0}\n", want="时间常数要 > 0")
         self.one("  - {target: d.x, role: target_equilibrium, tau_h: {base: 2.0, gate: []}, base: 1.0}\n",
                  want="认不出的字段 'gate'（最像：gates）")
-        self.one("  - {target: d.x, role: target_equilibrium, tau_h: 1.0, base: 1.0, add_terms: [{var: d.s}]}\n",
-                 want="add_terms[0]: 缺 kernel")
+        self.one("  - {target: d.x, role: target_equilibrium, tau_h: 1.0, base: 1.0, "
+                 "add_terms: [{var: d.s, kernel: linear}]}\n",
+                 want="add_terms[0].kernel: 认不出的字段 'kernel'")
+        self.one("  - {target: d.x, role: target_equilibrium, tau_h: 1.0, base: 1.0, add_terms: [{weight: 2.0}]}\n",
+                 want="add_terms[0]: 缺 var（或 vars）")
+        self.one("  - {target: d.x, role: target_equilibrium, tau_h: 1.0, base: 1.0, "
+                 "add_terms: [{var: d.s, transform: hill, K: 1.0}]}\n", want="transform: hill 要写 n")
 
     def test_boundaries_of_convention_2_4(self):
         self.one("  - {target: d.x, role: clearance, weight: 1.0}\n",

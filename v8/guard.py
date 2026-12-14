@@ -6,7 +6,8 @@ What is checked (each one names the cell or the flux by ``file:line``):
   outside [0, 1] (log / log_capacity / signed are unbounded in storage, §1.1);
 - a curve input outside the curve's stated domain (§2.3: hill / inv_hill x >= 0,
   ln and inv_ratio_to_ref x + offset > 0, power x >= 0);
-- tau_eff not > 0 (§2.1.4); a production / clearance whose value turned negative
+- tau_eff not > 0 and, in physical space on a log-type cell, T_eq not > 0
+  (§2.1.4); a production / clearance whose value turned negative
   (direction reversed, §2.4); a flux value that is not finite;
 - a transfer moving something into or out of an absent cell, and a base_from
   reading an absent cell (the convention does not say what these mean).
@@ -109,6 +110,9 @@ def check_fluxes(c: Compiled, ev: Eval, active: np.ndarray, present: np.ndarray)
         f = ev.flux[j]
         if role == eq and not ev.tau[j] > 0:
             out.append(flux_problem(c, ev, j, f"tau_eff = {fmt(ev.tau[j])}，要 > 0（约定 2.1 第 4 条）"))
+        if role == eq and c.x_physical[j] and c.scale[c.x_target[j]] in (1, 2) and not ev.target[j] > 0:
+            out.append(flux_problem(c, ev, j, f"space: physical 的平衡值 T_eq = {fmt(ev.target[j])}，"
+                                              f"要 > 0 才能取 ln（约定 2.1 第 4 条）"))
         if role == eq and c.x_base_slot[j] >= 0 and c.x_base_slot[j] < c.n and absent[c.x_base_slot[j]]:
             out.append(flux_problem(c, ev, j, f"base_from 读的 {c.cells[c.x_base_slot[j]]} 现在不在（absent），"
                                               f"约定 1.3 没说这时平衡目标取什么"))

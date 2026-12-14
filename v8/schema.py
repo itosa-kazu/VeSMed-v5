@@ -38,7 +38,8 @@ CATEGORY_DOMAIN = {
 DISTRIBUTIONS = ("normal", "logit_normal")
 DEFAULT_DISTRIBUTION = "normal"
 
-# 约定 1 / 1.3: fields of one cell.  5: fields of the population start.
+# 约定 1 / 1.3: fields of one cell (layer and module_id are recognised but only document, 约定 1 注;
+# extinction_log is optional, 1.3).  5: fields of the population start.
 CELL_FIELDS = ("name", "name_ja", "name_en", "unit", "scale", "category", "layer",
                "absent_by_default", "extinction_log")
 CELL_REQUIRED = ("name", "name_ja", "name_en", "unit", "scale", "category")
@@ -337,7 +338,7 @@ def read_loadings(s: Schema, f: Fields, item: YMap, where: str) -> tuple:
 
 def check_against_cell(f: Fields, cell: Cell, distribution: str, mean: Any) -> None:
     if cell.absent_by_default:
-        f.report("name", f"{cell.name} 标了 absent_by_default: true，约定 5 第 3 条说这种格不在 population 里列"
+        f.report("name", f"{cell.name} 标了 absent_by_default: true，约定 5 第 4 条说这种格不在 population 里列"
                          f"（定义在 {cell.place.text()}）")
     if distribution == "logit_normal" and not (cell.domain == UNIT and cell.scale == "linear"):
         f.report("distribution", f"logit_normal 是给 0 到 1 的比例格用的（约定 5 第 1 条），"
@@ -352,15 +353,14 @@ def check_against_cell(f: Fields, cell: Cell, distribution: str, mean: Any) -> N
 # ------------------------------------------------------------------ files ---
 
 def read_file(s: Schema, display: str, doc: Any, pending: list) -> None:
-    in_schema_dir = f"/{SCHEMA_DIR}/" in f"/{display}"
+    in_dir = in_schema_dir(display)
     if not isinstance(doc, YMap):
         if doc is not None:
             s.problems.append(Problem(display, None, "", f"文件最外层要是映射，读到的是{describe(doc)}"))
         return
     f = Fields(s.problems, display, doc, "")
-    if in_schema_dir:
-        f.unknown(SCHEMA_TOP)
-        f.text("module_id")
+    if in_dir:
+        f.unknown(SCHEMA_TOP)   # module_id: recognised, documentation only (约定 1 注)
     else:
         later = [str(key) for key in doc if key not in ("variables", "population")]
         if later:
@@ -389,13 +389,20 @@ def check_tree(tree: Tree) -> Schema:
     return s
 
 
+def in_schema_dir(file: str) -> bool:
+    return f"/{SCHEMA_DIR}/" in f"/{file}"
+
+
 def check_completeness(s: Schema) -> None:
     ages = sorted({age for age, _ in s.reference_ages})
+    in_dir = [place for _, place in s.reference_ages if in_schema_dir(place.file)]
     if s.cells and not s.population_places:
         s.problems.append(Problem("(全部文件)", None, "", "没有找到 population（约定 5），也就没有人群起点"))
-    elif s.population_places and not s.reference_ages:
-        s.problems.append(Problem("(全部文件)", None, "", "population 写了，但全部文件里都没有 reference_age_years（约定 5），"
-                                  "不知道这团人是几岁时的样子；population 在 " + "、".join(s.population_places)))
+    elif s.population_places and not in_dir:
+        elsewhere = "；写在别处的：" + "、".join(p.text() for _, p in s.reference_ages) if s.reference_ages else ""
+        s.problems.append(Problem("(全部文件)", None, "", "population 写了，但 patient_schema/ 的文件里都没有 "
+                                  "reference_age_years（约定 5 第 2 条：全部 patient_schema/ 文件合起来至少写一次），"
+                                  "不知道这团人是几岁时的样子；population 在 " + "、".join(s.population_places) + elsewhere))
     if len(ages) > 1:
         for age, place in s.reference_ages:
             s.problems.append(Problem(place.file, place.line, place.where + ".reference_age_years",
@@ -404,4 +411,4 @@ def check_completeness(s: Schema) -> None:
         cell = s.cells[name]
         if cell.absent_readable and not cell.absent_by_default and name not in s.pop:
             s.problems.append(Problem(cell.place.file, cell.place.line, cell.place.where,
-                                      f"{name} 没有标 absent_by_default: true，人群起点里却没有它（约定 5 第 3 条）"))
+                                      f"{name} 没有标 absent_by_default: true，人群起点里却没有它（约定 5 第 4 条）"))

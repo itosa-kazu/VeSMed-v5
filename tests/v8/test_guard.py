@@ -65,6 +65,16 @@ class Fluxes(unittest.TestCase):
         self.assertIn("m.yaml:11: fluxes[3]: t = 2.5 h: transfer 在搬（1/h），可 d.l 现在不在（absent）", joined)
         self.assertIn("m.yaml:12: fluxes[4]: t = 2.5 h: ln 要求 x + offset > 0，读到 -1.5（来自 d.s）", joined)
 
+    def test_physical_equilibrium_on_a_log_cell_needs_a_positive_target(self):
+        # 约定 2.1 第 4 条 (t3): du/dt = (ln T_eq_phys - u) / tau_eff requires T_eq_phys > 0.
+        m = (Model().cell("d.s", scale="signed", category="balance", mean=0.0)
+             .cell("d.p", scale="log", category="concentration", mean=0.0)
+             .mech("  - {target: d.p, role: target_equilibrium, base_from: d.s, tau_h: 2.0, space: physical}\n",
+                   ["d.p"]))
+        joined = "\n".join(found(m, {"d.s": -0.5, "d.p": 0.0}))
+        self.assertIn("m.yaml:5: fluxes[0]: t = 2.5 h: space: physical 的平衡值 T_eq = -0.5，要 > 0 才能取 ln", joined)
+        self.assertEqual(found(m, {"d.s": 0.5, "d.p": 0.0}), [])
+
 
 if __name__ == "__main__":
     unittest.main()

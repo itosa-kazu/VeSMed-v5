@@ -8,11 +8,14 @@ Layout (every array is plain numpy; the same input files give the same bytes):
 - a *part* is one summand ``weight * transform(slot)`` of a weighted sum (§2.2);
 - a *factor* is a curve of the sum of its parts: a flux kernel, a gate, a gate
   on ``tau_h``, or one ``add_terms`` entry.  Kernels and gates multiply into a
-  product group (one per flux, one more per ``tau_h`` with gates); add_terms
-  sum into a sum group (one per target_equilibrium that has them);
+  product group (one per flux, one more per ``tau_h`` with gates, one more per
+  add term with gates); add_terms sum ``weight * transform * prod(its gates)``
+  into a sum group (one per target_equilibrium that has them, 约定 2.1 第 4 条);
 - a *contribution* puts one flux's value into one cell's rate, with a sign
   (+1 / -1 / stoichiometry) and, for ``space: physical`` on a log-type cell,
-  the conversion by e^-u (§1.1, 答问 5).
+  the conversion by e^-u (§1.1, 答问 5).  A target_equilibrium in physical
+  space on a log-type cell relaxes ln(T_eq) instead (§2.1.4), so it has no
+  e^-u conversion.
 
 Fluxes are ordered by where they are written (file, line); cells and inputs by
 name; nothing depends on dict or set order.
@@ -38,6 +41,7 @@ SCALE_CODE = {"linear": 0, "log": 1, "log_capacity": 2, "signed": 3}
 DOMAIN_CODE = {FREE: 0, NONNEG: 1, UNIT: 2}           # 0 = no bound
 ROLE_CODE = {"production": 0, "clearance": 1, "signed_rate": 2, "target_equilibrium": 3, "transfer": 4}
 KIND_KERNEL, KIND_GATE, KIND_TAU_GATE, KIND_ADD = 0, 1, 2, 3
+KIND_ADD_GATE = 4            # a gate multiplying one add term (约定 2.1 第 4 条)
 
 
 @dataclass
@@ -64,6 +68,7 @@ class Compiled:
     f_flux: np.ndarray
     f_absent_value: np.ndarray   # value when any part reads an absent cell (§1.3)
     f_weight: np.ndarray         # add terms: weight; others 1.0
+    f_add_gates: np.ndarray      # add terms: product group of the term's own gates, -1 if none; others -1
     # fluxes
     flux_places: tuple[Place, ...]
     x_role: np.ndarray
@@ -83,7 +88,8 @@ class Compiled:
     k_flux: np.ndarray
     k_cell: np.ndarray
     k_coef: np.ndarray
-    k_convert: np.ndarray        # bool: multiply by e^-u of the cell (physical space on log / log_capacity)
+    k_convert: np.ndarray        # bool: multiply by e^-u of the cell (physical space on log / log_capacity,
+                                 # not target_equilibrium)
     n_products: int
     n_sums: int
     jac_rows: np.ndarray
@@ -128,14 +134,14 @@ class _Builder:
         params = p.params if p.params else (0.0,) * curves.WIDTH
         self.parts.append((factor_no, self.slot[p.name], p.weight, curve, params))
 
-    def factor(self, f: Factor, kind: int, group: int, flux_no: int) -> None:
-        if kind in (KIND_GATE, KIND_TAU_GATE):
+    def factor(self, f: Factor, kind: int, group: int, flux_no: int, add_gates: int = -1) -> None:
+        if kind in (KIND_GATE, KIND_TAU_GATE, KIND_ADD_GATE):
             absent = f.when_absent if f.when_absent is not None else (
                 1.0 if f.curve in curves.ABSENT_GATE_DEFAULT_ONE else 0.0)
         else:
             absent = 0.0     # a kernel or add term reading an absent cell gives 0 (§1.3)
         no = len(self.factors)
-        self.factors.append((curves.CURVE_ID[f.curve], f.params, kind, group, flux_no, absent, f.weight))
+        self.factors.append((curves.CURVE_ID[f.curve], f.params, kind, group, flux_no, absent, f.weight, add_gates))
         for p in f.parts:
             self.part(no, p)
 
@@ -159,7 +165,10 @@ class _Builder:
         if x.add_terms:
             add, self.n_sums = self.n_sums, self.n_sums + 1
             for a in x.add_terms:
-                self.factor(a, KIND_ADD, add, no)
+                own = self.group() if a.gates else -1
+                self.factor(a, KIND_ADD, add, no, own)
+                for g in a.gates:
+                    self.factor(g, KIND_ADD_GATE, own, no)
         cell = lambda name: -1 if name is None else self.slot[name]   # noqa: E731
         nan = float("nan")
         eq = x.role == "target_equilibrium"
@@ -175,7 +184,7 @@ class _Builder:
             ends = [(x.target, -1.0 if x.role == "clearance" else 1.0)]
         for name, coef in ends:
             logtype = self.s.cells[name].scale in ("log", "log_capacity")
-            self.contrib.append((no, self.slot[name], coef, x.space == "physical" and logtype))
+            self.contrib.append((no, self.slot[name], coef, x.space == "physical" and logtype and not eq))
 
 
 def compile_fluxes(s: Schema, fs: FluxSchema) -> Compiled:
@@ -199,7 +208,7 @@ def compile_fluxes(s: Schema, fs: FluxSchema) -> Compiled:
         p_curve=arr(P, 3, np.int64), p_params=params(P, 4),
         f_curve=arr(F, 0, np.int64), f_params=params(F, 1), f_kind=arr(F, 2, np.int8),
         f_group=arr(F, 3, np.int64), f_flux=arr(F, 4, np.int64), f_absent_value=arr(F, 5, float),
-        f_weight=arr(F, 6, float),
+        f_weight=arr(F, 6, float), f_add_gates=arr(F, 7, np.int64),
         flux_places=tuple(r[0] for r in X), x_role=arr(X, 1, np.int8), x_target=arr(X, 2, np.int64),
         x_from=arr(X, 3, np.int64), x_to=arr(X, 4, np.int64), x_weight=arr(X, 5, float),
         x_physical=arr(X, 6, bool), x_rate=arr(X, 7, float), x_main=arr(X, 8, np.int64),

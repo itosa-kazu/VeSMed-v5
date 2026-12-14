@@ -167,7 +167,7 @@ class PopulationProblems(Checks):
 
     def test_absent_cell_listed_and_present_cell_missing(self):
         s, problems = one(cell(absent_by_default="true") + cell("d.y"), pop())
-        self.assertProblem(problems, "population.variables[0].name: d.x 标了 absent_by_default: true，约定 5 第 3 条")
+        self.assertProblem(problems, "population.variables[0].name: d.x 标了 absent_by_default: true，约定 5 第 4 条")
         self.assertProblem(problems, "a.yaml:3: variables[1]: d.y 没有标 absent_by_default: true，人群起点里却没有它")
         self.assertNotIn("d.x", s.pop)
 
@@ -202,8 +202,22 @@ class PopulationProblems(Checks):
         self.assertEqual(problems, [])
         self.assertIn("d.x", s2.pop)
         tree, s3 = run({"patient_schema/a.yaml": "variables:\n" + cell() + "population:\n  variables:\n" + pop()})
-        self.assertIn("population 写了，但全部文件里都没有 reference_age_years（约定 5）",
+        self.assertIn("population 写了，但 patient_schema/ 的文件里都没有 reference_age_years（约定 5 第 2 条",
                       " ".join(p.text() for p in s3.problems))
+        # 约定 5 第 2 条 (t3): the one required age is counted over patient_schema/ files only.
+        _, s4 = run({"patient_schema/a.yaml": "variables:\n" + cell() + "population:\n  variables:\n" + pop(),
+                     "background_mechanisms/b.yaml": "population:\n  reference_age_years: 20.0\n"})
+        text = " ".join(p.text() for p in s4.problems)
+        self.assertIn("patient_schema/ 的文件里都没有 reference_age_years", text)
+        self.assertIn("写在别处的：model/background_mechanisms/b.yaml:2", text)
+
+    def test_module_id_and_layer_only_document(self):
+        # 约定 1 注 (t3): module_id and layer are recognised, not checked for meaning.
+        s, problems = one(cell(layer="Q9") + cell("d.y", layer="[1, 2]"), pop() + pop("d.y"),
+                          {"patient_schema/m.yaml": "module_id: [not, text]\nvariables: []\n"})
+        self.assertEqual(problems, [])
+        _, problems = one(cell(scale="log", category="load", absent_by_default="true"), "    []\n")
+        self.assertEqual(problems, [])      # 1.3 (t3): extinction_log is optional
 
     def test_all_problems_collected_at_once(self):
         _, problems = one(cell(unit="1", scale="lin") + cell("d.y", wieght="3"), pop(mean="x") + pop("d.z"))

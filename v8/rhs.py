@@ -7,10 +7,13 @@ itself otherwise, §1.1).  Per flux:
   same with a minus; transfer: ``- f`` on ``from`` and ``+ stoichiometry * f`` on
   ``to`` (§2.1);
 - target_equilibrium: ``(T_eq - current) / tau_eff`` with
-  ``T_eq = (base | value(base_from)) * prod(gates) + sum(add_terms)`` and
-  ``tau_eff = tau_base * prod(tau gates)``;
+  ``T_eq = (base | value(base_from)) * prod(gates) + sum(add_terms)``, each add
+  term ``weight * transform(value) * prod(its gates)``, and
+  ``tau_eff = tau_base * prod(tau gates)`` (§2.1.4);
 - ``space: physical`` on a ``log`` / ``log_capacity`` cell: the written rate is
-  dC/dt and becomes du/dt = e^-u dC/dt; ``current`` is then e^u (答问 5);
+  dC/dt and becomes du/dt = e^-u dC/dt (答问 5); a target_equilibrium there
+  relaxes the stored value to ln(T_eq): du/dt = (ln T_eq - u) / tau_eff, which
+  needs T_eq > 0 (§2.1.4; ``guard`` names it otherwise);
 - ``rate_unit: per_year``: divided by 8766 hours (约定 0.4).
 
 An absent cell (§1.3) is not integrated (its rate is 0); a kernel or add term
@@ -52,6 +55,7 @@ class Eval:
     product: np.ndarray        # product groups
     tau: np.ndarray            # per flux (nan unless target_equilibrium)
     base: np.ndarray           # per flux base value (nan unless target_equilibrium)
+    target: np.ndarray         # per flux T_eq as written (physical value in physical space; nan unless eq)
     flux: np.ndarray           # per flux, before sign and conversion, per hour
     contribution: np.ndarray   # per contribution, in stored units per hour
     dy: np.ndarray
@@ -100,11 +104,15 @@ class Rhs:
             product = np.ones(c.n_products)
             if len(self.prod_order):
                 product[self.prod_owner] = np.multiply.reduceat(factor[self.prod_order], self.prod_starts)
-            sums = np.bincount(c.f_group[self.add], c.f_weight[self.add] * factor[self.add], minlength=c.n_sums)
+            own = c.f_add_gates[self.add]
+            add_gate = np.where(own >= 0, product[np.maximum(own, 0)] if c.n_products else 1.0, 1.0)
+            sums = np.bincount(c.f_group[self.add], c.f_weight[self.add] * factor[self.add] * add_gate,
+                               minlength=c.n_sums)
             nx = len(c.x_role)
             flux = np.full(nx, np.nan)
             tau = np.full(nx, np.nan)
             base = np.full(nx, np.nan)
+            target = np.full(nx, np.nan)
             r = self.rate
             flux[r] = c.x_weight[r] * product[c.x_main[r]]
             e = self.eq
@@ -114,15 +122,16 @@ class Rhs:
                 target_eq = base_e * product[c.x_main[e]] + add_e
                 tau_e = c.x_tau_base[e] * np.where(c.x_tau[e] >= 0, product[np.maximum(c.x_tau[e], 0)], 1.0)
                 u = y[c.x_target[e]]
-                current = np.where(self.eq_convert, np.exp(u), u)
-                flux[e] = (target_eq - current) / tau_e
-                tau[e], base[e] = tau_e, base_e
+                relax_to = np.where(self.eq_convert, np.log(target_eq), target_eq)
+                flux[e] = (relax_to - u) / tau_e
+                tau[e], base[e], target[e] = tau_e, base_e, target_eq
             flux = flux * c.x_rate
             convert = np.where(c.k_convert, np.exp(-y[c.k_cell]), 1.0)
             contribution = c.k_coef * flux[c.k_flux] * convert
             dy = np.bincount(c.k_cell, contribution, minlength=self.n)
             dy[~self.present] = 0.0
-        return Eval(t, part_in, factor_in, factor_absent, factor, product, tau, base, flux, contribution, dy)
+        return Eval(t=t, part_in=part_in, factor_in=factor_in, factor_absent=factor_absent, factor=factor,
+                    product=product, tau=tau, base=base, target=target, flux=flux, contribution=contribution, dy=dy)
 
 
 def _by_curve(ids: np.ndarray) -> list[tuple[int, np.ndarray]]:

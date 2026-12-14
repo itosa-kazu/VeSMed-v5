@@ -52,14 +52,18 @@ class Scales(unittest.TestCase):
     role: target_equilibrium
     base_from: d.x
     tau_h: {base: 3.0, gates: [{var: d.x, transform: inv_ratio_to_ref, ref: 4.0}]}
-    add_terms: [{var: d.p, kernel: exp, weight: 0.1}]
+    add_terms:
+      - {var: d.p, transform: exp, weight: 0.1}
+      - {var: d.x, gates: [{var: d.x, transform: ratio_to_ref, ref: 4.0}]}
 """, ["d.p", "d.s"]))
         u, x, s = math.log(6.0), 3.0, -0.5
         dy, ev = rate(c, {"d.p": u, "d.x": x, "d.s": s})
         target_p = 20.0 * x / 2.0
-        self.assertAlmostEqual(dy["d.p"], (target_p - 6.0) / 4.0 / 6.0, places=14)
+        self.assertAlmostEqual(dy["d.p"], (math.log(target_p) - u) / 4.0, places=14)   # 2.1.4: du/dt = (ln T - u)/tau
+        self.assertAlmostEqual(ev.target[0], target_p, places=12)
         tau_s = 3.0 * 4.0 / x
-        self.assertAlmostEqual(dy["d.s"], (x * 1.0 + 0.1 * 6.0 - s) / tau_s, places=14)
+        add = 0.1 * 6.0 + 1.0 * x * (x / 4.0)          # weight * transform * prod(gates); defaults linear, 1.0
+        self.assertAlmostEqual(dy["d.s"], (x * 1.0 + add - s) / tau_s, places=14)
         self.assertAlmostEqual(ev.tau[1], tau_s, places=14)
 
     def test_inputs_are_affine_in_time(self):

@@ -144,7 +144,7 @@ def people_report(s: Schema, people: People, tag: str) -> str:
     out += table(["名字", "日本語", "单位", "尺度"] + who, rows) + [""]
     out += chance_section(s) + [""]
     absent = [s.cells[k] for k in sorted(s.cells) if s.cells[k].absent_by_default]
-    out += ["四、absent_by_default: true 的格（约定 1.3、5 第 3 条：linear 初值 0，log 初态 absent），不抽", ""]
+    out += ["四、absent_by_default: true 的格（约定 1.3、5 第 4 条：linear 初值 0，log 初态 absent），不抽", ""]
     out += [f"  {c.name}（{c.name_ja or ''}，{c.scale}）" for c in absent] or ["  没有"]
     if people.skipped:
         out += ["", "五、人群起点里写法有错（缺 mean 或 sd、或不是数）、没法抽的格，见读核结果：", ""]

@@ -42,9 +42,11 @@ ROLE_FIELDS = {
 }
 GATE_FIELDS = ("var", "vars", "transform", "when_absent")
 PART_FIELDS = ("var", "weight", "transform")
-ADD_FIELDS = ("var", "vars", "kernel", "weight")
+ADD_FIELDS = ("var", "vars", "transform", "weight", "gates")   # 约定 2.1 第 4 条
 TAU_FIELDS = ("base", "gates")
 FILE_KEYS = ("module_id", "variables_written", "fluxes")
+# 约定 6.3: the background blocks besides fluxes that write cells (checked by background_schema).
+WRITING_BLOCKS = (("baseline_shifts", None, "target"), ("events", "actions", "var"))
 ALL_PARAMS = tuple(sorted({p for spec in curves.CURVES.values() for p, _ in spec.params}))
 
 CLOCK = "bg.age_years"          # §6.2.1: the read-only clock every flux may read
@@ -69,6 +71,7 @@ class Factor:
     when_absent: float | None     # gates only; None = not written
     weight: float                 # add_terms only (1.0 elsewhere, never read)
     place: Place
+    gates: tuple["Factor", ...] = ()   # add_terms only: the term's own multiplying gates (约定 2.1 第 4 条)
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,9 @@ class Flux:
         out = []
         for f in ((self.kernel,) if self.kernel else ()) + self.gates + self.tau_gates + self.add_terms:
             out.extend(f.parts)
+        for a in self.add_terms:
+            for g in a.gates:
+                out.extend(g.parts)
         if self.base_from is not None:
             out.append(self.base_from)
         return tuple(out)
@@ -313,17 +319,27 @@ class Reader:
         return tuple(g for g in got if g is not None)
 
     def add_term(self, item: Any, where: str) -> Factor | None:
-        """One ``add_terms`` entry, read as {var | vars, kernel, weight, kernel parameters}."""
+        """One ``add_terms`` entry (约定 2.1 第 4 条): {var | vars, transform (default linear), weight
+        (default 1.0), gates (optional)}, contributing weight * transform(value) * prod(gates)."""
         if not isinstance(item, YMap):
             self.report(None, where, f"每一项要写成映射，读到的是{describe(item)}")
             return None
-        self.unknown_fields(item, where, ADD_FIELDS, "kernel")
+        self.unknown_fields(item, where, ADD_FIELDS, "transform")
         parts = self.parts(item, "var", "vars", where, required=True)
-        curve, params = self.curve(item, "kernel", where, required=True)
-        weight = self.number(item, "weight", where, None)
+        if "transform" in item:
+            curve, params = self.curve(item, "transform", where, required=True)
+        else:   # 约定 2.1 第 4 条：省略为 linear (with the linear curve's own defaults, 2.3)
+            curve, params = "linear", self.curve_defaults("linear")
+        weight = self.number(item, "weight", where, 1.0)
+        gates = self.gates(item, where)
         if parts is None or curve is None or weight is None:
             return None
-        return Factor(parts, curve, params, None, weight, Place(self.file, item.line, where))
+        return Factor(parts, curve, params, None, weight, Place(self.file, item.line, where), gates)
+
+    @staticmethod
+    def curve_defaults(name: str) -> tuple[float, ...]:
+        row = [float(default) for _, default in curves.CURVES[name].params]
+        return tuple(row + [0.0] * (curves.WIDTH - len(row)))
 
     def tau(self, m: YMap, where: str) -> tuple[float | None, tuple[Factor, ...]]:
         if "tau_h" not in m:
@@ -462,9 +478,7 @@ def is_disease_file(doc: YMap) -> bool:
 
 
 def check_file(s: Schema, fs: FluxSchema, display: str, doc: YMap) -> None:
-    reader = Reader(s, fs, display)
-    if "module_id" in doc and not (isinstance(doc["module_id"], str) and doc["module_id"]):
-        reader.report(doc.key_lines["module_id"], "module_id", f"要写文字，读到的是{describe(doc['module_id'])}")
+    reader = Reader(s, fs, display)   # module_id: recognised, documentation only (约定 1 注)
     listed = read_written_list(reader, doc)
     written: dict[str, Place] = {}
     seq = doc.get("fluxes")
@@ -489,13 +503,35 @@ def check_file(s: Schema, fs: FluxSchema, display: str, doc: YMap) -> None:
         for j, o in enumerate((block.get("outputs") or ()) if isinstance(block, YMap) else ()):
             if isinstance(o, YMap) and isinstance(o.get("var"), str) and o.get("as") != "derived":
                 written.setdefault(o["var"], Place(display, o.line, f"neural_blocks[{i}].outputs[{j}]"))
+    for key, inner, field_name in WRITING_BLOCKS:   # 约定 6.3: baseline_shifts and events write cells too
+        for where, m in block_items(doc, key, inner):
+            if isinstance(m.get(field_name), str) and m[field_name] in s.cells:
+                written.setdefault(m[field_name], Place(display, m.line, where))
     compare_written(reader, doc, listed, written)
+
+
+def block_items(doc: YMap, key: str, inner: str | None) -> list[tuple[str, YMap]]:
+    """(where, mapping) of every entry of ``doc[key]`` (or of each entry's ``inner`` list); shapes not checked here."""
+    out = []
+    for i, item in enumerate(doc.get(key) if isinstance(doc.get(key), YSeq) else ()):
+        if inner is None:
+            if isinstance(item, YMap):
+                out.append((where_join(key, i), item))
+            continue
+        seq = item.get(inner) if isinstance(item, YMap) else None
+        for j, m in enumerate(seq if isinstance(seq, YSeq) else ()):
+            if isinstance(m, YMap):
+                out.append((where_join(where_join(where_join(key, i), inner), j), m))
+    return out
 
 
 def read_written_list(reader: Reader, doc: YMap) -> dict[str, int] | None:
     if "variables_written" not in doc:
-        if "fluxes" in doc:
-            reader.report(doc.key_lines["fluxes"], "variables_written", "有 fluxes 却缺 variables_written（约定 2.4）")
+        for key in ("fluxes",) + tuple(b for b, _, _ in WRITING_BLOCKS):
+            if key in doc:
+                rule = "约定 2.4" if key == "fluxes" else "约定 6.3"
+                reader.report(doc.key_lines[key], "variables_written", f"有 {key} 却缺 variables_written（{rule}）")
+                break
         return None
     seq = doc["variables_written"]
     if not isinstance(seq, YSeq):
@@ -544,7 +580,7 @@ def check_fluxes(tree: Tree, s: Schema, inputs: dict[str, Place] | None = None) 
             continue
         if "/patient_schema/" in f"/{display}":   # batch 1 reports any key there that is not a cell or population
             continue
-        if "fluxes" in doc or "variables_written" in doc:
+        if any(k in doc for k in ("fluxes", "variables_written") + tuple(b for b, _, _ in WRITING_BLOCKS)):
             check_file(s, fs, display, doc)
         later = [str(k) for k in doc if k not in FILE_KEYS + ("variables", "population")]
         if later:

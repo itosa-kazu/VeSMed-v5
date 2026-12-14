@@ -74,6 +74,21 @@ class ClosedForm(unittest.TestCase):
         r = integrate.run(c, y, present, 0.0, 8766.0 * 5, t_out=[8766.0 * 5], **TIGHT)
         self.assertAlmostEqual(r.y[0, 0], math.log(2.0 + 3.0 * 5), places=8)   # C = C0 + P t, P per year
 
+    def test_physical_equilibrium_on_a_log_cell(self):
+        # 约定 2.1 第 4 条 (t3): u relaxes to ln(T_eq): u(t) = ln T + (u0 - ln T) e^(-t/tau).
+        c = compiled(Model().cell("d.p", scale="log", category="concentration", mean=0.0)
+                     .cell("d.q", scale="log_capacity", category="capacity", mean=0.0)
+                     .mech("  - {target: d.p, role: target_equilibrium, base: 50.0, tau_h: 3.0, space: physical}\n"
+                           "  - {target: d.q, role: target_equilibrium, base: 2.0, tau_h: 3.0, space: physical,\n"
+                           "     add_terms: [{var: d.p, transform: exp, weight: 0.0}]}\n", ["d.p", "d.q"]))
+        y, present = start(c, {"d.p": math.log(2.0), "d.q": 0.0})
+        r = integrate.run(c, y, present, 0.0, 9.0, t_out=[1.0, 9.0], **TIGHT)
+        for k, t in enumerate((1.0, 9.0)):
+            want_p = math.log(50.0) + (math.log(2.0) - math.log(50.0)) * math.exp(-t / 3.0)
+            want_q = math.log(2.0) * (1.0 - math.exp(-t / 3.0))
+            self.assertAlmostEqual(r.y[k, c.cells.index("d.p")], want_p, places=8)
+            self.assertAlmostEqual(r.y[k, c.cells.index("d.q")], want_q, places=8)
+
     def test_transfer_conserves(self):
         c = compiled(Model().cell("d.a", mean=5.0).cell("d.b", mean=0.0).mech(
             "  - {role: transfer, from: d.a, to: d.b, kernel: linear, weight: 0.4, stoichiometry: 2.5}\n",
