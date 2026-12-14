@@ -10,9 +10,9 @@ What is checked (each one names the cell or the flux by ``file:line``):
   (§2.1.4); a production / clearance whose value turned negative
   (direction reversed, §2.4); a flux value that is not finite;
 - a base_from reading an absent cell (§1.3: the program stops and reports);
-  a transfer with a negative flux into an absent ``to`` (§1.3 says a transfer
-  whose ``from`` is absent moves nothing and a positive flux into an absent
-  ``to`` activates it; a negative one is not said).
+  a transfer with a negative flux into an absent ``to`` (§1.3: a transfer
+  whose ``from`` is absent moves nothing; a negative transfer flux into an
+  absent ``to`` stops the program and is reported).
 
 Only fluxes that write at least one present cell are checked.
 """
@@ -162,6 +162,6 @@ def check_fluxes(c: Compiled, ev: Eval, active: np.ndarray, present: np.ndarray)
             out.append(flux_problem(c, ev, j, f"{ROLE_NAME[role]} 的值 = {fmt(f)}/h 为负，方向反转了（约定 2.4）"))
         if role == transfer and f < 0 and absent[c.x_to[j]]:
             out.append(flux_problem(c, ev, j, f"transfer 的通量为负（{fmt(f)}/h），要从不在（absent）的 "
-                                              f"{c.cells[c.x_to[j]]} 往回搬：约定 1.3 只说 from 不在时通量为 0、"
-                                              f"正通量进不在的 to 时自动激活，负通量进不在的 to 没说"))
+                                              f"{c.cells[c.x_to[j]]} 往回搬：约定 1.3 说负的 transfer 通量流向 absent 的 "
+                                              f"to 端时程序停下报错"))
     return out

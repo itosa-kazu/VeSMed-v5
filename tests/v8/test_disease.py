@@ -127,7 +127,7 @@ class Problems(unittest.TestCase):
         m.mech("  - {target: toy.x, role: production, source: disease.intensity, kernel: linear, weight: 1.0}\n",
                ["toy.x"], file="mechanisms/n.yaml")
         found = texts(load(m))
-        self.assertTrue(any("mechanisms/n.yaml:5: fluxes[0].source: 名字 disease.intensity 不存在" in f for f in found), found)
+        self.assertTrue(any("mechanisms/n.yaml:5: fluxes[0].source: disease.intensity 是病程局部量（约定 7.2" in f for f in found), found)
 
     def test_on_onset_rules_are_the_events_rules(self):
         self.one("[toy_a] on_onset[0].op: seed_log 只用于 scale: log 的格（约定 7.2）",

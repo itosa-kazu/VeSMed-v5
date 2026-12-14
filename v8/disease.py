@@ -46,8 +46,8 @@ from scipy import stats
 from . import background, curves, integrate, rounding
 from .background_schema import Action, BackgroundSchema, BgReader, Model, load as load_model
 from .flux_compile import HOURS_PER_YEAR, Compiled, compile_all, compile_fluxes
-from .flux_schema import (CLOCK, DISEASE_DIR, DISEASE_KEYS, Factor, Flux, FluxSchema, Part, boundary_problems,
-                          compare_written, is_disease_file, read_written_list)
+from .flux_schema import (CLOCK, DISEASE_DIR, DISEASE_KEYS, LOCAL_INTENSITY, LOCAL_TIME, LOCALS, Factor, Flux,
+                          FluxSchema, Part, boundary_problems, compare_written, is_disease_file, read_written_list)
 from .jacobian import AnalyticJacobian, curve_slope
 from .names import Place, closest
 from .problems import Problem, render
@@ -55,9 +55,6 @@ from .rhs import Rhs
 from .schema import describe
 from .yaml_load import YMap, YSeq, where_join
 
-LOCAL_TIME = "disease.time_since_onset_h"     # 7.2: hours since this instance's onset
-LOCAL_INTENSITY = "disease.intensity"         # 7.2: this instance's ξ
-LOCALS = (LOCAL_TIME, LOCAL_INTENSITY)
 REQUIRED = ("disease_id", "name_ja", "name_en", "propensity", "onset_lag_h", "intensity")
 PROPENSITY_FIELDS = ("form", "intercept", "terms")
 FORMS = ("log_hazard_per_year",)                                       # 7.1
@@ -144,7 +141,8 @@ class DReader(BgReader):
             return name, "input"   # 6.4.5: a warning (background_schema.disease_reads), read like any input
         if isinstance(name, str) and (name in LOCALS or name in self.fs.inputs or name in self.fs.derived):
             what = "起病后的局部量" if name in LOCALS else "代数量" if name in self.fs.derived else "从格以外给的输入"
-            self.report(line, where, f"{name} 是{what}；propensity 只读病人权重 P(t)，即格（约定 7 propensity 注、7.1）")
+            rule = "7 propensity 注、7.1" + ("、7.2" if name in LOCALS else "")
+            self.report(line, where, f"{name} 是{what}；propensity 只读病人权重 P(t)，即格（约定 {rule}）")
             return None
         return self.unknown_name(name, line, where, list(self.s.cells))
 

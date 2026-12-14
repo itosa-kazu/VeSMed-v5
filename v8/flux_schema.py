@@ -66,6 +66,24 @@ WRITING_BLOCKS = (("baseline_shifts", None, "target"), ("events", "actions", "va
 ALL_PARAMS = tuple(sorted({p for spec in curves.CURVES.values() for p, _ in spec.params}))
 
 CLOCK = "bg.age_years"          # §6.2.1: the read-only clock every flux may read
+# 约定 7.2: the two local names of a disease instance, shown only to that disease's own fluxes and on_onset.
+LOCAL_TIME = "disease.time_since_onset_h"     # hours since this instance's onset
+LOCAL_INTENSITY = "disease.intensity"         # this instance's ξ
+LOCALS = (LOCAL_TIME, LOCAL_INTENSITY)
+# Where a file sits -> the words for the place 7.2 does not show the local names to.
+LOCAL_PLACES = (("mechanisms", "公共 mechanisms/ 里"), ("observations", "observations/ 里"),
+                ("treatments", "treatments/ 里"), ("background_mechanisms", "背景文件（background_mechanisms/）里"),
+                ("diseases", "病文件只读本实例的（不带 [实例名]）"))
+
+
+def is_local(name: Any) -> bool:
+    """A disease's local name (7.2), or the name it becomes for one instance (``name[label]``)."""
+    return isinstance(name, str) and any(name == n or name.startswith(n + "[") for n in LOCALS)
+
+
+def local_place(file: str) -> str:
+    path = "/" + file.replace("\\", "/")
+    return next((words for d, words in LOCAL_PLACES if f"/{d}/" in path), "这里")
 
 
 @dataclass(frozen=True)
@@ -203,6 +221,10 @@ class Reader:
     def unknown_name(self, name: Any, line: int, where: str, candidates: list[str]) -> None:
         if not isinstance(name, str):
             self.report(line, where, f"这里要写一个名字，读到的是{describe(name)}")
+            return None
+        if is_local(name):
+            self.report(line, where, f"{name} 是病程局部量（约定 7.2：只向该病自身的 fluxes 与 on_onset 暴露），"
+                                     f"{local_place(self.file)}不得读")
             return None
         hint = closest(name, candidates)
         self.report(line, where, f"名字 {name} 不存在" + (f"（最像：{hint}）" if hint else ""))
