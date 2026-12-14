@@ -3,7 +3,10 @@
 
 A person's background is, for every background input, whether it is there and
 the kind's own numbers (6.1).  Reported items are taken as given; everything
-not reported is drawn from the prior the model files write.  Each input is
+not reported is drawn from the prior the model files write (a time_course
+reported as ``pack_years`` alone, t6 6.4 第 2 条: the prior fills it; pack_years
+is carried as given and named by ``not_used``, nothing written says how it
+turns into the input's numbers).  Each input is
 drawn after the inputs its prior reads (6.2), and the prior is evaluated at the
 presentation age with those inputs' values at that moment.
 
@@ -63,6 +66,11 @@ WHEN = {"chronic_condition": "duration_years", "subacute_state": "duration_h", "
 XI = {"chronic_condition": "severity", "subacute_state": "severity", "past_event": "severity",
       "recent_exposure": "intensity"}
 SEGMENT_FIELDS = ("start_age_years", "end_age_years", "intensity")
+# t6 6.4 第 2 条: a time_course may be reported as pack_years alone; the prior fills the rest.  How pack_years
+# turns into the input's numbers is not written, so it is taken, carried as given, and named as not used.
+CARRIED = {"time_course": ("pack_years",)}
+NOT_USED = ("收下、原样带着，没用上（约定 6.4 第 2 条只写「病例只给 pack_years 或二元 true 时，由上述 prior 补全缺失的"
+            "起止年龄/强度」，没写 pack_years 怎么折成背景输入的量）")
 SHORT = ("subacute_state", "recent_exposure")   # t5c 6.2: what still comes on below the reference age
 STREAM = 1   # labels the background's random streams apart from the population draw's (a seed label, not a model number)
 
@@ -77,6 +85,7 @@ class Item:
     when: float | None = None                  # duration_years / duration_h / years_ago / hours_before_presentation
     xi: float | None = None                    # severity / intensity: ξ (None = neither written nor reported)
     segments: tuple[tuple[float, float | None, float], ...] = ()   # time_course: (start age, end age | None, intensity)
+    carried: tuple[tuple[str, Any], ...] = ()  # reported, kept as given, not read by the walk (CARRIED; see not_used)
 
     def level(self) -> float:
         """The value while on (6.2): exp(ξ), 1.0 when there is no ξ."""
@@ -253,6 +262,7 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
     pick = lambda key: given[key] if key in given else (   # noqa: E731
         sample(inp.dist(key), z[key]) if inp.dist(key) is not None else None)
     if inp.kind == "time_course":
+        carried = tuple((k, given[k]) for k in CARRIED["time_course"] if k in given)
         if "segments" in given:
             segs = tuple((float(s["start_age_years"]), None if s["end_age_years"] is None else float(s["end_age_years"]),
                           float(s["intensity"])) for s in given["segments"])
@@ -264,7 +274,7 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
             if not intensity > 0:
                 problems.append(Problem(inp.place.file, inp.place.line, where,
                                         f"暴露强度 intensity = {intensity!r}，约定 6.2 说它 > 0"))
-        return Item(inp.name, inp.kind, True, reported, segments=segs), problems
+        return Item(inp.name, inp.kind, True, reported, segments=segs, carried=carried), problems
     return Item(inp.name, inp.kind, True, reported, when=pick(WHEN[inp.kind]), xi=pick(XI[inp.kind])), problems
 
 
@@ -279,7 +289,7 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
             out.append(Problem("(背景)", None, str(name), "没有这个背景输入" + (f"（最像：{hint}）" if hint else "")))
             continue
         allowed = ("present",) + (("segments",) if inp.kind == "time_course" else
-                                  ((WHEN[inp.kind], XI[inp.kind]) if inp.kind in WHEN else ()))
+                                  ((WHEN[inp.kind], XI[inp.kind]) if inp.kind in WHEN else ())) + CARRIED.get(inp.kind, ())
         if "present" not in given:
             out.append(Problem("(背景)", None, name, "报告了的背景要写 present: true / false"))
         for key in sorted(given):
@@ -289,7 +299,7 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
             out.append(Problem("(背景)", None, f"{name}.present", f"要 true / false，给的是 {given['present']!r}"))
         if given.get("present") is False and len(given) > 1:
             out.append(Problem("(背景)", None, name, "写了没有（present: false），又给了它的数"))
-        for key in (WHEN.get(inp.kind), XI.get(inp.kind)):
+        for key in (WHEN.get(inp.kind), XI.get(inp.kind)) + CARRIED.get(inp.kind, ()):
             if key in given and not finite(given[key]):
                 out.append(Problem("(背景)", None, f"{name}.{key}", f"要一个有限的数，给的是 {given[key]!r}"))
         for i, seg in enumerate(given.get("segments", ()) or ()):
@@ -299,6 +309,13 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
                 out.append(Problem("(背景)", None, f"{name}.segments[{i}]",
                                    "每段要写 start_age_years、end_age_years（至今写 null）、intensity 三个数"))
     return out
+
+
+def not_used(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Reported numbers that are taken and carried (``Item.carried``) but not read by the walk, each by name."""
+    return [f"{name}.{key} = {reported[name][key]!r}：{NOT_USED}" for name in sorted(reported)
+            if name in bg.inputs and reported[name].get("present") is True
+            for key in CARRIED.get(bg.inputs[name].kind, ()) if key in reported[name]]
 
 
 def finite(v: Any) -> bool:

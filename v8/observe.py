@@ -6,7 +6,7 @@ Reading (§9, field names as the convention writes them):
   optional ``delay_h`` (default 0.0, ≥ 0: a negative one stops, §9 rule 5);
 - continuous: ``reads`` (a cell or a derived quantity, read 1:1) or ``expr`` (a §4 formula), exactly one;
   ``unit``; optional ``alt_units`` ({unit: {scale, offset}}: value in the main unit = value * scale + offset,
-  scale required, offset optional with 0.0, §9 rule 1); ``noise`` {family student_t / normal, df (student_t),
+  scale required and > 0, offset optional with 0.0, §9 rule 1); ``noise`` {family student_t / normal, df (student_t),
   on linear / log, scale, scale_rel (optional, on: linear only)}; optional ``detection_limit`` {lower, upper}
   (each optional), ``resolution``;
 - binary: ``probability`` {link: logistic, p_min (0.0), p_max (1.0), intercept, terms};
@@ -209,8 +209,9 @@ class _Read:
             self.r.unknown_fields(v, here, ALT_FIELDS)
             scale = self.finite(v, "scale", here, None)
             offset = self.finite(v, "offset", here, 0.0)   # §9 rule 1: offset optional, 0.0 when left out
-            if scale is not None and scale == 0:
-                self.report(v.key_lines["scale"], where_join(here, "scale"), "换算的 scale 不能是 0")
+            if scale is not None and not scale > 0:
+                self.report(v.key_lines["scale"], where_join(here, "scale"), f"换算的 scale 要 > 0，读到的是 {scale!r}"
+                            "（约定 9 细则 1：写 <= 0 直接报错，防止 <x / >x 删失方向翻转）")
             if len(self.problems) > before or scale is None or offset is None:
                 ok = False
                 continue

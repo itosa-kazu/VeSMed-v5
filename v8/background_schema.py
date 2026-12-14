@@ -48,6 +48,7 @@ PRIOR_FIELDS = {
 }
 LINKS = {"constant": ("probability",), "logistic": ("intercept", "terms")}   # 6.2; both may carry gates
 DISTRIBUTIONS = {"normal": ("mean", "sd"), "lognormal": ("median", "log_sd")}  # 6.1
+SD_RULE = "要 > 0（约定 7.1：全库所有连续先验分布的 sd / log_sd 均须严格大于 0）"   # t6; population's sd is §5's (0.0 allowed)
 TERM_FIELDS = ("var", "kernel", "weight")
 SHIFT_FIELDS = ("target", "source", "op", "weight")
 SHIFT_OPS = ("add", "scale_exp")                                              # 6.3.1
@@ -236,8 +237,8 @@ class BgReader(Reader):
         a_key, b_key = DISTRIBUTIONS[family]
         self.unknown_fields(m, where, ("distribution", a_key, b_key))
         a, b = self.number(m, a_key, where, None), self.number(m, b_key, where, None)
-        if b is not None and b < 0:
-            self.report(m.key_lines[b_key], where_join(where, b_key), f"{b_key} 是标准差，不能为负，读到的是 {b!r}")
+        if b is not None and not b > 0:
+            self.report(m.key_lines[b_key], where_join(where, b_key), f"{b_key} {SD_RULE}，读到的是 {b!r}")
         if family == "lognormal" and a is not None and not a > 0:
             self.report(m.key_lines[a_key], where_join(where, a_key), f"lognormal 的 median 要 > 0，读到的是 {a!r}")
         if a is None or b is None:

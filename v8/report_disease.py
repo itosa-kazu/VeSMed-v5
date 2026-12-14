@@ -162,8 +162,8 @@ def main(argv: list[str]) -> int:
             f"每团 {args.people} 人，随机种子 {args.seed}；强度分位点 {', '.join(f'{q:g}' for q in args.quantiles)}；"
             f"病程列起病后 {', '.join(f'{h:g}' for h in args.hours)} 小时。",
             f"解法 {args.solver}，Jacobian {args.jacobian}。", ""]
-    if dm.problems or d is None or d.has_blocks:
-        why = render(dm.problems) if dm.problems else (f"没有病 {args.disease}\n" if d is None else "这个病写了 neural_blocks，这一批不走\n")
+    if dm.problems or d is None:
+        why = render(dm.problems) if dm.problems else f"没有病 {args.disease}\n"
         args.out.write_bytes(("\n".join(head + ["没有走：", why])).encode("utf-8"))
         print(f"没有走 → {args.out}")
         return 1

@@ -150,6 +150,11 @@ class Problems(unittest.TestCase):
         self.one("[toy_a] onset_lag_h.distribution: 要写 lognormal 之一（约定 7、7.1），读到的是文字 'lognormel'（最像：lognormal）",
                  diseases__a_yaml=TOY_A.replace("lognormal", "lognormel"))
         self.one("[toy_a] onset_lag_h.median_h: median_h 要 > 0，读到的是 0.0", diseases__a_yaml=TOY_A.replace("10.0", "0.0"))
+        for v in ("0.0", "-0.5"):   # 约定 7.1 (t6): sd / log_sd > 0, <= 0 报错
+            self.one(f"[toy_a] onset_lag_h.log_sd: log_sd 要 > 0（约定 7.1：全库所有连续先验分布的 sd / log_sd 均须严格大于 0），读到的是 {float(v)!r}",
+                     diseases__a_yaml=TOY_A.replace("log_sd: 0.5", f"log_sd: {v}"))
+            self.one(f"[toy_a] intensity.sd: sd 要 > 0（约定 7.1：全库所有连续先验分布的 sd / log_sd 均须严格大于 0），读到的是 {float(v)!r}",
+                     diseases__a_yaml=TOY_A.replace("sd: 1.0", f"sd: {v}"))
         self.one("[toy_a] propensity.form: 要写 log_hazard_per_year 之一",
                  diseases__a_yaml=TOY_A.replace("form: log_hazard_per_year", "form: log_hazard_per_day"))
 
@@ -177,7 +182,7 @@ class Problems(unittest.TestCase):
         self.assertEqual(texts(dm), [])
         self.assertTrue(dm.diseases["toy_a"].catchall)
 
-    def test_bg_read_is_a_warning_and_neural_blocks_are_listed(self):
+    def test_bg_read_is_a_warning_and_neural_blocks_stop(self):
         m = toy_model()
         m.bg("background_inputs:\n  - {name: bg.toy_flag, name_ja: 旗, name_en: Flag, unit: '1', kind: binary, "
              "prior: {link: constant, probability: 0.5}}\n")
@@ -186,9 +191,12 @@ class Problems(unittest.TestCase):
         self.assertEqual(texts(dm), [])
         self.assertEqual([w.where for w in dm.ds.warnings], ["propensity.terms[0].var"])
         self.assertEqual(dm.diseases["toy_a"].terms[0].parts[0].kind, "input")
+        # 约定 7.1 (t6): 病文件内现阶段暂不支持 neural_blocks，写出即报错
         dm = with_files(diseases__a_yaml=TOY_A + "neural_blocks: []\n")
-        self.assertTrue(dm.diseases["toy_a"].has_blocks)
-        self.assertTrue(any("neural_blocks" in line for line in dm.ds.not_checked), dm.ds.not_checked)
+        self.assertNotIn("toy_a", dm.diseases)
+        self.assertEqual(texts(dm), ["model/diseases/a.yaml:16: [toy_a] neural_blocks: 病文件内现阶段暂不支持 neural_blocks，"
+                                     "写出即报错（约定 7.1）"])
+        self.assertFalse(any("neural_blocks" in line for line in dm.ds.not_checked), dm.ds.not_checked)
 
 
 if __name__ == "__main__":
