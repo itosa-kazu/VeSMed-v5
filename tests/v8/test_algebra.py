@@ -1,0 +1,159 @@
+"""Derived quantities and small networks wired into compile, right-hand side and the walk."""
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+import _algebra_model as fx
+from _model import Model, problems
+from v8 import absent, integrate
+from v8.rhs import Rhs
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def compiled(m: Model):
+    loaded = m.load()
+    assert problems(loaded) == [], problems(loaded)
+    return loaded.compiled
+
+
+def start(c, values):
+    y, present, found = absent.initial_state(c, values)
+    assert found == [], found
+    return y, present
+
+
+class Wired(unittest.TestCase):
+    def test_slots_order_and_rates_by_hand(self):
+        c = compiled(fx.model())
+        self.assertEqual(c.derived, ("b.h", "b.s", "b.t", "nn.d"))
+        self.assertEqual([n.name for n in c.algebra.nodes], ["b.h", "b.s", "nn_k", "b.t"])
+        y, present = start(c, fx.START)
+        rhs = Rhs(c)
+        rhs.present = present
+        ev = rhs.evaluate(0.0, y)
+        values, rates = fx.by_hand(fx.START)
+        first = c.n + len(c.inputs)
+        for k, name in enumerate(c.derived):
+            self.assertAlmostEqual(ev.algebra.v[first + k], values[name], places=13, msg=name)
+        for name, rate in rates.items():
+            self.assertAlmostEqual(ev.dy[c.cells.index(name)], rate, places=13, msg=name)
+
+    def test_inputs_read_by_derived_quantities_become_inputs(self):
+        m = Model().cell("a.x")
+        m.files["mechanisms/d.yaml"] = ("derived:\n  - {name: b.age, name_ja: 年, name_en: Age, unit: y, "
+                                        "expr: \"bg.age_years * 2\"}\n")
+        m.mech("  - {target: a.x, role: production, source: b.age, kernel: linear, weight: 1.0}\n", ["a.x"])
+        c = compiled(m)
+        self.assertEqual(c.inputs, ("bg.age_years",))
+        y, present = start(c, {"a.x": 0.0})
+        r = integrate.run(c, y, present, 0.0, 2.0, inputs0={"bg.age_years": 30.0}, t_out=[2.0], rtol=1e-10, atol=1e-12)
+        self.assertAlmostEqual(r.y[0, 0], 120.0, places=8)
+
+    def test_sparsity_covers_every_dependency(self):
+        c = compiled(fx.model())
+        y, present = start(c, fx.START)
+        rhs = Rhs(c)
+        rhs.present = present
+        f0 = rhs(0.0, y)
+        pattern = set(zip(c.jac_rows.tolist(), c.jac_cols.tolist()))
+        for j in range(c.n):
+            y1 = y.copy()
+            y1[j] += 1e-6
+            for i in np.flatnonzero(rhs(0.0, y1) != f0).tolist():
+                self.assertIn((i, j), pattern, (c.cells[i], c.cells[j]))
+
+    def test_a_cycle_through_a_block_is_named(self):
+        m = fx.model()
+        m.files["mechanisms/00_derived.yaml"] = fx.DERIVED.replace('product:\n      - {var: a.x,',
+                                                                   'product:\n      - {var: b.t,')
+        found = problems(m.load())
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("代数量成环（约定 4 要无环），环上的名字：b.h（", found[0])
+        self.assertIn("b.h 读 b.t；b.t 读 小网络 nn_k；小网络 nn_k 读 b.h", found[0])
+
+    def test_a_block_output_named_like_a_derived_entry(self):
+        m = fx.model()
+        m.files["mechanisms/01_mech.yaml"] = fx.MECH.replace("var: nn.d, as: derived", "var: b.s, as: derived")
+        found = problems(m.load())
+        self.assertTrue(any("名字 b.s 重复（另一处在 model/mechanisms/00_derived.yaml:3）" in f for f in found), found)
+
+
+class Walk(unittest.TestCase):
+    def test_walks_and_stops_by_name_on_a_derived_quantity(self):
+        c = compiled(fx.model())
+        y, present = start(c, fx.START)
+        r = integrate.run(c, y, present, 0.0, 200.0, t_out=[50.0, 200.0])
+        self.assertEqual(r.stopped, [])
+        self.assertTrue(np.all(np.isfinite(r.y_end)))
+        m = fx.model()
+        m.files["mechanisms/00_derived.yaml"] = fx.DERIVED.replace("category: balance", "category: concentration")
+        c = compiled(m)
+        y, present = start(c, dict(fx.START, **{"a.y": -10.0, "a.x": 0.5}))
+        r = integrate.run(c, y, present, 0.0, 10.0)
+        text = "\n".join(p.text() for p in r.stopped)
+        self.assertIn("model/mechanisms/00_derived.yaml:3: b.s: t = 0 h: 代数量 b.s = -9", text)
+        self.assertIn("出了不为负的范围", text)
+
+    def test_reading_an_absent_cell_stops_by_name(self):
+        m = Model().cell("a.x").cell("a.b", scale="log", category="load", absent=True)
+        m.files["mechanisms/d.yaml"] = ("derived:\n  - {name: b.v, name_ja: 量, name_en: V, unit: u, "
+                                        "expr: \"exp(a.b) + a.x\"}\n")
+        m.mech("  - {target: a.x, role: production, source: b.v, kernel: linear, weight: 1.0}\n"
+               "  - {target: a.b, role: clearance, weight: 1.0}\n", ["a.x", "a.b"])
+        c = compiled(m)
+        y, present = start(c, {"a.x": 1.0})
+        r = integrate.run(c, y, present, 0.0, 1.0)
+        self.assertIn("b.v 读的 a.b 现在不在（absent）；约定 1.3 说了通路、门、add_terms 和检查读不在的格时取什么",
+                      "\n".join(p.text() for p in r.stopped))
+
+    def test_a_product_item_with_one_absent_summand_keeps_the_rest(self):
+        """约定 1.3 (t5b): an absent summand of a vars sum contributes its own when_absent (0.0 when not written);
+        only every summand absent leaves the item without a value (stops by name, as above)."""
+        m = Model().cell("a.x", mean=1.0).cell("a.b", scale="log", category="load", absent=True)
+        m.files["mechanisms/d.yaml"] = (
+            "derived:\n  - {name: b.v, name_ja: 量, name_en: V, unit: u, product: [{vars: [{var: a.b, transform: exp, "
+            "when_absent: 0.5}, {var: a.x, weight: 2.0}], transform: linear}]}\n")
+        m.mech("  - {target: a.x, role: production, source: b.v, kernel: linear, weight: 1.0}\n"
+               "  - {target: a.b, role: clearance, weight: 1.0}\n", ["a.x", "a.b"])
+        c = compiled(m)
+        y, present = start(c, {"a.x": 1.0})
+        rhs = Rhs(c)
+        rhs.present = present
+        self.assertEqual(rhs.evaluate(0.0, y).dy[c.cells.index("a.x")], 0.5 + 2.0)
+        y[c.cells.index("a.b")], present2 = math.log(3.0), np.ones(c.n, dtype=bool)
+        rhs = Rhs(c)
+        rhs.present = present2
+        self.assertAlmostEqual(rhs.evaluate(0.0, y).dy[c.cells.index("a.x")], 3.0 + 2.0, places=14)
+
+    def test_twice_and_under_every_hash_seed(self):
+        digests = {walk_digest() for _ in range(2)}
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO), str(REPO / "tests" / "v8")]))
+        code = "import test_algebra as t; print(t.walk_digest())"
+        for seed in range(12):
+            out = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=dict(env, PYTHONHASHSEED=str(seed)),
+                                 capture_output=True, text=True, check=True)
+            digests.add(out.stdout.strip())
+        self.assertEqual(len(digests), 1, digests)
+
+
+def walk_digest() -> str:
+    c = compiled(fx.model())
+    y, present = start(c, fx.START)
+    r = integrate.run(c, y, present, 0.0, 500.0, t_out=[10.0, 100.0, 500.0])
+    assert r.stopped == [], r.stopped
+    h = hashlib.sha256(c.digest().encode())
+    h.update(r.y_end.tobytes() + r.y.tobytes())
+    return h.hexdigest()
+
+
+if __name__ == "__main__":
+    unittest.main()

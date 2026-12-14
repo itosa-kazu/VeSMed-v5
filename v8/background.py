@@ -1,0 +1,375 @@
+"""One person's background, and what the walk from the reference age to presentation reads from it
+(写法约定 定稿 t3 §5, §6.2–6.4).
+
+A person's background is, for every background input, whether it is there and
+the kind's own numbers (6.1).  Reported items are taken as given; everything
+not reported is drawn from the prior the model files write.  Each input is
+drawn after the inputs its prior reads (6.2), and the prior is evaluated at the
+presentation age with those inputs' values at that moment.
+
+Time runs in hours from the reference age (5: ``reference_age_years``).  The
+6.2 table, literally:
+
+==================  ================================================  =======================
+kind                on from (age)                                     value while on
+==================  ================================================  =======================
+binary              the reference age                                 1.0
+time_course         each exposure's [start_age_years, end_age_years]  its intensity
+chronic_condition   max(ref, age_t0 - duration_years)                 exp(severity) (1.0 if none)
+subacute_state      max(ref, age_t0 - duration_h / 8766)              exp(severity) (1.0 if none)
+past_event          max(ref, age_t0 - years_ago)                      exp(severity) (1.0 if none)
+recent_exposure     age_t0 - hours_before_presentation                exp(intensity) (1.0 if none)
+==================  ================================================  =======================
+
+``bg.age_years`` is the read-only clock: ref + t / 8766 (6.4.1).  A past_event
+or recent_exposure fires its ``events`` once when it comes on (6.3.2);
+``baseline_shifts`` act once at the reference age (6.3.1).  Nothing is clipped:
+a value pushed out of its cell's domain, a probability outside 0..1, an
+exposure intensity not > 0 are reported by name and the person stops.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+import numpy as np
+
+from . import absent, curves
+from .background_schema import Action, BackgroundSchema, BgInput, Dist, Link, Shift
+from .flux_compile import HOURS_PER_YEAR, Compiled
+from .flux_schema import CLOCK, Factor
+from .integrate import Change
+from .names import closest
+from .problems import Problem
+
+# What a reported item may give, per kind (6.1's prior fields, as the person's own numbers).
+WHEN = {"chronic_condition": "duration_years", "subacute_state": "duration_h", "past_event": "years_ago",
+        "recent_exposure": "hours_before_presentation"}
+XI = {"chronic_condition": "severity", "subacute_state": "severity", "past_event": "severity",
+      "recent_exposure": "intensity"}
+SEGMENT_FIELDS = ("start_age_years", "end_age_years", "intensity")
+STREAM = 1   # labels the background's random streams apart from the population draw's (a seed label, not a model number)
+
+
+@dataclass(frozen=True)
+class Item:
+    """One background input of one person."""
+    name: str
+    kind: str
+    present: bool
+    reported: bool
+    when: float | None = None                  # duration_years / duration_h / years_ago / hours_before_presentation
+    xi: float | None = None                    # severity / intensity: ξ (None = neither written nor reported)
+    segments: tuple[tuple[float, float | None, float], ...] = ()   # time_course: (start age, end age | None, intensity)
+
+    def level(self) -> float:
+        """The value while on (6.2): exp(ξ), 1.0 when there is no ξ."""
+        return 1.0 if self.xi is None else math.exp(self.xi)
+
+
+@dataclass(frozen=True)
+class Jump:
+    """An events entry firing at time t (hours from the reference age) with the trigger's ξ."""
+    t: float
+    trigger: str
+    xi: float
+    actions: tuple[Action, ...]
+
+
+@dataclass
+class Schedule:
+    ref_age: float
+    age_t0: float
+    t_end: float                                    # hours from the reference age to presentation
+    windows: dict[str, list[tuple[float, float, float]]] = field(default_factory=dict)  # name -> (on, off, value)
+    jumps: list[Jump] = field(default_factory=list)
+
+    def value(self, name: str, t: float) -> float:
+        """The input's value at time t (a switch at t has already happened; a window open to
+        presentation is still on at presentation)."""
+        return sum(v for on, off, v in self.windows.get(name, ()) if on <= t < off or on <= t == off == self.t_end)
+
+    def times(self) -> list[float]:
+        return sorted({x for w in self.windows.values() for on, off, _ in w for x in (on, off)
+                       if 0.0 < x < self.t_end})
+
+    def inputs_at(self, c: Compiled, t: float) -> dict[str, float | tuple[float, float]]:
+        """Every input the compiled fluxes read, at time t, as ``integrate.run`` takes them."""
+        out: dict[str, float | tuple[float, float]] = {}
+        for name in c.inputs:
+            if name == CLOCK:
+                out[name] = (self.ref_age + t / HOURS_PER_YEAR, 1.0 / HOURS_PER_YEAR)
+            elif name in self.windows:
+                out[name] = self.value(name, t)
+            elif name.startswith("input."):   # 约定 8 第 2 条：a treatment that is off reads 0.0
+                out[name] = 0.0
+        return out
+
+    def changes(self, c: Compiled, t_a: float, t_b: float) -> tuple[Change, ...]:
+        """Input switches strictly inside (t_a, t_b), merged per time, only for inputs the fluxes read."""
+        read = [n for n in c.inputs if n in self.windows]
+        out = []
+        for t in self.times():
+            if t_a < t < t_b:
+                given = {n: self.value(n, t) for n in read if self.value(n, t) != self.value(n, before(t))}
+                if given:
+                    out.append(Change(t, inputs=given))
+        return tuple(out)
+
+
+def before(t: float) -> float:
+    return float(np.nextafter(t, -np.inf))
+
+
+# ----------------------------------------------------------------- priors ---
+
+def curve(name: str, params: tuple[float, ...], x: float) -> float:
+    return float(curves.apply(name, np.array([x]), np.array([params]))[0])
+
+
+def gate_value(g: Factor, value) -> float:
+    z = sum(p.weight * (value(p.name) if p.curve is None else curve(p.curve, p.params, value(p.name)))
+            for p in g.parts)
+    return curve(g.curve, g.params, z)
+
+
+def probability(link: Link, value) -> float:
+    """6.2: constant probability, or logistic(intercept + sum of weight * kernel(var)); times every gate."""
+    if link.link == "constant":
+        p = link.probability
+    else:
+        s = link.intercept + sum(t.weight * curve(t.curve, t.params, value(t.name)) for t in link.terms)
+        p = 1.0 / (1.0 + math.exp(-s)) if s >= 0 else math.exp(s) / (1.0 + math.exp(s))
+    for g in link.gates:
+        p *= gate_value(g, value)
+    return p
+
+
+def sample(d: Dist, z: float) -> float:
+    return d.a + d.b * z if d.family == "normal" else d.a * math.exp(d.b * z)
+
+
+# ------------------------------------------------------------------- draw ---
+
+def item_value(item: Item, age: float, ref: float, age_t0: float) -> float:
+    """The 6.2 value of one item at one age (used for priors read at the presentation age)."""
+    if not item.present:
+        return 0.0
+    if item.kind == "binary":
+        return 1.0
+    if item.kind == "time_course":
+        return sum(i for start, end, i in item.segments if start <= age <= (age_t0 if end is None else end))
+    return item.level() if on_age(item, ref, age_t0) <= age <= age_t0 else 0.0
+
+
+def on_age(item: Item, ref: float, age_t0: float) -> float:
+    if item.kind == "chronic_condition":
+        return max(ref, age_t0 - item.when)
+    if item.kind == "subacute_state":
+        return max(ref, age_t0 - item.when / HOURS_PER_YEAR)
+    if item.kind == "past_event":
+        return max(ref, age_t0 - item.when)
+    return age_t0 - item.when / HOURS_PER_YEAR   # recent_exposure: no max(ref, ...) in 6.2
+
+
+def draw(bg: BackgroundSchema, ref: float, age_t0: float, reported: Mapping[str, Mapping[str, Any]],
+         seed: int, person: int) -> tuple[dict[str, Item], list[Problem]]:
+    """Every background input of one person: reported as given, the rest from the prior (6.1, 6.2)."""
+    problems = check_reported(bg, reported)
+    items: dict[str, Item] = {}
+    names = sorted(bg.inputs)
+
+    def value(name: str) -> float:
+        return age_t0 if name == CLOCK else item_value(items[name], age_t0, ref, age_t0)
+
+    for name in bg.order:
+        inp = bg.inputs[name]
+        rng = np.random.default_rng([seed, STREAM, person, names.index(name)])
+        u_presence, u_quit = rng.random(2)                     # drawn whatever is reported: fixed streams
+        fields = sorted(k for k, _ in inp.dists)
+        z = dict(zip(fields, rng.standard_normal(len(fields)).tolist()))
+        got, found = one_item(inp, reported.get(name), value, u_presence, u_quit, z, age_t0, person)
+        problems += found
+        items[name] = got
+    return items, problems
+
+
+def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_quit: float, z: dict,
+             age_t0: float, person: int) -> tuple[Item, list[Problem]]:
+    problems: list[Problem] = []
+    where = f"第 {person} 个人 {inp.name}"
+    given = dict(given or {})
+    if "present" in given:
+        present = bool(given["present"])
+    else:
+        p = probability(inp.presence, value)
+        if not 0.0 <= p <= 1.0:
+            problems.append(Problem(inp.place.file, inp.place.line, where,
+                                    f"存在概率算出 {p!r}，不在 0 到 1 之间（约定 6.2：p = p_raw × ∏ gates）"))
+            return Item(inp.name, inp.kind, False, False), problems
+        present = u_presence < p
+    reported = bool(given)
+    if not present or inp.kind == "binary":
+        return Item(inp.name, inp.kind, present, reported), problems
+    pick = lambda key: given[key] if key in given else (   # noqa: E731
+        sample(inp.dist(key), z[key]) if inp.dist(key) is not None else None)
+    if inp.kind == "time_course":
+        if "segments" in given:
+            segs = tuple((float(s["start_age_years"]), None if s["end_age_years"] is None else float(s["end_age_years"]),
+                          float(s["intensity"])) for s in given["segments"])
+        else:
+            quits = u_quit < probability(inp.quit, value)
+            end = age_t0 - pick("quit_duration_years") if quits else None
+            segs = ((pick("start_age_years"), end, pick("intensity")),)
+        for start, end, intensity in segs:
+            if not intensity > 0:
+                problems.append(Problem(inp.place.file, inp.place.line, where,
+                                        f"暴露强度 intensity = {intensity!r}，约定 6.2 说它 > 0"))
+        return Item(inp.name, inp.kind, True, reported, segments=segs), problems
+    return Item(inp.name, inp.kind, True, reported, when=pick(WHEN[inp.kind]), xi=pick(XI[inp.kind])), problems
+
+
+def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any]]) -> list[Problem]:
+    """A reported item: a known input, ``present`` true / false, and only its kind's own numbers."""
+    out = []
+    for name in sorted(reported):
+        given = reported[name]
+        inp = bg.inputs.get(name)
+        if inp is None:
+            hint = closest(str(name), sorted(bg.inputs))
+            out.append(Problem("(背景)", None, str(name), "没有这个背景输入" + (f"（最像：{hint}）" if hint else "")))
+            continue
+        allowed = ("present",) + (("segments",) if inp.kind == "time_course" else
+                                  ((WHEN[inp.kind], XI[inp.kind]) if inp.kind in WHEN else ()))
+        if "present" not in given:
+            out.append(Problem("(背景)", None, name, "报告了的背景要写 present: true / false"))
+        for key in sorted(given):
+            if key not in allowed:
+                out.append(Problem("(背景)", None, f"{name}.{key}", f"{inp.kind} 的背景没有这一项（能给：{', '.join(allowed)}）"))
+        if "present" in given and not isinstance(given["present"], bool):
+            out.append(Problem("(背景)", None, f"{name}.present", f"要 true / false，给的是 {given['present']!r}"))
+        if given.get("present") is False and len(given) > 1:
+            out.append(Problem("(背景)", None, name, "写了没有（present: false），又给了它的数"))
+        for key in (WHEN.get(inp.kind), XI.get(inp.kind)):
+            if key in given and not finite(given[key]):
+                out.append(Problem("(背景)", None, f"{name}.{key}", f"要一个有限的数，给的是 {given[key]!r}"))
+        for i, seg in enumerate(given.get("segments", ()) or ()):
+            ok = isinstance(seg, Mapping) and set(seg) == set(SEGMENT_FIELDS) and finite(seg["start_age_years"]) \
+                and finite(seg["intensity"]) and (seg["end_age_years"] is None or finite(seg["end_age_years"]))
+            if not ok:
+                out.append(Problem("(背景)", None, f"{name}.segments[{i}]",
+                                   "每段要写 start_age_years、end_age_years（至今写 null）、intensity 三个数"))
+    return out
+
+
+def finite(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+# --------------------------------------------------------------- schedule ---
+
+def schedule(bg: BackgroundSchema, items: Mapping[str, Item], ref: float, age_t0: float) -> tuple[Schedule, list[Problem]]:
+    """The 6.2 windows of every present item on the hour axis, and the events they fire."""
+    t_end = (age_t0 - ref) * HOURS_PER_YEAR
+    sch = Schedule(ref, age_t0, t_end, {name: [] for name in sorted(items)})
+    problems: list[Problem] = []
+    if age_t0 < ref:
+        return sch, [Problem("(背景)", None, "age", f"就诊年龄 {age_t0!r} 小于 reference_age_years {ref!r}：约定 6.3 第 3 条"
+                             "说这时不执行成人老化积分，可程序分不出哪些通路是「成人老化」，这一批不走，等约定说清")]
+    hour = lambda age: (age - ref) * HOURS_PER_YEAR   # noqa: E731
+    for name in sorted(items):
+        it = items[name]
+        if not it.present:
+            continue
+        if it.kind == "time_course":
+            spans = [(max(0.0, hour(s)), min(t_end, t_end if e is None else hour(e)), i) for s, e, i in it.segments]
+            spans = sorted(w for w in spans if w[1] > w[0])
+            for (a0, b0, _), (a1, _, _) in zip(spans, spans[1:]):
+                if a1 < b0:
+                    problems.append(Problem("(背景)", None, name, f"两段暴露重叠（约 {ref + a1 / HOURS_PER_YEAR:.6g} 岁起）"
+                                            "，约定 6.4 第 2 条没说重叠时读什么"))
+            sch.windows[name] = spans
+            continue
+        if it.kind != "binary" and not it.when >= 0:
+            problems.append(Problem("(背景)", None, name, f"{WHEN[it.kind]} = {it.when!r}：时长 / 距今不能为负"))
+            continue
+        on = 0.0 if it.kind == "binary" else hour(on_age(it, ref, age_t0))
+        if on < 0.0:
+            problems.append(Problem("(背景)", None, name, f"{it.kind} 的开始时刻（{ref + on / HOURS_PER_YEAR:.6g} 岁）"
+                                    f"早于 reference_age_years {ref!r}；约定 6.2 这一行没有 max(20.0, …)"))
+            continue
+        level = 1.0 if it.kind == "binary" else it.level()
+        sch.windows[name] = [(on, t_end, level)]
+        if it.kind in ("past_event", "recent_exposure"):
+            xi = 0.0 if it.xi is None else it.xi
+            sch.jumps += [Jump(on, name, xi, e.actions) for e in bg.events if e.trigger == name]
+    sch.jumps.sort(key=lambda j: (j.t, j.trigger))
+    return sch, problems
+
+
+# ------------------------------------------------------------ state jumps ---
+
+def delta(a: Action, xi: float) -> float:
+    """7.2: exp -> value * e^(scale ξ); add -> value + scale ξ; none or not written -> value."""
+    if a.scaling == "exp":
+        return a.value * math.exp(a.intensity_scale * xi)
+    if a.scaling == "add":
+        return a.value + a.intensity_scale * xi
+    return a.value
+
+
+def apply_shifts(c: Compiled, y: np.ndarray, present: np.ndarray, shifts: list[Shift],
+                 source) -> list[Problem]:
+    """6.3.1 at the reference age: add (stored += w s) or scale_exp (value *= e^(w s)), in file order."""
+    index = c.index()
+    for s in shifts:
+        i = index[s.target]
+        w = s.weight * source(s.source)
+        y[i] = y[i] + w if s.op == "add" else y[i] * math.exp(w)
+    return outside(c, y, present, "baseline_shifts 之后（20 岁起点）")
+
+
+def apply_jump(c: Compiled, y: np.ndarray, present: np.ndarray, jump: Jump) -> list[Problem]:
+    """6.3.2 / 7.2: one event's actions on the state, in the order written.
+
+    add / subtract act on the stored value (u ± Δ) of any cell that is there; on
+    an absent log cell they stop the person by name (7.2: activate with seed_log).
+    seed_log activates an absent log cell at Δ, or adds physical amounts to one
+    that is there (1.3).
+    """
+    index, problems = c.index(), []
+    for a in jump.actions:
+        i, d = index[a.var], delta(a, jump.xi)
+        if a.op in ("add", "subtract") and not present[i]:
+            problems.append(Problem(a.place.file, a.place.line, a.place.where,
+                                    f"t = {jump.t:.10g} h {jump.trigger}: {a.var} 现在不在（absent），约定 7.2 说对 absent 的 "
+                                    f"log 格用 {a.op} 报错停下，激活要用 seed_log"))
+        elif a.op == "seed_log":
+            found = absent.seed(c, y, present, a.var, d)
+            if found:
+                problems.append(found)
+        elif a.op == "add":
+            y[i] += d
+        elif a.op == "subtract":
+            y[i] -= d
+        elif a.op == "scale_exp":
+            y[i] *= math.exp(d)
+        elif d < 0:   # approach_one needs delta >= 0 (6.3.2, 7.2)
+            problems.append(Problem(a.place.file, a.place.line, a.place.where,
+                                    f"approach_one 的 Δ = {d!r} < 0（约定 7.2 要 Δ ≥ 0）"))
+        else:
+            y[i] = 1.0 - (1.0 - y[i]) * math.exp(-d)
+    return problems + outside(c, y, present, f"t = {jump.t:.10g} h {jump.trigger} 的 events 之后")
+
+
+def outside(c: Compiled, y: np.ndarray, present: np.ndarray, when: str) -> list[Problem]:
+    """Present cells not finite, or linear cells outside their category's domain (1.2)."""
+    out = []
+    lin = present & (c.scale == 0)
+    bad = (present & ~np.isfinite(y)) | (lin & (c.domain >= 1) & (y < 0)) | (lin & (c.domain == 2) & (y > 1))
+    for i in np.flatnonzero(bad).tolist():
+        place = c.cell_places[i]
+        out.append(Problem(place.file, place.line, c.cells[i], f"{when}: {c.cells[i]} = {float(y[i])!r}，出了定义域"
+                                                              f"（{'0 到 1' if c.domain[i] == 2 else '不为负' if c.domain[i] == 1 else '有限数'}）"))
+    return out

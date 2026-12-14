@@ -1,0 +1,364 @@
+"""Walk the compiled model forward: scipy's implicit variable-order BDF, piece by piece (DESIGN §3, §4).
+
+- The Jacobian is a grouped finite difference (``fdjac``) over the sparsity
+  pattern the compiler derives from the fluxes (analytic: a later batch).
+  Its linear systems are solved by sparse LU (scipy's own) or, with
+  ``solver="gmres"``, by GMRES with a diagonal preconditioner.
+- Breakpoints: at every ``Change`` the solver is restarted (new input values,
+  seeded cells); no step crosses a change.
+- After every accepted step the state is checked (``guard``).  A violation
+  rejects the step: the solver restarts from the last accepted state with half
+  that step.  When the step cannot be halved any more the run stops and reports,
+  by name, the cell or flux, the time and the fluxes pushing it.  Nothing is
+  clipped, changed or capped.
+- An absent-capable cell that crosses below its extinction_log while falling
+  goes absent at the crossing time (found on the step's dense output); the
+  solver restarts there.
+- An absent log cell that a production flux (or a transfer's ``to`` end) feeds
+  with a value strictly > 0 is activated (约定 1.3): at a breakpoint at once,
+  inside a step at the time that inflow turns positive (found on the step's
+  dense output); the solver restarts there.  A cell activated this way can feed
+  another at the same moment; that one is activated then too.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Mapping
+
+import numpy as np
+import scipy.sparse as sp
+from scipy.integrate import BDF
+from scipy.optimize import brentq
+from scipy.sparse.linalg import LinearOperator, gmres
+
+from . import absent, guard
+from .fdjac import GroupedDifference
+from .jacobian import AnalyticJacobian
+from .flux_compile import Compiled
+from .problems import Problem
+from .rhs import Inputs, Rhs
+
+# Numerical settings only (none of them is a model number); each is listed in the handback.
+RTOL = 1e-5            # relative error per step (DESIGN table: changes how exactly, not what)
+ATOL = 1e-6            # absolute error per step, in each cell's stored units
+GMRES_RTOL = 1e-10     # GMRES residual relative to the right-hand side (bench_krylov)
+GMRES_RESTART = 60     # Krylov basis size before restart (bench_krylov)
+GMRES_MAXITER = 20     # restarts per linear solve (bench_krylov); a miss is counted, Newton then decides
+FASTEST = 3            # how many fastest-changing cells a solver-failure report lists (printing only)
+
+
+@dataclass(frozen=True)
+class Change:
+    """At time ``t``: new input values (value, or (value, slope per hour)) and cells to seed (ln C0)."""
+    t: float
+    inputs: Mapping[str, float | tuple[float, float]] = field(default_factory=dict)
+    seeds: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class Result:
+    t: np.ndarray                  # output times
+    y: np.ndarray                  # (len(t), n) stored values; nan where absent
+    present: np.ndarray            # (len(t), n) bool
+    t_end: float                   # where the run ended (t_stop, or where it stopped)
+    y_end: np.ndarray
+    present_end: np.ndarray
+    stopped: list[Problem]         # empty = ran to the end
+    switches: list[tuple[float, str, str]]   # (t, cell, "seeded" | "absent" | "activated")
+    stats: dict[str, int]
+
+
+def min_step(t: float) -> float:
+    """scipy BDF's own smallest step at time t (10 spacings of float64 there)."""
+    return 10 * abs(np.nextafter(t, np.inf) - t)
+
+
+class Solver(BDF):
+    """scipy's BDF; a Newton matrix that is not finite counts as a failed Newton iteration.
+
+    A non-finite Jacobian comes from a predicted state outside some curve's
+    domain; the solve then returns nan, Newton does not converge, and scipy halves
+    the step itself (no exception, no restart).  With ``krylov`` each linear
+    system is solved by diagonally preconditioned GMRES instead of sparse LU.
+    """
+
+    def __init__(self, *args, stats: dict, krylov: bool, **kwargs):
+        super().__init__(*args, **kwargs)
+        lu_direct, solve_direct = self.lu, self.solve_lu
+
+        def lu(A):
+            if not np.all(np.isfinite(A.data if sp.issparse(A) else A)):
+                stats["nonfinite_newton_matrix"] += 1
+                return None
+            if not krylov:
+                return lu_direct(A)
+            A = sp.csr_matrix(A)
+            d = A.diagonal()
+            return A, LinearOperator(A.shape, matvec=lambda v: v / d)
+
+        def solve_lu(LU, b):
+            if LU is None:
+                return np.full_like(b, np.nan)
+            if not krylov:
+                return solve_direct(LU, b)
+            A, M = LU
+            x, info = gmres(A, b, M=M, rtol=GMRES_RTOL, atol=0.0, restart=GMRES_RESTART, maxiter=GMRES_MAXITER)
+            stats["linear_solves"] += 1
+            stats["gmres_not_converged"] += int(info != 0)
+            return x
+
+        self.lu, self.solve_lu = lu, solve_lu
+
+
+class Run:
+    def __init__(self, c: Compiled, rtol: float, atol, solver: str, jacobian: str = "difference"):
+        if solver not in ("lu", "gmres"):
+            raise ValueError(f"solver must be 'lu' or 'gmres', not {solver!r}")
+        self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
+        self.rhs = Rhs(c)
+        self.jac = GroupedDifference(c, self.rhs)
+        if jacobian == "analytic":   # batch 3: closed-form Jacobian (jacobian.py); the default stays the difference
+            self.jac = AnalyticJacobian(c, self.rhs)
+        elif jacobian != "difference":
+            raise ValueError(f"jacobian must be 'difference' or 'analytic', not {jacobian!r}")
+        self.stats = {"steps": 0, "rejected": 0, "solver_starts": 0, "nfev": 0, "njev": 0, "nlu": 0,
+                      "linear_solves": 0, "gmres_not_converged": 0, "nonfinite_newton_matrix": 0,
+                      "step_errors": 0}
+        self.switches: list[tuple[float, str, str]] = []
+        self.feeds = absent.Feeds(c)
+        self.out_t: list[float] = []
+        self.out_y: list[np.ndarray] = []
+        self.out_p: list[np.ndarray] = []
+
+    def solver_at(self, t: float, y: np.ndarray, t_bound: float, first_step: float | None):
+        self.stats["solver_starts"] += 1
+        kw = dict(rtol=self.rtol, atol=self.atol, jac=self.jac, first_step=first_step)
+        return Solver(self.rhs, t, y, t_bound, stats=self.stats, krylov=self.solver == "gmres", **kw)
+
+    def keep(self, s) -> None:
+        self.stats["stale_jacobian"] = self.jac.stale
+        self.stats["nfev"] += s.nfev
+        self.stats["njev"] += s.njev
+        self.stats["nlu"] += s.nlu
+
+    def record(self, t: float, y: np.ndarray) -> None:
+        self.out_t.append(t)
+        self.out_y.append(np.where(self.rhs.present, y, np.nan))
+        self.out_p.append(self.rhs.present.copy())
+
+    def segment(self, t_a: float, t_b: float, y: np.ndarray, outs: list[float]) -> tuple[float, np.ndarray, list[Problem]]:
+        """Integrate [t_a, t_b]; record outputs in (t_a, t_b]; return (t, y, stop problems)."""
+        s = self.solver_at(t_a, y, t_b, None)
+        while True:
+            if s.status == "finished" or s.t >= t_b:
+                self.keep(s)
+                return s.t, s.y, []
+            t_prev, y_prev, h_try = s.t, s.y.copy(), s.h_abs
+            found: list[Problem] = []
+            try:
+                message = s.step()
+                failed = s.status == "failed"
+            except (RuntimeError, np.linalg.LinAlgError) as exc:   # e.g. a non-finite Jacobian -> singular LU
+                message, failed = f"{type(exc).__name__}: {exc}", True
+                self.stats["step_errors"] += 1
+            if not failed:
+                found = guard.check(self.c, self.rhs.evaluate(s.t, s.y), s.y, self.rhs.present)
+                if not found:
+                    s = self.accept(s, t_prev, y_prev, t_b, outs)
+                    continue
+                self.stats["rejected"] += 1
+                h_try = s.t - t_prev
+                if not self.overshoot(s.t, s.y):
+                    self.keep(s)
+                    return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
+            self.keep(s)
+            if h_try > 2 * min_step(t_prev):
+                s = self.solver_at(t_prev, y_prev, t_b, h_try / 2)
+                continue
+            if found:
+                return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
+            return t_prev, y_prev, self.explain(t_prev, y_prev, h_try, message)
+
+    def out_of_range(self, y: np.ndarray) -> list[tuple[int, float, int]]:
+        """(cell, the bound it is past, outward sign) for every present linear cell outside its domain."""
+        c, p = self.c, self.rhs.present
+        lin = p & (c.scale == 0)
+        out = [(i, 0.0, -1) for i in np.flatnonzero(lin & (c.domain >= 1) & (y < 0)).tolist()]
+        out += [(i, 1.0, +1) for i in np.flatnonzero(lin & (c.domain == 2) & (y > 1)).tolist()]
+        return sorted(out)
+
+    def overshoot(self, t: float, y: np.ndarray) -> bool:
+        """True when some cell is past its bound only numerically: placed on the bound, its rate points back in.
+
+        DESIGN §3: a step that leaves the domain is rejected and retried smaller;
+        when the rate still points outward at the bound, the crossing is real.
+        """
+        for i, bound, sign in self.out_of_range(y):
+            probe = y.copy()
+            probe[i] = bound
+            if not self.rhs.evaluate(t, probe).dy[i] * sign > 0:
+                return True
+        return False
+
+    def crossed(self, s, t_prev: float, y_prev: np.ndarray) -> list[Problem]:
+        """Where a real crossing happened: the last good time, and each cell's crossing time on the dense output."""
+        out = [Problem("(积分)", None, "", f"上一个没出界的时刻 t = {t_prev:.10g} h，第一次看到出界是 t = {s.t:.10g} h"
+                                           f"（下面各条是那一刻的样子）")]
+        sol = s.dense_output()
+        for i, bound, sign in self.out_of_range(s.y):
+            if sign < 0:
+                t_x = absent.crossing_time(sol, i, bound, t_prev, s.t, y_prev[i])
+            else:   # going up through 1: the same search on the negated value
+                t_x = absent.crossing_time(lambda t: -sol(t), i, -bound, t_prev, s.t, -y_prev[i])
+            place = self.c.cell_places[i]
+            out.append(Problem(place.file, place.line, self.c.cells[i], f"约在 t = {t_x:.10g} h 越过 {bound:g}"))
+        return out
+
+    def explain(self, t: float, y: np.ndarray, h: float, message: str) -> list[Problem]:
+        """Why the solver cannot go on: its words, the state now, and the state one Euler step ahead."""
+        ev = self.rhs.evaluate(t, y)
+        ahead = y + h * ev.dy
+        out = [Problem("(积分)", None, "", f"t = {t:.10g} h: 步长缩到不能再缩，解法走不下去：{message}")]
+        scaled = np.abs(ev.dy) / (np.asarray(self.atol) + self.rtol * np.abs(y))
+        scaled[~self.rhs.present] = 0.0
+        for i in sorted(range(self.c.n), key=lambda i: (-np.nan_to_num(scaled[i], nan=np.inf), i))[:FASTEST]:
+            place = self.c.cell_places[i]
+            out.append(Problem(place.file, place.line, self.c.cells[i],
+                               f"t = {t:.10g} h: 这一格变得最快之一（{float(ev.dy[i]):.6g}/h，值 {float(y[i]):.6g}）；"
+                               f"推它的通路：{guard.pushers(self.c, ev, i, int(np.sign(ev.dy[i])))}"))
+        out += guard.check(self.c, ev, y, self.rhs.present)
+        out += guard.check(self.c, self.rhs.evaluate(t + h, ahead), ahead, self.rhs.present)
+        return out
+
+    def accept(self, s, t_prev: float, y_prev: np.ndarray, t_b: float, outs: list[float]):
+        """Record outputs of an accepted step; cut it at an extinction or an activation (a new solver starts there)."""
+        self.stats["steps"] += 1
+        sol = s.dense_output()
+        cuts = [cut for cut in (self.extinction(sol, t_prev, s.t, y_prev, s.y), self.activation(sol, t_prev, s.t, s.y))
+                if cut is not None]
+        cut = min(cuts, key=lambda cut: cut[0]) if cuts else None
+        t_new = s.t if cut is None else cut[0]
+        while outs and outs[0] <= t_new:
+            tt = outs.pop(0)
+            self.record(tt, sol(tt) if tt < s.t else s.y)
+        if cut is not None:
+            t_c, y_c, i, what = cut
+            if what == "absent":
+                self.rhs.present[i] = False
+            else:
+                y_c[i] = absent.activation_level(self.c, i)
+                self.rhs.present[i] = True
+            self.switches.append((t_c, self.c.cells[i], what))
+            self.activate_now(t_c, y_c)
+            self.keep(s)
+            return self.solver_at(t_c, y_c, t_b, None)
+        return s
+
+    def activation(self, sol, t_a: float, t_b: float, y_b: np.ndarray):
+        """Earliest time in [t_a, t_b] where a positive inflow into an absent log cell begins (约定 1.3)."""
+        present = self.rhs.present
+        fed = self.feeds.fed(self.rhs.evaluate(t_b, y_b).flux, present)
+        found = []
+        for i in fed:
+            def inflow(t: float, i: int = i) -> float:
+                return self.feeds.inflow(self.rhs.evaluate(t, sol(t)).flux, present)[i]
+            t_c = t_a if inflow(t_a) > 0 else brentq(inflow, t_a, t_b)
+            found.append((t_c, i))
+        if not found:
+            return None
+        t_c, i = min(found)
+        return t_c, (sol(t_c) if t_c < t_b else y_b.copy()), i, "activated"
+
+    def activate_now(self, t: float, y: np.ndarray) -> None:
+        """Activate every absent log cell fed with a strictly positive inflow now, and those that feeds in turn."""
+        while True:
+            fed = self.feeds.fed(self.rhs.evaluate(t, y).flux, self.rhs.present)
+            if not fed:
+                return
+            for i in fed:
+                y[i] = absent.activation_level(self.c, i)
+                self.rhs.present[i] = True
+                self.switches.append((t, self.c.cells[i], "activated"))
+
+    def extinction(self, sol, t_a: float, t_b: float, y_a: np.ndarray, y_b: np.ndarray):
+        """Earliest time in (t_a, t_b] where a falling absent-capable cell is below its extinction_log."""
+        found = []
+        for i in absent.below(self.c, self.rhs.present, y_b).tolist():
+            found.append((absent.crossing_time(sol, i, self.c.extinction[i], t_a, t_b, y_a[i]), i))
+        for t_c, i in sorted(found):
+            y_c = sol(t_c) if t_c < t_b else y_b.copy()
+            if self.rhs.evaluate(t_c, y_c).dy[i] < 0:
+                return t_c, y_c, i, "absent"
+        return None
+
+    def falling_below_now(self, t: float, y: np.ndarray) -> None:
+        """At a breakpoint: cells already below extinction_log and falling go absent at once."""
+        dy = self.rhs.evaluate(t, y).dy
+        for i in absent.below(self.c, self.rhs.present, y).tolist():
+            if dy[i] < 0:
+                self.rhs.present[i] = False
+                self.switches.append((t, self.c.cells[i], "absent"))
+
+
+def set_inputs(c: Compiled, rhs: Rhs, t: float, given: Mapping, first: bool) -> list[Problem]:
+    index = {name: j for j, name in enumerate(c.inputs)}
+    value, slope = rhs.inputs.at(t), rhs.inputs.slope.copy()
+    problems = []
+    for name in sorted(given):
+        if name not in index:
+            problems.append(Problem("(输入)", None, name, "没有通路读这个输入"))
+            continue
+        v = given[name]
+        a, b = (v if isinstance(v, tuple) else (v, 0.0))
+        value[index[name]], slope[index[name]] = float(a), float(b)
+    if first:
+        for name in c.inputs:
+            if name not in given:
+                problems.append(Problem("(输入)", None, name, "通路读这个输入，起点却没给它的值"))
+    rhs.inputs = Inputs(value, slope, t)
+    return problems
+
+
+def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
+        inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), t_out=(),
+        rtol: float = RTOL, atol=ATOL, solver: str = "lu", jacobian: str = "difference") -> Result:
+    """Integrate from (t0, y0) to t_stop.
+
+    An output at a change time shows the state just before the change; an output
+    at t0 shows the state after the changes at t0.
+    """
+    r = Run(c, rtol, atol, solver, jacobian)
+    r.rhs.present = present0.copy()
+    y = np.array(y0, dtype=float)
+    stopped = set_inputs(c, r.rhs, t0, dict(inputs0 or {}), first=True)
+    outs = sorted(float(t) for t in t_out if t0 <= t <= t_stop)
+    marks = sorted([ch for ch in changes if t0 <= ch.t <= t_stop], key=lambda ch: ch.t)
+    t = t0
+    while not stopped:
+        for ch in [m for m in marks if m.t == t]:
+            stopped += set_inputs(c, r.rhs, t, ch.inputs, first=False)
+            for name in sorted(ch.seeds):
+                problem = absent.seed(c, y, r.rhs.present, name, ch.seeds[name])
+                if problem:
+                    stopped.append(problem)
+                else:
+                    r.switches.append((t, name, "seeded"))
+        marks = [m for m in marks if m.t > t]
+        if stopped:
+            break
+        r.falling_below_now(t, y)
+        r.activate_now(t, y)
+        found = guard.check(c, r.rhs.evaluate(t, y), y, r.rhs.present)
+        if found:   # already outside at a breakpoint: no step can help
+            stopped += found
+            break
+        while outs and outs[0] <= t:
+            r.record(outs.pop(0), y)
+        t_next = marks[0].t if marks else t_stop
+        if t_next <= t:
+            break
+        t, y, stopped = r.segment(t, t_next, y, outs)
+    n_out = len(r.out_t)
+    return Result(np.array(r.out_t), np.array(r.out_y).reshape(n_out, c.n),
+                  np.array(r.out_p, dtype=bool).reshape(n_out, c.n), float(t), np.where(r.rhs.present, y, np.nan),
+                  r.rhs.present.copy(), stopped, r.switches, dict(r.stats))
