@@ -44,7 +44,7 @@ import numpy as np
 from scipy import stats
 
 from . import background, curves, integrate, rounding
-from .background_schema import Action, BackgroundSchema, BgReader, Model, load as load_model
+from .background_schema import SD_RULE, Action, BackgroundSchema, BgReader, Model, load as load_model
 from .flux_compile import HOURS_PER_YEAR, Compiled, compile_all, compile_fluxes
 from .flux_schema import (CLOCK, DISEASE_DIR, DISEASE_KEYS, LOCAL_INTENSITY, LOCAL_TIME, LOCALS, Factor, Flux,
                           FluxSchema, Part, boundary_problems, compare_written, is_disease_file, read_written_list)
@@ -205,8 +205,8 @@ class DReader(BgReader):
             return None
         out = {"family": family, **got}
         for k in ("log_sd", "sd"):
-            if k in got and got[k] < 0:
-                self.report(m.key_lines[k], where_join(key, k), f"{k} 是标准差，不能为负，读到的是 {got[k]!r}")
+            if k in got and not got[k] > 0:
+                self.report(m.key_lines[k], where_join(key, k), f"{k} {SD_RULE}，读到的是 {got[k]!r}")
                 return None
         for k in ("median_h", "df"):
             if k in got and not got[k] > 0:

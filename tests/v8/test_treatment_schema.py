@@ -182,6 +182,7 @@ class Problems(unittest.TestCase):
         self.has("treatments[0].standard_dose: 缺 prior", TREATMENTS.replace(
             "      prior: {distribution: lognormal, median: 40.0, log_sd: 0.3}\n", ""))
         self.has("prior.distribution: 要写 normal / lognormal 之一", TREATMENTS.replace("distribution: lognormal", "distribution: gamma"))
+        self.has("standard_dose.prior.log_sd: log_sd 要 > 0（约定 7.1：全库所有连续先验分布的 sd / log_sd 均须严格大于 0），读到的是 0.0", TREATMENTS.replace("log_sd: 0.3", "log_sd: 0.0"))
         self.has("mode: pulse_and_hold 要写 pulse_duration_h", TREATMENTS.replace("    pulse_duration_h: 2.0\n", ""))
         self.has("pulse_duration_h 是脉冲的时长，要 > 0", TREATMENTS.replace("pulse_duration_h: 2.0", "pulse_duration_h: 0.0"))
         self.has("pulse_duration_h 仅 mode: pulse_and_hold 时填写", TREATMENTS.replace(
