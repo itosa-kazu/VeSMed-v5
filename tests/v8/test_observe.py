@@ -167,7 +167,11 @@ class Checks(unittest.TestCase):
     def test_ordinal_fields(self):
         head = ("  - observation_id: o\n    name_ja: 所見\n    name_en: F\n    kind: ordinal\n"
                 "    latent_score: {intercept: 0, terms: [{var: a.x, kernel: linear, weight: 1}]}\n")
-        self.has(one(head + "    levels: [a, b, c]\n    cutpoints: [1.0, 0.0]\n"), "cutpoints 要严格递增")
+        self.has(one(head + "    levels: [a, b, c]\n    cutpoints: [1.0, 0.0]\n"),
+                 "observations[0].cutpoints: 检查 o 的 cutpoints 要严格递增（约定 9 细则 3），"
+                 "第 0 个 1.0 之后的第 1 个是 0.0")
+        self.has(one(head + "    levels: [a, b, c, d]\n    cutpoints: [0.0, 1.0, 1.0]\n"),
+                 "第 1 个 1.0 之后的第 2 个是 1.0")
         self.has(one(head + "    levels: [a, b, c]\n    cutpoints: [1.0]\n"), "cutpoints 的个数要 = levels 的个数 − 1 = 2")
         self.has(one(head + "    levels: [a, a]\n    cutpoints: [1.0]\n"), "等级的名字有重复")
         self.has(one("  - observation_id: o\n    name_ja: 所見\n    name_en: F\n    kind: ordinal\n"),
@@ -193,6 +197,14 @@ class Checks(unittest.TestCase):
                  "observations[0].alt_units.degF.offset: 要一个有限的数")
         self.has(one(CONT + noise + "    alt_units:\n      degF: {scale: 0.5, offst: 1}\n"),
                  "认不出的字段 'offst'（最像：offset）")
+
+    def test_negative_delay_stops_by_name(self):
+        # 约定 9 细则 5: delay_h >= 0, a negative one stops with an error
+        self.has(one(CONT + "    reads: a.x\n    noise: {family: normal, on: linear, scale: 1}\n    delay_h: -2.0\n"),
+                 "observations[0].delay_h: 检查 c 的 delay_h 要 ≥ 0，读到的是 -2.0（约定 9 细则 5）")
+        _, os_ = checked(one(CONT + "    reads: a.x\n    noise: {family: normal, on: linear, scale: 1}\n"
+                                    "    delay_h: 0.0\n"))
+        self.assertEqual(os_.problems, [])
 
     def test_domain_warning_for_a_value_that_can_be_negative(self):
         m = model(one("  - observation_id: b\n    name_ja: 所見\n    name_en: F\n    kind: binary\n    probability:\n"

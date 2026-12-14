@@ -3,7 +3,7 @@ scored.
 
 Reading (§9, field names as the convention writes them):
 - every item: ``observation_id``, ``name_ja``, ``name_en``, ``kind`` (continuous / binary / ordinal) and an
-  optional ``delay_h`` (default 0.0);
+  optional ``delay_h`` (default 0.0, ≥ 0: a negative one stops, §9 rule 5);
 - continuous: ``reads`` (a cell or a derived quantity, read 1:1) or ``expr`` (a §4 formula), exactly one;
   ``unit``; optional ``alt_units`` ({unit: {scale, offset}}: value in the main unit = value * scale + offset,
   scale required, offset optional with 0.0, §9 rule 1); ``noise`` {family student_t / normal, df (student_t),
@@ -329,8 +329,11 @@ class _Read:
                         f"要写成有限数的列表，读到的是{describe(cuts)}")
             cuts = None
         else:
-            if any(not b > a for a, b in zip(cuts, cuts[1:])):
-                self.report(m.key_lines["cutpoints"], where_join(where, "cutpoints"), "cutpoints 要严格递增（约定 9）")
+            for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
+                if not b > a:
+                    self.report(m.key_lines["cutpoints"], where_join(where, "cutpoints"),
+                                f"检查 {base['id']} 的 cutpoints 要严格递增（约定 9 细则 3），"
+                                f"第 {i} 个 {float(a)!r} 之后的第 {i + 1} 个是 {float(b)!r}")
             if levels is not None and len(cuts) != len(levels) - 1:
                 self.report(m.key_lines["cutpoints"], where_join(where, "cutpoints"),
                             f"cutpoints 的个数要 = levels 的个数 − 1 = {len(levels) - 1}，写了 {len(cuts)} 个（约定 9）")
@@ -364,6 +367,8 @@ class _Read:
         f.missing(("observation_id", "name_ja", "name_en") + (REQUIRED[kind] if kind else ()))
         oid, ja, en = f.text("observation_id"), f.text("name_ja"), f.text("name_en")
         delay = self.finite(m, "delay_h", where, 0.0)
+        if delay is not None and not delay >= 0:
+            f.report("delay_h", f"检查 {oid} 的 delay_h 要 ≥ 0，读到的是 {delay!r}（约定 9 细则 5）")
         if kind is None or len(self.problems) > before or None in (oid, ja, en, delay):
             return
         if oid in os_.entries:
