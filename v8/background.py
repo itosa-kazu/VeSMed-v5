@@ -3,10 +3,14 @@
 
 A person's background is, for every background input, whether it is there and
 the kind's own numbers (6.1).  Reported items are taken as given; everything
-not reported is drawn from the prior the model files write (a time_course
-reported as ``pack_years`` alone, t6 6.4 第 2 条: the prior fills it; pack_years
-is carried as given and named by ``not_used``, nothing written says how it
-turns into the input's numbers).  Each input is
+not reported is drawn from the prior the model files write.  A time_course
+(t6c 6.4 第 2 条) is read in this order: ``segments`` drive it (a ``pack_years``
+beside them is kept as given, not read: ``not_used`` prints it with the
+segments' own pack-years); ``pack_years`` alone: 0 = present false, > 0 = the
+prior fills the start age, whether and how long ago quit, then intensity =
+pack_years / D over that span D (D <= 0 is taken as the 0.25-year span
+ending where it ends: ``PACK_YEARS_MIN_SPAN_YEARS``); ``present: true`` alone:
+all from the prior.  Each input is
 drawn after the inputs its prior reads (6.2), and the prior is evaluated at the
 presentation age with those inputs' values at that moment.
 
@@ -66,11 +70,13 @@ WHEN = {"chronic_condition": "duration_years", "subacute_state": "duration_h", "
 XI = {"chronic_condition": "severity", "subacute_state": "severity", "past_event": "severity",
       "recent_exposure": "intensity"}
 SEGMENT_FIELDS = ("start_age_years", "end_age_years", "intensity")
-# t6 6.4 第 2 条: a time_course may be reported as pack_years alone; the prior fills the rest.  How pack_years
-# turns into the input's numbers is not written, so it is taken, carried as given, and named as not used.
+# t6c 6.4 第 2 条: a time_course may be reported as pack_years (alone: folded into the intensity; beside segments:
+# kept as given, not read).
 CARRIED = {"time_course": ("pack_years",)}
-NOT_USED = ("收下、原样带着，没用上（约定 6.4 第 2 条只写「病例只给 pack_years 或二元 true 时，由上述 prior 补全缺失的"
-            "起止年龄/强度」，没写 pack_years 怎么折成背景输入的量）")
+NOT_USED = "给了 segments，以 segments 为准；pack_years 只作元信息、不重复叠加（约定 t6c 6.4 第 2 条）"
+# 写法约定 t6c 6.4 第 2 条, written there as a number: pack_years > 0 alone and a drawn span D <= 0 -> the span is
+# taken as this many years (the convention's other choice, drawing again, is not taken).
+PACK_YEARS_MIN_SPAN_YEARS = 0.25
 SHORT = ("subacute_state", "recent_exposure")   # t5c 6.2: what still comes on below the reference age
 STREAM = 1   # labels the background's random streams apart from the population draw's (a seed label, not a model number)
 
@@ -85,7 +91,8 @@ class Item:
     when: float | None = None                  # duration_years / duration_h / years_ago / hours_before_presentation
     xi: float | None = None                    # severity / intensity: ξ (None = neither written nor reported)
     segments: tuple[tuple[float, float | None, float], ...] = ()   # time_course: (start age, end age | None, intensity)
-    carried: tuple[tuple[str, Any], ...] = ()  # reported, kept as given, not read by the walk (CARRIED; see not_used)
+    carried: tuple[tuple[str, Any], ...] = ()  # reported numbers kept as given (CARRIED)
+    notes: tuple[str, ...] = ()                # what was done that does not stop the person (pack_years span)
 
     def level(self) -> float:
         """The value while on (6.2): exp(ξ), 1.0 when there is no ξ."""
@@ -249,6 +256,8 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
     given = dict(given or {})
     if "present" in given:
         present = bool(given["present"])
+        if inp.kind == "time_course" and "segments" not in given and given.get("pack_years") == 0:
+            present = False                    # t6c 6.4 第 2 条: pack_years == 0 = present: false
     else:
         p = probability(inp.presence, value)
         if not 0.0 <= p <= 1.0:
@@ -263,9 +272,19 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
         sample(inp.dist(key), z[key]) if inp.dist(key) is not None else None)
     if inp.kind == "time_course":
         carried = tuple((k, given[k]) for k in CARRIED["time_course"] if k in given)
+        notes: tuple[str, ...] = ()
         if "segments" in given:
             segs = tuple((float(s["start_age_years"]), None if s["end_age_years"] is None else float(s["end_age_years"]),
                           float(s["intensity"])) for s in given["segments"])
+        elif finite(given.get("pack_years")) and given["pack_years"] > 0:   # t6c 6.4 第 2 条: the prior fills the span, the dose fills the intensity
+            quits = u_quit < probability(inp.quit, value)
+            end = age_t0 - pick("quit_duration_years") if quits else None
+            start, stop = pick("start_age_years"), (age_t0 if end is None else end)
+            if not stop - start > 0:
+                notes = (f"{where}：抽得起止 {start:g} 到 {stop:g} 岁，跨度 {stop - start:g} 年 <= 0，取 "
+                         f"{PACK_YEARS_MIN_SPAN_YEARS:g} 年、止于 {stop:g} 岁（约定 t6c 6.4 第 2 条）",)
+                start = stop - PACK_YEARS_MIN_SPAN_YEARS
+            segs = ((start, end, float(given["pack_years"]) / (stop - start)),)
         else:
             quits = u_quit < probability(inp.quit, value)
             end = age_t0 - pick("quit_duration_years") if quits else None
@@ -274,7 +293,7 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
             if not intensity > 0:
                 problems.append(Problem(inp.place.file, inp.place.line, where,
                                         f"暴露强度 intensity = {intensity!r}，约定 6.2 说它 > 0"))
-        return Item(inp.name, inp.kind, True, reported, segments=segs, carried=carried), problems
+        return Item(inp.name, inp.kind, True, reported, segments=segs, carried=carried, notes=notes), problems
     return Item(inp.name, inp.kind, True, reported, when=pick(WHEN[inp.kind]), xi=pick(XI[inp.kind])), problems
 
 
@@ -302,6 +321,9 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
         for key in (WHEN.get(inp.kind), XI.get(inp.kind)) + CARRIED.get(inp.kind, ()):
             if key in given and not finite(given[key]):
                 out.append(Problem("(背景)", None, f"{name}.{key}", f"要一个有限的数，给的是 {given[key]!r}"))
+        if finite(given.get("pack_years")) and given["pack_years"] < 0:
+            out.append(Problem("(背景)", None, f"{name}.pack_years", f"给的是 {given['pack_years']!r}：约定 t6c 6.4 第 2 条只写了 "
+                               "pack_years == 0 和 > 0 两种"))
         for i, seg in enumerate(given.get("segments", ()) or ()):
             ok = isinstance(seg, Mapping) and set(seg) == set(SEGMENT_FIELDS) and finite(seg["start_age_years"]) \
                 and finite(seg["intensity"]) and (seg["end_age_years"] is None or finite(seg["end_age_years"]))
@@ -311,11 +333,30 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
     return out
 
 
-def not_used(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    """Reported numbers that are taken and carried (``Item.carried``) but not read by the walk, each by name."""
-    return [f"{name}.{key} = {reported[name][key]!r}：{NOT_USED}" for name in sorted(reported)
-            if name in bg.inputs and reported[name].get("present") is True
-            for key in CARRIED.get(bg.inputs[name].kind, ()) if key in reported[name]]
+def not_used(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any]], age_t0: float | None = None) -> list[str]:
+    """Reported numbers taken and kept but not read by the walk, each by name: a time_course's pack_years given
+    beside segments (t6c 6.4 第 2 条), printed with the segments' own pack-years (intensity x years; an open end at
+    ``age_t0``).  How far apart the two may be before it counts as 明显不符 is not written: both are printed."""
+    out = []
+    for name in sorted(reported):
+        given = reported[name]
+        if name not in bg.inputs or given.get("present") is not True or "segments" not in given:
+            continue
+        for key in CARRIED.get(bg.inputs[name].kind, ()):
+            if key in given:
+                out.append(f"{name}.{key} = {given[key]!r}：{NOT_USED}；segments 积分 = {segment_dose(given['segments'], age_t0)}")
+    return out
+
+
+def segment_dose(segments: Any, age_t0: float | None) -> str:
+    """Σ intensity x (end - start) over reported segments, as text (an open end needs age_t0)."""
+    total = 0.0
+    for s in segments or ():
+        end = s["end_age_years"] if s["end_age_years"] is not None else age_t0
+        if end is None:
+            return "算不出（有一段至今，没有就诊年龄）"
+        total += s["intensity"] * (end - s["start_age_years"])
+    return f"{total:g}"
 
 
 def finite(v: Any) -> bool:

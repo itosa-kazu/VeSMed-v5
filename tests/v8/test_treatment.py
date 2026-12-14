@@ -61,19 +61,68 @@ class Timetable(unittest.TestCase):
                          {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 5.0, "dose": -1.0, "route": "oral"}])
         text = "\n".join(found)
         self.assertIn("treatments[0].treatment_id: 没有这种治疗 'drug_x'（最像：drug_a）", text)
-        self.assertIn("treatments[1]: 缺 stop_h（约定 8 第 1 条；stop_h 写 null 表示持续中）", text)
+        self.assertIn("treatments[1]: 缺 stop_h（约定 t6c 8 第 2 条；stop_h 写 null 表示持续至病例结束）", text)
         self.assertIn("treatments[2].interval_h: 认不出的字段 'interval_h'", text)
         self.assertIn("treatments[3].dose: proc_c 没有剂量概念", text)
         self.assertIn("treatments[4].dose_unit: 给的剂量单位是 'g'，drug_a 的 dose_unit 是 'mg'：约定没写这两个单位之间的换算", text)
         self.assertIn("treatments[5].stop_h: stop_h = 5.0 不在 start_h = 5.0 之后", text)
         self.assertIn("treatments[6].dose: dose 要一个不为负的有限数", text)
         self.assertIn("treatments[6].route: route 要写 iv / po / im / inhaled / sc / procedure 之一，给的是 'oral'", text)
-        _, found = plan([{"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 10.0},
-                         {"treatment_id": "drug_a", "start_h": 5.0, "stop_h": 20.0}])
-        self.assertEqual(found, ["(治疗): input.drug_a: 同一种治疗两段重叠（5 h 起）：约定 8 没说重叠时 input 取什么"])
         p, found = plan([{"treatment_id": "proc_b", "start_h": 1.0, "stop_h": 30.0, "dose_unit": None}])
         self.assertEqual((found, p.windows), ([], {"input.proc_b": [(1.0, 3.0, 1.0)]}))
         self.assertIn("pulse_and_hold 的开窗是 [start_h, start_h + pulse_duration_h] = [1, 3] h", p.notes[0])
+
+    def test_overlap_is_summed_and_listed(self):
+        """t6c §8 第 2 / 3 条: entries of one treatment_id may overlap; input is their sum; the spans are listed."""
+        p, found = plan([{"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 10.0},
+                         {"treatment_id": "drug_a", "start_h": 5.0, "stop_h": 20.0, "dose": 60.0},
+                         {"treatment_id": "proc_c", "start_h": 0.0, "stop_h": None}])
+        self.assertEqual(found, [])
+        self.assertEqual([p.value("input.drug_a", t) for t in (1.0, 5.0, 9.9, 10.0, 25.0)], [1.0, 2.5, 2.5, 1.5, 0.0])
+        self.assertEqual(p.overlaps, ["input.drug_a: treatments[0] 和 treatments[1] 在 [5, 10) h 重叠，这段取两条之和 "
+                                      "1 + 1.5（约定 t6c 8 第 2 / 3 条）"])
+        self.assertEqual([(ch.t, dict(ch.inputs)) for ch in p.changes(C, -1.0, 30.0)],
+                         [(0.0, {"input.drug_a": 1.0, "input.proc_c": 1.0}), (5.0, {"input.drug_a": 2.5}),
+                          (10.0, {"input.drug_a": 1.5}), (20.0, {"input.drug_a": 0.0})])
+
+    def test_relative_dose_raw_dose_note_and_stop_unreported(self):
+        """t6c §8 第 2 / 3 条: relative_dose is the input; raw_dose_note and stop_unreported are not computed with."""
+        p, found = plan([{"treatment_id": "drug_a", "start_h": 0.0, "stop_h": None, "relative_dose": 5.0,
+                          "raw_dose_note": "mPSL 1 g", "stop_unreported": True},
+                         {"treatment_id": "drug_a", "start_h": -48.0, "stop_h": -24.0, "raw_dose_note": "PSL 30 mg"}])
+        self.assertEqual(found, [])
+        self.assertEqual(p.windows, {"input.drug_a": [(-48.0, -24.0, 1.0), (0.0, INF, 5.0)]})
+        self.assertEqual([g.relative_dose for g in p.given], [5.0, None])
+        _, found = plan([{"treatment_id": "drug_a", "start_h": 0.0, "stop_h": None, "relative_dose": 2.0, "dose": 40.0},
+                         {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": None, "relative_dose": 0.0},
+                         {"treatment_id": "proc_c", "start_h": 0.0, "stop_h": None, "relative_dose": 2.0},
+                         {"treatment_id": "proc_b", "start_h": 0.0, "stop_h": None, "relative_dose": 2.0},
+                         {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": None, "dose_text": "40 mg"},
+                         {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 5.0, "stop_unreported": True},
+                         {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": None, "stop_unreported": "yes"}])
+        text = "\n".join(found)
+        self.assertIn("treatments[0].relative_dose: relative_dose 与 dose / dose_unit 互斥", text)
+        self.assertIn("treatments[1].relative_dose: relative_dose 要一个 > 0 的有限数", text)
+        self.assertIn("treatments[2].relative_dose: proc_c 没有剂量概念（开启时为 1.0），病例却给了 relative_dose", text)
+        self.assertIn("treatments[3].relative_dose: proc_b 是 pulse_and_hold", text)
+        self.assertIn("treatments[4].dose_text: 字段 'dose_text' 约定 t6c 8 第 2 条不再写，现在叫 raw_dose_note", text)
+        self.assertIn("treatments[5].stop_unreported: stop_unreported: true（病历没写停药时刻）又写了 stop_h = 5.0", text)
+        self.assertIn("treatments[6].stop_unreported: stop_unreported 要 true / false", text)
+
+    def test_start_not_written(self):
+        """t6c §8 第 2 条: continuous only; adult from max(ref, age_t0 - 1.0) years; below ref from t0 - 168 h."""
+        e = {"treatment_id": "drug_a", "start_h": None, "stop_h": None}
+        on = lambda age: T.read(TX, [e], age_t0=age, ref_age=20.0)[0].windows["input.drug_a"][0][0]   # noqa: E731
+        self.assertEqual((on(64.0), on(20.5), on(20.0), on(15.0)), (-8766.0, -4383.0, -0.0, -168.0))
+        p, found = T.read(TX, [e], age_t0=64.0, ref_age=20.0)
+        self.assertEqual((found, p.given[0].start_h, p.value("input.drug_a", -8000.0)), ([], None, 1.0))
+        _, found = T.read(TX, [{"treatment_id": "proc_b", "start_h": None, "stop_h": None}, e,
+                               {"treatment_id": "drug_a", "start_h": None, "stop_h": -9000.0}], age_t0=64.0, ref_age=20.0)
+        text = "\n".join(q.text() for q in found)
+        self.assertIn("treatments[0].start_h: proc_b 是 pulse_and_hold：start_h: null 只许用于 mode: continuous", text)
+        self.assertIn("treatments[2].stop_h: stop_h = -9000.0 不在 start_h: null 定下的起点 -8766 h", text)
+        self.assertNotIn("treatments[1]", text)
+        self.assertIn("start_h: null 的起点要就诊年龄和参考年龄才定得了", "\n".join(plan([e])[1]))
 
     def test_walk_restarts_at_every_switch(self):
         """rx.a = 0.5 u - 0.25 (0.7 d.g / 100 + 0.8 rx.c + 0.3) rx.a with u = 1.0 on [0, 24), 1.5 on [24, 48): by hand."""

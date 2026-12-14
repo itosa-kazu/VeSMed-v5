@@ -101,7 +101,7 @@ def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]]
     ages = sorted({a for a, _ in model.loaded.schema.reference_ages})
     if len(ages) != 1:
         return None, [Problem("(模型)", None, "", f"reference_age_years 要恰好一个值，读到 {ages}")]
-    plan, found = treatment.read(model.treatments, treatments)
+    plan, found = treatment.read(model.treatments, treatments, age_t0=age_years, ref_age=float(ages[0]))
     if found:
         return None, found
     key = group_key(manifest.build(Path(root)), age_years, reported, n, seed, rtol, solver, jacobian, treatments)

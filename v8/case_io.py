@@ -6,9 +6,9 @@ The structured result is one JSON object:
      "age_years": number or null, "age_source": the sentence,
      "findings":   [{"observation_id", "time": TIME, "value", "unit", "unit_text", "source"}],
      "background": [{"name", "present": true / false, <the kind's WHEN field>: SPAN, "segments": [...],
-                     "pack_years": number, "source"}],
-     "treatments": [{"treatment_id", "start": TIME, "stop": TIME or null, "dose", "dose_unit", "dose_text",
-                     "route", "source"}],
+                     "pack_years": number, <the kind's ξ field>: number, "source"}],
+     "treatments": [{"treatment_id", "start": TIME or null, "stop": TIME or null, "dose", "dose_unit",
+                     "relative_dose", "raw_dose_note", "stop_unreported", "route", "source"}],
      "unmatched":  [{"what", "text", "reason"}]}
 
     TIME = {"day": d} or {"hour": h}, with an optional "text" (the original's words for the moment)
@@ -19,14 +19,23 @@ Reading (written here, applied literally, nothing else):
   the same clock time on day d).  Exactly one of the two.
 - SPAN and segments: a WHEN field (``background.WHEN``) in its own unit (``case_names.WHEN_UNIT``: years or
   hours), the length taken at ``case_names.TIME_UNITS`` (约定 0.4: 1 year = 8766 h).  Segments and a
-  time_course's ``pack_years`` (``background.CARRIED``, t6 6.4 第 2 条) are passed as written
-  (``background.check_reported`` checks them; pack_years is carried, not read by the walk: ``background.not_used``).
+  time_course's ``pack_years`` (``background.CARRIED``, t6c 6.4 第 2 条) are passed as written
+  (``background.check_reported`` checks them; ``background.one_item`` folds pack_years alone into the intensity;
+  beside segments it is kept, not read: ``background.not_used``).
+- a chronic_condition / past_event / subacute_state / recent_exposure entry may fix its ξ with a real number under
+  the kind's own name (``background.XI``: severity, or intensity for recent_exposure; t6c 6.2); the other of the two
+  names stops by name with the kind's own (which name for which kind is read from the prior's fields, see 6.1).
+  Omitted, the prior draws it.  A disease's intensity is never read from a case (t6c 7.1): a name starting with
+  ``disease`` (top-level key, background name, observation_id) stops by name.
 - finding value by the observation's kind (§9): continuous a number, or "<x" / ">x" / "<" / ">" (§9 rule 2);
   binary true / false (false = the original says it is not there: a negative finding); ordinal one of the
   level names.  ``unit``: continuous only, the file's main unit, one of its ``alt_units``, or null when the
   original writes none (then ``likelihood.reading`` takes the main unit; listed as such).  The value is not
   converted here (``likelihood.reading`` does it with ``alt_units``).
-- treatments (§8 第 2 条): start_h, stop_h (null = still on), dose only in the treatment's dose_unit.
+- treatments (t6c §8 第 2 条): start null = start_h null (continuous only; ``treatment.unknown_start``), stop null
+  = on to the end of the case; dose only in the treatment's dose_unit, or relative_dose instead; raw_dose_note and
+  stop_unreported kept, not computed with.  The old name dose_text stops by name with the new one.  Spans of one
+  treatment that overlap are summed and listed in ``notes`` (``treatment.read``).
 
 Checks are of shape only: the name is in the table, the unit is one the file knows, the time reads, the value
 is of the kind's type, ``source`` is there; then what ``likelihood.reading``, ``background.check_reported`` and
@@ -50,11 +59,16 @@ TOP = ("t0_text", "age_years", "age_source", "findings", "background", "treatmen
 SECTIONS = ("findings", "background", "treatments", "unmatched")
 FINDING = ("observation_id", "time", "value", "unit", "unit_text", "source")
 BACKGROUND = ("name", "present", "source")
-TREATMENT = ("treatment_id", "start", "stop", "dose", "dose_unit", "dose_text", "route", "source")
+TREATMENT = ("treatment_id", "start", "stop", "dose", "dose_unit", "relative_dose", "raw_dose_note", "stop_unreported",
+             "route", "source")
+TX_PASSED = ("dose", "dose_unit", "relative_dose", "raw_dose_note", "stop_unreported", "route")   # into the entry as written
 UNMATCHED = ("what", "text", "reason")
 TIME_KEYS = ("day", "hour")
 SPAN_KEYS = ("value", "unit")
 CENSORED = ("<", ">")
+XI_NAMES = ("severity", "intensity")   # t6c 6.2: 「severity（或 intensity）」
+DISEASE = "disease"                    # t6c 7.1: disease.intensity is not read from a case
+DISEASE_WHY = "病的量不从病例读：disease.intensity 始终作为未观测潜变量沿先验推断（约定 t6c 7.1）"
 
 
 @dataclass(frozen=True)
@@ -84,7 +98,7 @@ class TxItem:
     entry: dict                # as treatment.read takes it
     start_text: str | None
     stop_text: str | None
-    dose_text: str | None
+    raw_dose_note: str | None
     source: str
 
 
@@ -185,7 +199,9 @@ def one_finding(k: int, e: Any, names: Names, out: CaseInput) -> None:
     oid = e.get("observation_id")
     why = unknown_keys(e, FINDING)
     o = names.observations.entries.get(oid) if isinstance(oid, str) else None
-    if o is None:
+    if o is None and isinstance(oid, str) and oid.startswith(DISEASE):
+        why.append(DISEASE_WHY)
+    elif o is None:
         why.append(f"检查表里没有 observation_id {oid!r}")
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
@@ -235,10 +251,16 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
     inp = names.model.background.inputs.get(name) if isinstance(name, str) else None
     when = background.WHEN.get(inp.kind) if inp is not None else None
     carried = background.CARRIED.get(inp.kind, ()) if inp is not None else ()
+    xi = background.XI.get(inp.kind) if inp is not None else None
     allowed = BACKGROUND + ((when,) if when else ()) + ((SEGMENTS,) if inp is not None and inp.kind == "time_course" else ()) \
-        + carried
+        + carried + ((xi,) if xi else ())
     why = unknown_keys(e, allowed) if inp is not None else []
-    if inp is None:
+    if xi:
+        why = [f"{inp.kind} 的 ξ 写在 {xi}（约定 t6c 6.2 写「severity（或 intensity）」，这一类先验里叫 {xi}），写的是 {k}"
+               if k in XI_NAMES else w for k, w in zip(sorted((k for k in e if k not in allowed), key=str), why)]
+    if inp is None and isinstance(name, str) and name.startswith(DISEASE):
+        why.append(DISEASE_WHY)
+    elif inp is None:
         why.append(f"背景表里没有 name {name!r}")
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
@@ -253,7 +275,7 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
         reported[when] = value
     if SEGMENTS in e and inp is not None and inp.kind == "time_course":
         reported[SEGMENTS] = e[SEGMENTS]
-    for key in carried:                  # pack_years: passed as written; background.check_reported checks it
+    for key in carried + ((xi,) if xi else ()):   # pack_years, ξ: passed as written; background.check_reported checks
         if key in e:
             reported[key] = e[key]
     if inp is not None and not why:
@@ -270,11 +292,16 @@ def one_treatment(k: int, e: Any, names: Names, out: CaseInput, notes: list[str]
         out.refused.append(Refused("treatments", k, "?", ("每条治疗要写成映射",), e))
         return
     tid = e.get("treatment_id")
-    why = unknown_keys(e, TREATMENT)
+    why = [f"字段 {k!r} 约定 t6c 8 第 2 条不再写，现在叫 {treatment.RENAMED[k]}" if k in treatment.RENAMED else w
+           for k, w in zip(sorted((k for k in e if k not in TREATMENT), key=str), unknown_keys(e, TREATMENT))]
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
-    start, start_text, bad = read_time(e.get("start"), "start")
-    why += bad
+    start, start_text = None, None
+    if "start" not in e:
+        why.append("没写 start（原文没写起始时刻的常用薬写 null：约定 t6c 8 第 2 条）")
+    elif e["start"] is not None:
+        start, start_text, bad = read_time(e["start"], "start")
+        why += bad
     stop, stop_text = None, None
     if e.get("stop") is not None:
         stop, stop_text, bad = read_time(e["stop"], "stop")
@@ -282,30 +309,30 @@ def one_treatment(k: int, e: Any, names: Names, out: CaseInput, notes: list[str]
     if "stop" not in e:
         why.append("没写 stop（停了写时刻，原文没说停写 null：约定 8 第 2 条 null = 持续中）")
     entry = {"treatment_id": tid, "start_h": start, "stop_h": stop}
-    for key in ("dose", "dose_unit", "route"):
+    for key in TX_PASSED:
         if e.get(key) is not None:
             entry[key] = e[key]
     if not why:
-        why += [p.message for p in treatment.one(names.model.treatments, entry, f"treatments[{k}]", notes)[1]]
+        why += [p.message for p in treatment.one(names.model.treatments, entry, f"treatments[{k}]", notes,
+                                                 out.age_years, reference_age(names))[1]]
     if why:
         out.refused.append(Refused("treatments", k, str(tid) if tid is not None else "?", tuple(why), e))
         return
-    dose_text = e.get("dose_text") if isinstance(e.get("dose_text"), str) else None
-    out.treatments.append(TxItem(k, entry, start_text, stop_text, dose_text, e["source"]))
+    out.treatments.append(TxItem(k, entry, start_text, stop_text, entry.get("raw_dose_note"), e["source"]))
+
+
+def reference_age(names: Names) -> float | None:
+    """The model's reference_age_years when it is one value (else None: start_h null then stops by name)."""
+    ages = sorted({a for a, _ in names.model.loaded.schema.reference_ages})
+    return float(ages[0]) if len(ages) == 1 else None
 
 
 def overlaps(names: Names, out: CaseInput) -> None:
-    """``treatment.read``'s whole-case check (two spans of one treatment overlapping): every entry of that
-    treatment is refused with its message."""
-    _, problems = treatment.read(names.model.treatments, out.treatment_entries())
-    hit = {p.where[len(treatment.INPUT):]: p.message for p in problems if p.where.startswith(treatment.INPUT)}
-    for t in [t for t in out.treatments if t.entry["treatment_id"] in hit]:
-        out.treatments.remove(t)
-        out.refused.append(Refused("treatments", t.index, t.entry["treatment_id"],
-                                   (hit[t.entry["treatment_id"]],), t.entry))
-    for p in problems:
-        if not p.where.startswith(treatment.INPUT):
-            out.notes.append(p.text())
+    """``treatment.read`` over the whole case: spans of one treatment that overlap are summed (t6c §8 第 2 / 3 条)
+    and listed in ``notes``; anything else it finds (not expected after the per-entry check) also goes there."""
+    plan, problems = treatment.read(names.model.treatments, out.treatment_entries(), out.age_years,
+                                    reference_age(names))
+    out.notes += [f"治疗重叠：{line}" for line in plan.overlaps] + [p.text() for p in problems]
 
 
 # -------------------------------------------------------------------- read ---
@@ -317,7 +344,8 @@ def read(raw: Any, names: Names) -> CaseInput:
         out.refused.append(Refused("top", None, "?", ("整个结果要是一个 JSON 对象",), raw))
         return out
     for key in sorted((k for k in raw if k not in TOP), key=str):
-        out.refused.append(Refused("top", None, str(key), (f"认不出的字段（能写：{', '.join(TOP)}）",), raw[key]))
+        out.refused.append(Refused("top", None, str(key), (DISEASE_WHY if str(key).startswith(DISEASE) else
+                                                           f"认不出的字段（能写：{', '.join(TOP)}）",), raw[key]))
     for key in SECTIONS:
         if not isinstance(raw.get(key, []), list):
             out.refused.append(Refused("top", None, key, ("要是一个列表",), raw[key]))

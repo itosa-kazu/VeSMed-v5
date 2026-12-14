@@ -145,6 +145,11 @@ class PopulationProblems(Checks):
             _, problems = one(cell(), pop(mean=raw))
             self.assertProblem(problems, "p.yaml:6: population.variables[0].mean: " + words)
 
+    def test_population_sd_zero_taken_negative_refused(self):
+        """写法约定 t6c 第 5 节第 4 条 (q5 answer 1): the population start's own residual sd >= 0.0, 0.0 taken."""
+        self.assertEqual(one(cell(), pop(sd="0.0"))[1], [])
+        self.assertProblem(one(cell(), pop(sd="-0.1"))[1], "population.variables[0].sd: sd 是标准差，不能为负，读到的是 -0.1")
+
     def test_missing_mean_or_sd(self):
         _, problems = one(cell(), pop(sd=None))
         self.assertProblem(problems, "population.variables[0]: 缺 sd")

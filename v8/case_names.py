@@ -4,9 +4,10 @@
   (``alt_units``); ordinal: the level names.  In the files' order.
 - background inputs (§6.1): name, 日本語 / English, kind, unit, and the numbers a case may give for that kind
   in a unit of time (``background.WHEN``) or, for ``time_course``, as segments (``background.SEGMENT_FIELDS``)
-  or as a number carried as given (``background.CARRIED``: pack_years, t6 6.4 第 2 条; not read by the walk).
+  or as pack_years (``background.CARRIED``, t6c 6.4 第 2 条: alone it is folded into the intensity).
   ``present`` is always there.  The kind's ξ (``background.XI``: severity / intensity, a number without unit
-  on the model's own scale) is not offered: a case does not write it, so it is drawn from the prior.  By name.
+  on the model's own scale) is not offered here: a case may write it (t6c 6.2, ``case_io`` reads it), but a real
+  case omits it and the prior draws it, so the extraction is not shown it.  By name.
 - treatments (§8): treatment_id, 日本語 / English, mode, dose_unit (none: no dose concept), default_route; the
   routes a case may name are ``treatment_schema.ROUTES``.  By id.
 

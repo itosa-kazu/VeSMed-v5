@@ -178,23 +178,45 @@ class Background(unittest.TestCase):
         ci = case(bg=[{"name": "bg.smoke", "present": True, "segments": seg, "source": "s"}])
         self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "segments": seg}})
 
-    def test_pack_years_passed_as_written_and_named_as_not_used(self):
+    def test_xi_fixed_by_the_case_and_disease_intensity_never_read(self):
+        """t6c 6.2: severity (intensity for recent_exposure) fixes the background's ξ; t6c 7.1: a disease's
+        intensity is not read from a case."""
+        ci = case(bg=[{"name": "bg.ckd", "present": True, "severity": 0.7, "source": "a"},
+                      {"name": "bg.allergen", "present": True, "intensity": -0.2, "source": "b"},
+                      {"name": "bg.old_mi", "present": True, "intensity": 1.0, "source": "c"},
+                      {"name": "disease.intensity", "present": True, "source": "d"}],
+                  findings=[finding("disease.intensity", value=1.0, unit=None)], **{"disease.intensity": 2.0})
+        self.assertEqual(ci.reported(), {"bg.ckd": {"present": True, "severity": 0.7},
+                                         "bg.allergen": {"present": True, "intensity": -0.2}})
+        items, found = background.draw(N.model.background, 20.0, 64.0, ci.reported(), 0, 0)
+        self.assertEqual((found, items["bg.ckd"].xi, items["bg.allergen"].xi), ([], 0.7, -0.2))
+        d = "病的量不从病例读：disease.intensity 始终作为未观测潜变量沿先验推断（约定 t6c 7.1）"
+        self.assertEqual(why(ci), [
+            f"top[None] disease.intensity: {d}", f"findings[0] disease.intensity: {d}",
+            "background[2] bg.old_mi: past_event 的 ξ 写在 severity（约定 t6c 6.2 写「severity（或 intensity）」，"
+            "这一类先验里叫 severity），写的是 intensity", f"background[3] disease.intensity: {d}"])
+
+    def test_pack_years_passed_as_written(self):
+        """t6c 6.4 第 2 条: alone it is read (folded into the intensity); beside segments it is named as not read."""
         ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "source": "20 pack-years"}])
         self.assertEqual(why(ci), [])
         self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "pack_years": 20}})
-        self.assertEqual(len(background.not_used(N.model.background, ci.reported())), 1)
-        self.assertIn("bg.smoke.pack_years = 20", background.not_used(N.model.background, ci.reported())[0])
+        self.assertEqual(background.not_used(N.model.background, ci.reported()), [])
+        seg = [{"start_age_years": 20, "end_age_years": None, "intensity": 1}]
+        ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "segments": seg, "source": "s"}])
+        self.assertIn("bg.smoke.pack_years = 20：给了 segments，以 segments 为准",
+                      background.not_used(N.model.background, ci.reported(), ci.age_years)[0])
         bad = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": "x", "source": "s"},
                        {"name": "bg.ckd", "present": True, "pack_years": 20, "source": "s"}])
         self.assertEqual(bad.background, [])
         self.assertEqual(why(bad), [
             "background[0] bg.smoke: bg.smoke.pack_years: 要一个有限的数，给的是 'x'",
-            "background[1] bg.ckd: 认不出的字段 'pack_years'（能写：name, present, source, duration_years）"])
+            "background[1] bg.ckd: 认不出的字段 'pack_years'（能写：name, present, source, duration_years, severity）"])
 
     def test_refused_by_name(self):
         ci = case(bg=[{"name": "bg.ckd", "present": False, "duration_years": {"value": 1, "unit": "year"}, "source": "s"},
                       {"name": "bg.old_mi", "present": True, "years_ago": {"value": 6, "unit": "month"}, "source": "s"},
-                      {"name": "bg.preg", "present": True, "severity": 1.0, "source": "s"},
+                      {"name": "bg.preg", "present": True, "severity": "high", "source": "s"},
                       {"name": "bg.nothing", "present": True, "source": "s"},
                       {"name": "bg.sex_female", "present": "no", "source": "s"},
                       {"name": "bg.smoke", "present": True, "segments": [{"start_age_years": 20}], "source": "s"}])
@@ -202,7 +224,7 @@ class Background(unittest.TestCase):
         self.assertEqual(why(ci), [
             "background[0] bg.ckd: 写了没有（present: false），又给了它的数",
             "background[1] bg.old_mi: years_ago.unit 要是 hour / day / week / year 之一，写的是 'month'（别的单位约定没写换算）",
-            "background[2] bg.preg: 认不出的字段 'severity'（能写：name, present, source, duration_h）",
+            "background[2] bg.preg: bg.preg.severity: 要一个有限的数，给的是 'high'",
             "background[3] bg.nothing: 背景表里没有 name 'bg.nothing'",
             "background[4] bg.sex_female: present 要 true / false，写的是 'no'",
             "background[5] bg.smoke: bg.smoke.segments[0]: 每段要写 start_age_years、end_age_years（至今写 null）、intensity 三个数"])
@@ -217,11 +239,12 @@ class Background(unittest.TestCase):
 class Treatments(unittest.TestCase):
     def test_times_dose_and_pulse_note(self):
         ci = case(tx=[{"treatment_id": "drug_a", "start": {"day": -1}, "stop": {"hour": 12}, "dose": 60.0,
-                       "dose_unit": "mg", "route": "po", "dose_text": "60 mg", "source": "s"},
+                       "dose_unit": "mg", "route": "po", "raw_dose_note": "60 mg", "source": "s"},
                       {"treatment_id": "proc_b", "start": {"hour": 6}, "stop": {"hour": 9}, "source": "s"}])
         self.assertEqual(why(ci), [])
         self.assertEqual(ci.treatment_entries(), [
-            {"treatment_id": "drug_a", "start_h": -24.0, "stop_h": 12.0, "dose": 60.0, "dose_unit": "mg", "route": "po"},
+            {"treatment_id": "drug_a", "start_h": -24.0, "stop_h": 12.0, "dose": 60.0, "dose_unit": "mg",
+             "raw_dose_note": "60 mg", "route": "po"},
             {"treatment_id": "proc_b", "start_h": 6.0, "stop_h": 9.0}])
         self.assertEqual(len(ci.notes), 1)
         self.assertIn("pulse_and_hold 的开窗是 [start_h, start_h + pulse_duration_h] = [6, 8] h", ci.notes[0])
@@ -239,13 +262,35 @@ class Treatments(unittest.TestCase):
         self.assertIn("没有这种治疗 'drug_z'", ci.refused[2].why[0])
         self.assertIn("proc_c 没有剂量概念", ci.refused[3].why[0])
 
-    def test_two_overlapping_spans_both_refused(self):
+    def test_two_overlapping_spans_both_taken_and_listed(self):
+        """t6c §8 第 2 / 3 条: overlap allowed, summed, listed."""
         ci = case(tx=[{"treatment_id": "drug_a", "start": {"day": 0}, "stop": {"day": 2}, "source": "a"},
                       {"treatment_id": "drug_a", "start": {"day": 1}, "stop": None, "source": "b"},
                       {"treatment_id": "proc_c", "start": {"day": 0}, "stop": None, "source": "c"}])
-        self.assertEqual([t.entry["treatment_id"] for t in ci.treatments], ["proc_c"])
-        self.assertEqual(sorted(r.index for r in ci.refused), [0, 1])
-        self.assertIn("同一种治疗两段重叠（24 h 起）", ci.refused[0].why[0])
+        self.assertEqual((why(ci), [t.entry["treatment_id"] for t in ci.treatments]), ([], ["drug_a", "drug_a", "proc_c"]))
+        self.assertEqual([n for n in ci.notes if n.startswith("治疗重叠")],
+                         ["治疗重叠：input.drug_a: treatments[0] 和 treatments[1] 在 [24, 48) h 重叠，这段取两条之和 1 + 1"
+                          "（约定 t6c 8 第 2 / 3 条）"])
+
+    def test_t6c_fields(self):
+        """t6c §8 第 2 条: start null (continuous, age needed), relative_dose, stop_unreported; dose_text by its new name."""
+        ci = case(tx=[{"treatment_id": "drug_a", "start": None, "stop": None, "relative_dose": 2.0,
+                       "raw_dose_note": "PSL 10 mg", "stop_unreported": True, "source": "a"},
+                      {"treatment_id": "drug_a", "start": {"day": 0}, "stop": None, "dose_text": "40 mg", "source": "b"},
+                      {"treatment_id": "proc_b", "start": None, "stop": None, "source": "c"},
+                      {"treatment_id": "drug_a", "stop": None, "source": "d"}])
+        self.assertEqual(ci.treatment_entries(), [{"treatment_id": "drug_a", "start_h": None, "stop_h": None,
+                                                   "relative_dose": 2.0, "raw_dose_note": "PSL 10 mg",
+                                                   "stop_unreported": True}])
+        self.assertEqual(ci.treatments[0].raw_dose_note, "PSL 10 mg")
+        self.assertEqual(why(ci), [
+            "treatments[1] drug_a: 字段 'dose_text' 约定 t6c 8 第 2 条不再写，现在叫 raw_dose_note",
+            "treatments[2] proc_b: proc_b 是 pulse_and_hold：start_h: null 只许用于 mode: continuous（约定 t6c 8 第 2 条）",
+            "treatments[3] drug_a: 没写 start（原文没写起始时刻的常用薬写 null：约定 t6c 8 第 2 条）"])
+        plan, found = treatment.read(N.model.treatments, ci.treatment_entries(), 64.0, case_io.reference_age(N))
+        self.assertEqual((found, plan.windows["input.drug_a"][0][0]), ([], -8766.0))
+        no_age = case(tx=[{"treatment_id": "drug_a", "start": None, "stop": None, "source": "a"}], age_years=None)
+        self.assertIn("start_h: null 的起点要就诊年龄和参考年龄才定得了", why(no_age)[0])
 
 
 class Age(unittest.TestCase):
