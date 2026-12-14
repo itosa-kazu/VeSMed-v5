@@ -320,6 +320,35 @@ def now_rows(c, co, now, comps) -> list[dict]:
     return out
 
 
+def write(res: dict, out: Path) -> None:
+    from . import explain
+    done = jsonable(json.loads(json.dumps(jsonable(res), ensure_ascii=False)))
+    (out / "result.json").write_text(json.dumps(done, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "说明.txt").write_text(explain.text(done), encoding="utf-8")
+
+
+def watchdog(limit_s: float, res: dict, out: Path, progress: Path) -> None:
+    """At the time limit: what was done so far is written with the step it was in and the last progress line, then
+    the process ends (a single fit can run longer than the limit, so the search's own check may come too late)."""
+    import os
+    import threading
+
+    def fire():
+        lines = progress.read_text(encoding="utf-8").strip().splitlines() if progress.exists() else []
+        res["crash"] = (f"超过时限 {limit_s:g} 秒，这一例停下：进度最后一行「{lines[-1] if lines else '（无）'}」；"
+                        f"建过的假设 {sum('建假设' in x for x in lines)} 次")
+        for _ in range(3):
+            try:
+                write(dict(res), out)
+                break
+            except RuntimeError:   # the run changed res while it was being copied: try again
+                continue
+        os._exit(3)
+    t = threading.Timer(limit_s, fire)
+    t.daemon = True
+    t.start()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m v8.ask")
     ap.add_argument("case", type=Path)
@@ -336,15 +365,15 @@ def main(argv: list[str] | None = None) -> int:
     res: dict = {}
     progress = a.out / "进度.txt"
     progress.write_text("", encoding="utf-8")
+    if a.limit_s is not None:
+        watchdog(a.limit_s, res, a.out, progress)
     try:
         run(a.case, a.model_root, a.people, a.seed, tuple(a.ahead_h), a.audit_budget, a.cache, res, progress, a.limit_s)
     except Exception as exc:   # reported by name with where it happened, never hidden
         import traceback
         res["crash"] = f"{type(exc).__name__}: {exc}"
         res["traceback"] = traceback.format_exc()
-    (a.out / "result.json").write_text(json.dumps(jsonable(res), ensure_ascii=False, indent=1), encoding="utf-8")
-    from . import explain
-    (a.out / "说明.txt").write_text(explain.text(jsonable(res)), encoding="utf-8")
+    write(res, a.out)
     return 0 if "crash" not in res else 1
 
 
