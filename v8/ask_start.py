@@ -110,7 +110,9 @@ class Starts:
                 differ.append(name)
         return out, differ
 
-    def walk_all(self) -> None:
+    def walk_all(self, each=None) -> None:
+        """``each(walker, items)``: the people's walks (``walk_to``; one item (plan, atol, times) per person who could
+        be prepared) done elsewhere, in the order given, each as ``walk_to`` gives it on a walker built like this one."""
         import time as _time
         clock = _time.perf_counter()
         w = self.walker()
@@ -118,15 +120,21 @@ class Starts:
         got: dict[float, list] = {t: [] for t in self.times}
         why: dict[float, list[str]] = {t: [] for t in self.times}
         schedules = []
+        prepared, walked = {}, None
+        if each is not None:   # every person prepared first (each from its own seed), then all the walks at once
+            prepared = {k: w.prepare(people, k) for k in self.co.people}
+            walked = iter(each(w, [(plan, self.g.atol, [plan[2].t_end + t for t in self.times])
+                                   for plan, _, found in prepared.values() if not found]))
         for k in self.co.people:
-            plan, _, found = w.prepare(people, k)
+            plan, _, found = prepared[k] if walked is not None else w.prepare(people, k)
             if found:
                 for t in self.times:
                     why[t].append(f"第 {k} 人准备不了：" + "；".join(ensemble.texts(k, found)))
                 continue
             sch = plan[2]
             schedules.append(sch)
-            outs, stops = walk_to(w, plan, self.g.atol, [sch.t_end + t for t in self.times])
+            outs, stops = next(walked) if walked is not None else \
+                walk_to(w, plan, self.g.atol, [sch.t_end + t for t in self.times])
             for t in self.times:
                 tg = sch.t_end + t
                 if tg < sch.t_start:

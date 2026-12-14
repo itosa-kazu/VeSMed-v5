@@ -15,6 +15,9 @@ one unit of its logarithm, a cell that is 0 for everyone uses ``integrate.ATOL``
 
 A group is cached by (model files, v8 code, age, reported background, number of
 people, seed, solver settings): the same key gives back the stored arrays.
+
+The people's walks are independent of each other: ``each`` (``ask_pool.Pool.group_people``) may walk them on other
+processes; it gives back, in the people's order, what ``Walker.walk_one`` gives for each, so the group is the same.
 """
 from __future__ import annotations
 
@@ -90,10 +93,11 @@ def group_key(fingerprint: Mapping[str, str], age: float, reported: Mapping, n: 
 def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]], n: int, seed: int,
          cache_dir: Path | None = None, solver: str = integrate.SOLVER, rtol: float = integrate.RTOL,
          model: Model | None = None, jacobian: str = integrate.JACOBIAN,
-         treatments: Sequence[Mapping] = ()) -> tuple[Group | None, list[Problem]]:
+         treatments: Sequence[Mapping] = (), each=None) -> tuple[Group | None, list[Problem]]:
     """The group for one presentation age and one reported background; (None, problems) when it cannot start.
 
     ``treatments``: the case's treatment entries (约定 8 第 1 条); those on before presentation are on in the walk.
+    ``each``: walks the people elsewhere (``Walker.run``).
     """
     model = model or load(Path(root))
     if model.compiled is None:
@@ -108,7 +112,7 @@ def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]]
     if cache_dir is not None and (Path(cache_dir) / f"{key}.npz").exists():
         return read_cache(Path(cache_dir), key), []
     clock = time.perf_counter()
-    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol, jacobian, plan).run(key)
+    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol, jacobian, plan).run(key, each)
     g.seconds = time.perf_counter() - clock
     if cache_dir is not None:
         write_cache(Path(cache_dir), g)
@@ -126,7 +130,9 @@ class Walker:
         self.stats: dict[str, int] = {}
         self.snapped: dict[int, dict] = {}
 
-    def run(self, key: str) -> Group:
+    def run(self, key: str, each=None) -> Group:
+        """``each(walker, plans, atol)``: the people's walks done elsewhere, one (y, present, problems, stats, rounding
+        tally) per plan in the order given, each as ``walk_one`` gives it on a walker built like this one."""
         c, n = self.c, self.n
         people = draw_people(self.m.loaded.schema, n, self.seed)
         start = np.full((n, c.n), np.nan)
@@ -144,10 +150,17 @@ class Walker:
         atol = tolerances(c, start, self.rtol)
         end = np.full((n, c.n), np.nan)
         present = np.zeros((n, c.n), dtype=bool)
+        todo = [k for k, plan in enumerate(plans) if plan is not None]
+        walked = dict(zip(todo, each(self, [plans[k] for k in todo], atol))) if each is not None else None
         for k, plan in enumerate(plans):
             if plan is None:
                 continue
-            y, p, found = self.walk_one(plan, atol, self.snapped.setdefault(k, {}))
+            if walked is None:
+                y, p, found = self.walk_one(plan, atol, self.snapped.setdefault(k, {}))
+            else:
+                y, p, found, stats, self.snapped[k] = walked[k]
+                for name, v in stats.items():
+                    self.stats[name] = self.stats.get(name, 0) + v
             if not self.snapped[k]:
                 del self.snapped[k]
             if found:

@@ -85,9 +85,27 @@ def record_row(r: hypotheses.Record) -> dict:
 
 def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),
         audit_budget: int = 64, cache: Path | None = None, res: dict | None = None,
-        progress: Path | None = None, limit_s: float | None = None, workers: int = 1, hold: dict | None = None) -> dict:
-    """``workers`` > 1: the search's passes run on that many processes (``ask_pool``; same numbers).  ``hold``: stop
-    before the search and leave the problem there (``hold["problem"]``; what a worker of the pool builds)."""
+        progress: Path | None = None, limit_s: float | None = None, workers: int = 1, hold: dict | None = None,
+        given: dict | None = None) -> dict:
+    """``workers`` > 1: the people's walks of steps 2 and 4/6, the search's passes and steps 8-11's walks run on that
+    many processes (``ask_pool``; same numbers); the pool is opened first, so its workers start and load the model
+    while this process reads.  ``hold``: stop before the search and leave the problem there (``hold["problem"]``;
+    what a worker of the pool builds).  ``given`` (a worker of the pool): the model ("dm"), the group ("group") and
+    the starts ("starts": states, input notes, seconds) the entry already has; steps 0, 2 and 4/6 take them as they
+    are instead of loading and walking."""
+    pool = None
+    if workers > 1 and given is None:
+        pool = ask_pool.Pool(workers, (case_path, root, people, seed, ahead, audit_budget, cache, None, None, None))
+    try:
+        return _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progress, limit_s, workers, hold,
+                    given, pool)
+    finally:
+        if pool is not None:
+            pool.close()
+
+
+def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progress, limit_s, workers, hold, given,
+         pool) -> dict:
     steps = Steps(progress)
     res = {} if res is None else res
     res.update({"case": str(case_path), "model": str(root), "people": people, "seed": seed,
@@ -99,7 +117,7 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
 
     # 0. the model
     row = steps("0 读模型")
-    dm = disease.load(root)
+    dm = given["dm"] if given is not None else disease.load(root)
     m, c = dm.model, dm.model.compiled
     if c is None or m.problems:
         steps.stop(row, [str(p) for p in m.problems] or ["没有编译结果"])
@@ -141,8 +159,11 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
 
     # 2. the group walked to presentation
     row = steps("2 背景的团走到就诊")
-    g, found = ensemble.walk(root, ci.age_years, ci.reported(), people, seed, cache_dir=cache, model=m,
-                             treatments=entries)
+    if given is not None:   # a worker of the pool: the entry's own group
+        g, found = given["group"], []
+    else:
+        g, found = ensemble.walk(root, ci.age_years, ci.reported(), people, seed, cache_dir=cache, model=m,
+                                 treatments=entries, each=pool.group_people if pool is not None else None)
     if g is None:
         steps.stop(row, [str(p) for p in found])
         return finish()
@@ -191,7 +212,13 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
     ids = list(dm.diseases)
     reach = {did: hypotheses.lag_reach(dm.diseases[did], presented_at=0.0, age_years=ci.age_years) for did in ids}
     starts = ask_start.Starts(m, g, co, reported, plan, list(reach.values()) + [t0], t_end)
-    starts.walk_all()
+    if given is not None:   # a worker of the pool: the entry's own starts
+        starts.states, starts.input_notes, starts.seconds = given["starts"]
+    else:
+        starts.walk_all(each=pool.start_people if pool is not None else None)
+    if pool is not None:
+        pool.give(g, starts)
+        row["notes"].append(f"第 2 步和这一步共 {pool.people} 个人的前推分给 {workers} 个进程")
     hz_inputs = sorted({n for d in dm.diseases.values() for n in disease.Hazard(d, c.cells).input_names()})
     traj, offset = ask_start.pre_trajectory(starts, hz_inputs)
     row["notes"] += [f"起点 {t:.10g} h：" + "；".join(s.problems) for t, s in sorted(starts.states.items()) if s.problems]
@@ -235,14 +262,12 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
                             f" {label(key)} 之前；之前已建 {count[0] - 1} 次")
         steps.mark(f"搜索：第 {count[0]} 次建假设 {label(key)}")
         return built(key)
-    pool = None
-    if workers > 1:
+    if pool is not None:   # opened before step 0
         def check(where: str) -> None:
             spent = time.perf_counter() - steps.clock
             if limit_s is not None and spent > limit_s:
                 raise OverLimit(f"超过时限 {limit_s:g} 秒（已用 {spent:.1f} 秒）：停在搜索里，{where}")
-        pool = ask_pool.Pool(workers, (case_path, root, people, seed, ahead, audit_budget, cache, None, None, None),
-                             mark=steps.mark, check=check)
+        pool.mark, pool.check = steps.mark, check
         steps.mark(f"搜索：{workers} 个进程")
     else:
         problem.candidate = candidate
