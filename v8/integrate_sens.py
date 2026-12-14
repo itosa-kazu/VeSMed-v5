@@ -76,6 +76,18 @@ GROW = 5.0             # largest growth of h after a step
 SHRINK = 0.2           # largest cut of h after a rejected step
 FIRST = 0.01           # first step = FIRST x |y| / |f| in the error norm (Hairer's start heuristic)
 DIFF = 1e-6            # relative step of the central differences (d inflow/dp, d inflow/dt)
+# The linear solver of every W (numerical only; the tolerances are the same either way).  "lu": scipy's sparse
+# direct LU, one factorization per step shared by every stage and column.  Chosen 12-14 (v8-fast2) on the W of a
+# real case (504 cells, about 1200 nonzeros, 274 W): 1.4 ms per step against 21.5 ms for "gmres" (Jacobi-GMRES,
+# integrate.GMRES_*, bench_krylov); a dense LU of the same W took 363 ms.  "gmres" stays as the other choice.
+LINEAR = "lu"
+# The LU keeps its pivots on the diagonal (SuperLU's symmetric mode with a symmetric ordering, and a diagonal pivot
+# threshold of 0: another row is taken only where the diagonal is exactly 0).  Then a cell whose rate reads nothing
+# but itself is solved from its own row alone, as in the exact solution: a non-negative cell held at exactly 0 stays
+# exactly 0.  Partial pivoting (SuperLU's default, threshold 1) swapped in a coupled row there and left about -1e-21,
+# which a fractional power then read as nan: on the same real walk 3979 steps and 1973 rejected against 265 and 9
+# (GMRES keeps the zero too, as its Krylov vectors never fill that row).  Thresholds 0.01 / 0.1 still lost it.
+LU_OPTIONS = dict(permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
 
 
 @dataclass(frozen=True)
@@ -181,7 +193,7 @@ class Linear:
             return False
         if self.kind == "lu":
             try:
-                self.lu = splu(W)
+                self.lu = splu(W, **LU_OPTIONS)
             except RuntimeError:          # exactly singular
                 return False
         else:
@@ -663,7 +675,7 @@ class Walk:
 def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), onsets: tuple[Onset, ...] = (),
         S0: np.ndarray | None = None, dfdp: Callable | None = None, t_out=(),
-        rtol: float = RTOL, atol=ATOL, linear: str = "gmres", sens: bool = True, steps: bool = False) -> SensResult:
+        rtol: float = RTOL, atol=ATOL, linear: str = LINEAR, sens: bool = True, steps: bool = False) -> SensResult:
     """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
 
     At one time: changes first, then onsets by ``Onset.name``, then in the order given.  An output at a breakpoint
