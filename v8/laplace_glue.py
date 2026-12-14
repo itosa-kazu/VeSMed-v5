@@ -10,14 +10,16 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
   (f dz/dμ)² / (F (1 - F))).  A reading whose prediction cannot be computed makes logp -inf and is named in
   ``problems``.  A reading with ``resolution`` gets the information of the unrounded value.
 - ``Onsets`` is a ``laplace.Hypothesis``: one onset per (disease, label); the onset's actions are the disease's
-  on_onset, its local inputs (time since onset = 0 with slope 1, intensity = ξ) those the compiled system reads.
+  on_onset, its local inputs (time since onset = 0 with slope 1, intensity = ξ) those its system reads.  A disease
+  with fluxes joins the system at its onset (b6 第 13 条): each onset carries ``disease.compiled_for`` of the
+  instances with fluxes active once it has acted (instances at one time act by name), and ``integrate_sens`` swaps
+  to it there.  A disease with neural blocks is refused by name (b6 第 8 条: not compiled yet).
   The prior per onset: ln p(t | person) from ``disease.onset_log_density`` (its own derivative; the second by a
-  central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form).  A disease with
-  fluxes or neural blocks is refused by name: its fluxes join the system only at onset (``disease.compiled_for``),
-  and ``integrate_sens`` walks one system.
-- Background and treatment: ``laplace.walk(..., inputs0=treatment.after_presentation(c, sch, plan, t0),
-  changes=plan.changes(c, t0, t_end))`` on the case clock (presentation = 0 h); ``Findings`` takes the same
-  ``inputs_at(t)``.
+  central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form).
+- Background and treatment: ``laplace.walk(c, ..., inputs0=treatment.after_presentation(c_all, sch, plan, t0),
+  changes=plan.changes(c_all, t0, t_end))`` with ``c = hypothesis.c`` (the system before any onset) and
+  ``c_all = hypothesis.system_all()`` (every instance's fluxes in): inputs only a disease's fluxes read are held until
+  its onset.  Case clock (presentation = 0 h); ``Findings`` takes ``inputs_at(t)`` on ``c``.
 """
 from __future__ import annotations
 
@@ -124,7 +126,9 @@ def intensity_prior(d: D.Disease, xi: float) -> tuple[float, float, float]:
 
 
 class Onsets:
-    """``laplace.Hypothesis``: onsets of listed disease instances, each with its own time prior."""
+    """``laplace.Hypothesis``: onsets of listed disease instances, each with its own time prior.
+
+    ``c`` is the system before any onset (``disease.compiled_for(dm, ())``)."""
 
     def __init__(self, dm: D.DiseaseModel, c, instances: Sequence[tuple[str, str]],
                  time_priors: Sequence[Callable[[float], tuple[float, float, float]]]):
@@ -137,29 +141,51 @@ class Onsets:
             d = dm.diseases.get(did)
             if d is None:
                 self.problems.append(f"没有病 {did}")
-            elif d.fluxes or d.has_blocks:
-                self.problems.append(f"{did}（{d.place.text()}）：病有自己的通路或小网络，起病那一刻要换系统"
-                                     "（disease.compiled_for），integrate_sens 一条路只走一个系统，这一层接不上")
+            elif d.has_blocks:
+                self.problems.append(f"{did}（{d.place.text()}）：病写了 neural_blocks，这一批不编译（b6 第 8 条），不走")
             elif d.intensity.sd == 0:
                 self.problems.append(f"{did}：强度分布 sd = 0，没有密度")
+        self.problems += [f"实例名 {n} 用了两次；同一个病起两次要给两个 label" for n in sorted(set(self.names))
+                          if self.names.count(n) > 1]
+
+    def flowing(self) -> list[int]:
+        """Instances whose disease has fluxes (they change the system at their onset)."""
+        return [k for k, (did, _) in enumerate(self.instances) if self.dm.diseases[did].fluxes]
+
+    def system_all(self):
+        """Every instance's fluxes in: its inputs are every input any system of a walk reads."""
+        return D.compiled_for(self.dm, tuple(D.Onset(self.instances[k][0], 0.0, 0.0, self.names[k])
+                                             for k in self.flowing()))
 
     def onsets(self, events: np.ndarray) -> tuple[integrate_sens.Onset, ...]:
+        K = len(self.instances)
+        t = [float(events[2 * k]) for k in range(K)]
+        flowing = set(self.flowing())
+        order = sorted(range(K), key=lambda k: (t[k], self.names[k], k))
+        systems: dict[int, object] = {}
+        active: tuple[D.Onset, ...] = ()
+        for k in order:
+            if k in flowing:
+                active += (D.Onset(self.instances[k][0], t[k], float(events[2 * k + 1]), self.names[k]),)
+                systems[k] = D.compiled_for(self.dm, active)
         out = []
-        for k, (did, label) in enumerate(self.instances):
-            t, xi = float(events[2 * k]), float(events[2 * k + 1])
-            name = label or did
+        for k, (did, _) in enumerate(self.instances):
+            xi, name = float(events[2 * k + 1]), self.names[k]
+            reads = systems[k].inputs if k in systems else ()
             local = {D.local(D.LOCAL_TIME, name): (0.0, 1.0), D.local(D.LOCAL_INTENSITY, name): xi}
-            inputs = {n: v for n, v in local.items() if n in self.c.inputs}
+            inputs = {n: v for n, v in local.items() if n in reads}
             d_inputs = {n: (1.0, 0.0) for n in inputs if n.startswith(D.LOCAL_INTENSITY)}
-            out.append(integrate_sens.Onset(t, xi, self.dm.diseases[did].on_onset, inputs=inputs, d_inputs=d_inputs))
+            out.append(integrate_sens.Onset(t[k], xi, self.dm.diseases[did].on_onset, inputs=inputs, d_inputs=d_inputs,
+                                            name=name, system=systems.get(k)))
         return tuple(out)
 
     def log_prior(self, events: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
         K = len(self.instances)
         g, info, total = np.zeros(2 * K), np.zeros((2 * K, 2 * K)), 0.0
         for k, (did, _) in enumerate(self.instances):
-            lt, dt, it = self.time_priors[k](float(events[2 * k]))
-            lx, dx, ix = intensity_prior(self.dm.diseases[did], float(events[2 * k + 1]))
+            d, t = self.dm.diseases[did], float(events[2 * k])
+            lt, dt, it = self.time_priors[k](t)
+            lx, dx, ix = intensity_prior(d, float(events[2 * k + 1]))
             total += lt + lx
             g[2 * k], g[2 * k + 1] = dt, dx
             info[2 * k, 2 * k], info[2 * k + 1, 2 * k + 1] = it, ix
