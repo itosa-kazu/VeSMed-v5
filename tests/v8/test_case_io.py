@@ -1,0 +1,245 @@
+"""A structured result -> CaseInput (case_io): parsing, units, times, censored readings, negative findings, names
+that match nothing, and entries refused by name.  The inputs are a few hand-written entries; only reading and the
+shape check are tested, no case is scored."""
+from __future__ import annotations
+
+import copy
+import unittest
+
+from test_case_names import names
+from v8 import background, case_io, laplace_glue, likelihood, treatment
+
+N = names()
+
+
+def finding(oid="crea", time=None, value=1.2, unit="mg/dL", source="s", **more):
+    e = {"observation_id": oid, "time": {"day": 0} if time is None else time, "value": value, "unit": unit,
+         "source": source}
+    e.update(more)
+    return e
+
+
+def case(findings=(), bg=(), tx=(), unmatched=(), **top):
+    raw = {"t0_text": "来院時", "age_years": 64, "age_source": "64 歳", "findings": list(findings),
+           "background": list(bg), "treatments": list(tx), "unmatched": list(unmatched)}
+    raw.update(top)
+    return case_io.read(raw, N)
+
+
+def why(ci) -> list[str]:
+    return [f"{r.section}[{r.index}] {r.name}: " + "；".join(r.why) for r in ci.refused]
+
+
+class Parse(unittest.TestCase):
+    def test_a_clean_result(self):
+        ci = case([finding(), finding("culture", value=True, unit=None), finding("dipstick", value="trace", unit=None)],
+                  [{"name": "bg.sex_female", "present": False, "source": "男性"}],
+                  [{"treatment_id": "drug_a", "start": {"day": 0}, "stop": None, "dose": 40.0, "dose_unit": "mg",
+                    "source": "s"}],
+                  [{"what": "x", "text": "原文", "reason": "表里没有"}])
+        self.assertEqual(why(ci), [])
+        self.assertEqual((ci.age_years, ci.t0_text), (64.0, "来院時"))
+        self.assertEqual(ci.counts(), {"findings": 3, "background": 1, "treatments": 1, "refused_findings": 0,
+                                       "refused_background": 0, "refused_treatments": 0, "refused_other": 0,
+                                       "unmatched": 1})
+        readings = ci.readings(N.observations.entries)
+        self.assertEqual([(o.id, t, raw, u) for o, t, raw, u in readings],
+                         [("crea", 0.0, 1.2, "mg/dL"), ("culture", 0.0, True, None), ("dipstick", 0.0, "trace", None)])
+        f = laplace_glue.Findings(N.model.compiled, readings)          # what Likelihood is built from
+        self.assertEqual([r.kind for _, _, r in f.items], ["value", "yes", "level"])
+        self.assertEqual(background.check_reported(N.model.background, ci.reported()), [])
+        plan, found = treatment.read(N.model.treatments, ci.treatment_entries())
+        self.assertEqual(found, [])
+        self.assertEqual(plan.value("input.drug_a", 1.0), 1.0)
+
+    def test_unknown_top_field_and_section_not_a_list(self):
+        ci = case_io.read({"extra": 1, "findings": {"a": 1}}, N)
+        self.assertEqual(why(ci), ["top[None] extra: 认不出的字段（能写：t0_text, age_years, age_source, findings, "
+                                   "background, treatments, unmatched）", "top[None] findings: 要是一个列表"])
+
+
+class Units(unittest.TestCase):
+    def test_other_unit_kept_and_converted_by_the_checkup_module(self):
+        ci = case([finding(value=106.0, unit="umol/L", unit_text="µmol/L")])
+        f = ci.findings[0]
+        self.assertEqual((f.value, f.unit, f.unit_text), (106.0, "umol/L", "µmol/L"))      # not converted here
+        r = likelihood.reading(N.observations.entries["crea"], f.value, f.unit)
+        self.assertAlmostEqual(r.value, 106.0 * 0.01131)
+
+    def test_unknown_unit_refused_by_name(self):
+        ci = case([finding(unit="mmol/L")])
+        self.assertEqual(why(ci), ["findings[0] crea: 单位 'mmol/L' 认不得（crea 认 mg/dL / umol/L；程序不换别的单位）"])
+        self.assertEqual(ci.findings, [])
+
+    def test_unit_not_written_is_kept_as_none(self):
+        ci = case([finding(unit=None)])
+        self.assertEqual((why(ci), ci.findings[0].unit), ([], None))
+
+    def test_binary_with_a_unit_refused(self):
+        self.assertEqual(why(case([finding("culture", value=True, unit="mg")])),
+                         ["findings[0] culture: culture 是有无检查，不带单位，写的是 'mg'"])
+
+
+class Times(unittest.TestCase):
+    def test_day_is_24_hours_and_hour_as_written(self):
+        ci = case([finding(time={"day": 2, "text": "第 3 病日"}), finding(time={"hour": -6}), finding(time={"day": -1.5})])
+        self.assertEqual([(f.t_h, f.time_text) for f in ci.findings], [(48.0, "第 3 病日"), (-6.0, None), (-36.0, None)])
+
+    def test_unreadable_times_refused(self):
+        ci = case([finding(time={"day": 1, "hour": 3}), finding(time={}), finding(time={"day": "二"}),
+                   finding(time="day 2"), finding(time={"days": 2})])
+        self.assertEqual(len(ci.refused), 5)
+        self.assertIn("day 和 hour 要写且只写一个", ci.refused[0].why[0])
+        self.assertIn("day 和 hour 要写且只写一个", ci.refused[1].why[0])
+        self.assertIn("time.day 要一个有限的数", ci.refused[2].why[0])
+        self.assertIn("要写成 {\"day\": d} 或 {\"hour\": h}", ci.refused[3].why[0])
+        self.assertIn("认不出的字段 'days'", ci.refused[4].why[0])
+
+
+class Censored(unittest.TestCase):
+    def test_below_with_a_number_and_alone(self):
+        ci = case([finding(value="<0.3"), finding(value="<"), finding(value="> 5", unit="umol/L")])
+        self.assertEqual(why(ci), [])
+        o = N.observations.entries["crea"]
+        got = [likelihood.reading(o, f.value, f.unit) for f in ci.findings]
+        self.assertEqual([(r.kind, r.value) for r in got[:2]], [("below", 0.3), ("below", 0.1)])   # 0.1: the file's lower
+        self.assertEqual(got[2].kind, "above")
+        self.assertAlmostEqual(got[2].value, 5 * 0.01131)
+
+    def test_alone_without_a_detection_limit_and_other_signs_refused(self):
+        ci = case([finding("load", value="<", unit="%"), finding(value="≤0.3"), finding(value="<abc"),
+                   finding(value="1.2")])
+        self.assertEqual(len(ci.refused), 4)
+        self.assertIn("没写数，文件里也没有 detection_limit 的 lower", ci.refused[0].why[0])
+        self.assertIn("value 要一个数，或 \"<x\" / \">x\"", ci.refused[1].why[0])
+        self.assertIn("could not convert", ci.refused[2].why[0])
+        self.assertIn("value 要一个数", ci.refused[3].why[0])   # a number written as text is not a number
+
+
+class Negative(unittest.TestCase):
+    def test_false_is_a_negative_finding(self):
+        ci = case([finding("culture", value=False, unit=None)])
+        self.assertEqual(likelihood.reading(N.observations.entries["culture"], ci.findings[0].value).kind, "no")
+
+    def test_binary_and_ordinal_value_types(self):
+        ci = case([finding("culture", value=1, unit=None), finding("culture", value="有", unit=None),
+                   finding("dipstick", value="2+", unit=None)])
+        self.assertEqual(why(ci), [
+            "findings[0] culture: culture 是有无检查：value 要 true / false，写的是 1",
+            "findings[1] culture: culture 是有无检查：value 要 true / false，写的是 '有'",
+            'findings[2] dipstick: dipstick 是等级检查：value 要是 ["negative", "trace", "1+"] 之一，写的是 \'2+\''])
+
+
+class Unmatched(unittest.TestCase):
+    def test_kept_as_written(self):
+        u = [{"what": "痰グラム染色", "text": "Sputum Gram stain showed ...", "reason": "表里没有"},
+             {"what": "y", "text": "第二句"}]
+        ci = case(unmatched=u)
+        self.assertEqual(ci.unmatched, [u[0], {"what": "y", "text": "第二句", "reason": None}])
+
+    def test_without_text_refused(self):
+        ci = case(unmatched=[{"what": "y"}, "plain"])
+        self.assertEqual([(r.section, r.index) for r in ci.refused], [("unmatched", 0), ("unmatched", 1)])
+
+
+class RefusedByName(unittest.TestCase):
+    def test_every_reason_listed_and_the_entry_unchanged(self):
+        e = finding("cre", value="high", source="")
+        before = copy.deepcopy(e)
+        ci = case([e])
+        r = ci.refused[0]
+        self.assertEqual((r.section, r.index, r.name), ("findings", 0, "cre"))
+        self.assertEqual(r.why, ("检查表里没有 observation_id 'cre'", "没写出处（source：原文那一句）"))
+        self.assertEqual(r.entry, before)
+        self.assertIs(r.entry, e)
+
+    def test_unknown_field_and_no_value(self):
+        e = finding()
+        del e["value"]
+        e["note"] = 1
+        self.assertEqual(why(case([e])), ["findings[0] crea: 认不出的字段 'note'（能写：observation_id, time, value, "
+                                          "unit, unit_text, source）；没写 value"])
+
+
+class Background(unittest.TestCase):
+    def test_spans_in_the_fields_own_unit(self):
+        ci = case(bg=[{"name": "bg.ckd", "present": True, "duration_years": {"value": 10, "unit": "year"}, "source": "s"},
+                      {"name": "bg.preg", "present": True, "duration_h": {"value": 3, "unit": "week"}, "source": "s"},
+                      {"name": "bg.allergen", "present": True,
+                       "hours_before_presentation": {"value": 2, "unit": "day"}, "source": "s"}])
+        self.assertEqual(why(ci), [])
+        self.assertEqual(ci.reported(), {"bg.ckd": {"present": True, "duration_years": 10.0},
+                                         "bg.preg": {"present": True, "duration_h": 504.0},
+                                         "bg.allergen": {"present": True, "hours_before_presentation": 48.0}})
+        self.assertEqual([b.span_text for b in ci.background], ["10 year", "3 week", "2 day"])
+
+    def test_segments_passed_as_written(self):
+        seg = [{"start_age_years": 20, "end_age_years": None, "intensity": 1.0}]
+        ci = case(bg=[{"name": "bg.smoke", "present": True, "segments": seg, "source": "s"}])
+        self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "segments": seg}})
+
+    def test_refused_by_name(self):
+        ci = case(bg=[{"name": "bg.ckd", "present": False, "duration_years": {"value": 1, "unit": "year"}, "source": "s"},
+                      {"name": "bg.old_mi", "present": True, "years_ago": {"value": 6, "unit": "month"}, "source": "s"},
+                      {"name": "bg.preg", "present": True, "severity": 1.0, "source": "s"},
+                      {"name": "bg.nothing", "present": True, "source": "s"},
+                      {"name": "bg.sex_female", "present": "no", "source": "s"},
+                      {"name": "bg.smoke", "present": True, "segments": [{"start_age_years": 20}], "source": "s"}])
+        self.assertEqual(ci.background, [])
+        self.assertEqual(why(ci), [
+            "background[0] bg.ckd: 写了没有（present: false），又给了它的数",
+            "background[1] bg.old_mi: years_ago.unit 要是 hour / day / week / year 之一，写的是 'month'（别的单位约定没写换算）",
+            "background[2] bg.preg: 认不出的字段 'severity'（能写：name, present, source, duration_h）",
+            "background[3] bg.nothing: 背景表里没有 name 'bg.nothing'",
+            "background[4] bg.sex_female: present 要 true / false，写的是 'no'",
+            "background[5] bg.smoke: bg.smoke.segments[0]: 每段要写 start_age_years、end_age_years（至今写 null）、intensity 三个数"])
+
+    def test_written_twice_both_refused(self):
+        ci = case(bg=[{"name": "bg.sex_female", "present": True, "source": "a"},
+                      {"name": "bg.sex_female", "present": False, "source": "b"}])
+        self.assertEqual([r.index for r in ci.refused], [0, 1])
+        self.assertIn("写了 2 遍", ci.refused[0].why[0])
+
+
+class Treatments(unittest.TestCase):
+    def test_times_dose_and_pulse_note(self):
+        ci = case(tx=[{"treatment_id": "drug_a", "start": {"day": -1}, "stop": {"hour": 12}, "dose": 60.0,
+                       "dose_unit": "mg", "route": "po", "dose_text": "60 mg", "source": "s"},
+                      {"treatment_id": "proc_b", "start": {"hour": 6}, "stop": {"hour": 9}, "source": "s"}])
+        self.assertEqual(why(ci), [])
+        self.assertEqual(ci.treatment_entries(), [
+            {"treatment_id": "drug_a", "start_h": -24.0, "stop_h": 12.0, "dose": 60.0, "dose_unit": "mg", "route": "po"},
+            {"treatment_id": "proc_b", "start_h": 6.0, "stop_h": 9.0}])
+        self.assertEqual(len(ci.notes), 1)
+        self.assertIn("pulse_and_hold 的开窗是 [start_h, start_h + pulse_duration_h] = [6, 8] h", ci.notes[0])
+
+    def test_refused_by_name(self):
+        ci = case(tx=[{"treatment_id": "drug_a", "start": {"day": 0}, "stop": None, "dose": 0.04, "dose_unit": "g",
+                       "source": "s"},
+                      {"treatment_id": "drug_a", "start": {"day": 0}, "source": "s"},
+                      {"treatment_id": "drug_z", "start": {"day": 0}, "stop": None, "source": "s"},
+                      {"treatment_id": "proc_c", "start": {"day": 0}, "stop": None, "dose": 1.0, "source": "s"}])
+        self.assertEqual(ci.treatments, [])
+        self.assertEqual(len(ci.refused), 4)
+        self.assertIn("给的剂量单位是 'g'，drug_a 的 dose_unit 是 'mg'", ci.refused[0].why[0])
+        self.assertIn("没写 stop", ci.refused[1].why[0])
+        self.assertIn("没有这种治疗 'drug_z'", ci.refused[2].why[0])
+        self.assertIn("proc_c 没有剂量概念", ci.refused[3].why[0])
+
+    def test_two_overlapping_spans_both_refused(self):
+        ci = case(tx=[{"treatment_id": "drug_a", "start": {"day": 0}, "stop": {"day": 2}, "source": "a"},
+                      {"treatment_id": "drug_a", "start": {"day": 1}, "stop": None, "source": "b"},
+                      {"treatment_id": "proc_c", "start": {"day": 0}, "stop": None, "source": "c"}])
+        self.assertEqual([t.entry["treatment_id"] for t in ci.treatments], ["proc_c"])
+        self.assertEqual(sorted(r.index for r in ci.refused), [0, 1])
+        self.assertIn("同一种治疗两段重叠（24 h 起）", ci.refused[0].why[0])
+
+
+class Age(unittest.TestCase):
+    def test_age_not_a_number_refused_and_null_kept(self):
+        self.assertEqual(why(case(age_years="64")), ["top[None] age_years: 要一个有限的数或 null，写的是 '64'"])
+        self.assertIsNone(case(age_years=None).age_years)
+
+
+if __name__ == "__main__":
+    unittest.main()
