@@ -54,6 +54,17 @@ class ClosedForm(unittest.TestCase):
             for k, t in enumerate((3.0, 10.0)):
                 np.testing.assert_allclose(r.y[k], expm(a * t) @ x0, rtol=1e-7, atol=1e-9)
 
+    def test_both_solvers_and_jacobians_are_choices(self):
+        _, m = linear_system()
+        c = compiled(m)
+        self.assertIsInstance(integrate.Run(c, integrate.RTOL, integrate.ATOL, jacobian="analytic").jac,
+                              integrate.AnalyticJacobian)
+        self.assertIsInstance(integrate.Run(c, integrate.RTOL, integrate.ATOL).jac, integrate.GroupedDifference)
+        y, present = start(c, {f"d.s{i}": float(i + 1) for i in range(4)})
+        r = integrate.run(c, y, present, 0.0, 10.0, solver="gmres", jacobian="analytic")
+        self.assertGreater(r.stats["linear_solves"], 0)                      # counted only on the GMRES path
+        self.assertEqual(integrate.run(c, y, present, 0.0, 10.0).stats["linear_solves"], 0)
+
     def test_first_order_clearance_half_life(self):
         k = 0.35
         c = compiled(Model().cell("d.x", mean=8.0).cell("d.p", scale="log", category="concentration", mean=1.0)

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import absent, domain_warn
+from . import absent, domain_warn, integrate
 from .flux_compile import Loaded, load
 from .population import draw
 from .probes import Probe, Walked, drift, read_probes, walk
@@ -206,7 +206,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--input", action="append", default=[], help="NAME=VALUE，通路读的外给输入")
     ap.add_argument("--probes", default=None, help="probes 目录（不给就看 <model>/probes）")
+    ap.add_argument("--solver", choices=("gmres", "lu"), default=integrate.SOLVER)
+    ap.add_argument("--jacobian", choices=("analytic", "difference"), default=integrate.JACOBIAN)
     args = ap.parse_args(argv)
+    how = {"solver": args.solver, "jacobian": args.jacobian}
     loaded = load(Path(args.model))
     tag = args.tag or Path(args.model).name
     parts = [check_report(loaded, tag)]
@@ -217,14 +220,15 @@ def main(argv: list[str]) -> int:
     elif loaded.compiled is not None:
         starts = person_starts(loaded, args.people, args.seed)
         if args.days is not None:
-            walks = [(label, drift(loaded.compiled, y0, p0, inputs, args.days)) for label, y0, p0, _ in starts]
+            walks = [(label, drift(loaded.compiled, y0, p0, inputs, args.days, **how)) for label, y0, p0, _ in starts]
             parts.append(drift_report(loaded, walks, args.days, inputs, args.seed, tag))
         if probes_dir.is_dir():
             probes, problems = read_probes(probes_dir, loaded.compiled)
             parts.append(f"推力曲线表（{tag}）\n\n" + (render(problems) if problems else ""))
             label, y0, p0, _ = starts[0]
             for probe in probes:
-                parts.append(probe_report(loaded, probe, walk(loaded.compiled, y0, p0, inputs, probe), label, inputs))
+                parts.append(probe_report(loaded, probe, walk(loaded.compiled, y0, p0, inputs, probe, **how), label,
+                                          inputs))
     Path(args.out).write_bytes("\n".join(parts).encode("utf-8"))
     print(f"{args.out}: {sum(not is_background(p.file) for p in loaded.problems)} 条")
     return 0

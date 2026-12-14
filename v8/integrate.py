@@ -1,9 +1,12 @@
 """Walk the compiled model forward: scipy's implicit variable-order BDF, piece by piece (DESIGN §3, §4).
 
-- The Jacobian is a grouped finite difference (``fdjac``) over the sparsity
-  pattern the compiler derives from the fluxes (analytic: a later batch).
-  Its linear systems are solved by sparse LU (scipy's own) or, with
-  ``solver="gmres"``, by GMRES with a diagonal preconditioner.
+- The Jacobian is the closed-form one (``jacobian="analytic"``, ``jacobian.py``)
+  or a grouped finite difference over the compiler's sparsity pattern
+  (``"difference"``, ``fdjac``).  Linear systems are solved by GMRES with a
+  diagonal preconditioner (``solver="gmres"``) or by scipy's sparse LU
+  (``"lu"``).  Group walks, probes, drift and the report commands default to
+  ``SOLVER`` / ``JACOBIAN`` (analytic + GMRES, the pair measured on the real
+  model); ``run`` itself keeps LU + difference as its own default.
 - Breakpoints: at every ``Change`` the solver is restarted (new input values,
   seeded cells); no step crosses a change.
 - After every accepted step the state is checked (``guard``).  A violation
@@ -45,6 +48,8 @@ GMRES_RTOL = 1e-10     # GMRES residual relative to the right-hand side (bench_k
 GMRES_RESTART = 60     # Krylov basis size before restart (bench_krylov)
 GMRES_MAXITER = 20     # restarts per linear solve (bench_krylov); a miss is counted, Newton then decides
 FASTEST = 3            # how many fastest-changing cells a solver-failure report lists (printing only)
+SOLVER = "gmres"       # default of group walks, probes and reports ("lu" stays as a choice)
+JACOBIAN = "analytic"  # the same, for the Jacobian ("difference" stays as a choice)
 
 
 @dataclass(frozen=True)
@@ -111,15 +116,16 @@ class Solver(BDF):
 
 
 class Run:
-    def __init__(self, c: Compiled, rtol: float, atol, solver: str, jacobian: str = "difference"):
+    def __init__(self, c: Compiled, rtol: float, atol, solver: str = "lu", jacobian: str = "difference"):
         if solver not in ("lu", "gmres"):
             raise ValueError(f"solver must be 'lu' or 'gmres', not {solver!r}")
         self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
         self.rhs = Rhs(c)
-        self.jac = GroupedDifference(c, self.rhs)
-        if jacobian == "analytic":   # batch 3: closed-form Jacobian (jacobian.py); the default stays the difference
+        if jacobian == "analytic":   # closed-form Jacobian (jacobian.py)
             self.jac = AnalyticJacobian(c, self.rhs)
-        elif jacobian != "difference":
+        elif jacobian == "difference":
+            self.jac = GroupedDifference(c, self.rhs)
+        else:
             raise ValueError(f"jacobian must be 'difference' or 'analytic', not {jacobian!r}")
         self.stats = {"steps": 0, "rejected": 0, "solver_starts": 0, "nfev": 0, "njev": 0, "nlu": 0,
                       "linear_solves": 0, "gmres_not_converged": 0, "nonfinite_newton_matrix": 0,

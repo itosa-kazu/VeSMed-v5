@@ -245,7 +245,11 @@ def derived_values(c: Compiled, t: np.ndarray, y: np.ndarray, present: np.ndarra
 
 def walk(c: Compiled, y0: np.ndarray, present0: np.ndarray, inputs0: Mapping, probe: Probe,
          **solver) -> Walked:
-    """Walk ``probe.duration_h`` hours from time 0 with its push; outputs at ``probe.times_h``."""
+    """Walk ``probe.duration_h`` hours from time 0 with its push; outputs at ``probe.times_h``.
+
+    ``solver`` goes to ``integrate.run``; solver and Jacobian default to ``integrate.SOLVER`` / ``JACOBIAN``.
+    """
+    solver = {"solver": integrate.SOLVER, "jacobian": integrate.JACOBIAN, **solver}
     push, times = probe.push, list(probe.times_h)
     changes: tuple[Change, ...] = ()
     if push is not None and push.op == "seed_log":

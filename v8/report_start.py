@@ -45,7 +45,8 @@ def first_checks(w: Walker, people, k: int) -> list[Problem]:
         found = background.apply_jump(w.c, y, present, jump)
         if found:
             return found
-    r = integrate.run(w.c, y, present, 0.0, 0.0, inputs0=sch.inputs_at(w.c, 0.0), changes=sch.changes(w.c, 0.0, 0.0))
+    r = integrate.run(w.c, y, present, 0.0, 0.0, inputs0=sch.inputs_at(w.c, 0.0), changes=sch.changes(w.c, 0.0, 0.0),
+                      solver=w.solver, jacobian=w.jacobian)
     return r.stopped
 
 
@@ -64,7 +65,7 @@ def shown(key: tuple[str, int, str, str]) -> str:
 
 def check(m: Model, age: float, n: int, seed: int) -> dict[int, list[Problem]]:
     ref = float(sorted({a for a, _ in m.loaded.schema.reference_ages})[0])
-    w = Walker(m, ref, age, {}, n, seed, "lu", integrate.RTOL)
+    w = Walker(m, ref, age, {}, n, seed)
     people = draw_people(m.loaded.schema, n, seed)
     return {k: found for k in range(n) if (found := first_checks(w, people, k))}
 

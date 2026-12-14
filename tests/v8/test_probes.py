@@ -119,7 +119,8 @@ class Walking(unittest.TestCase):
     def test_seed_log_is_the_seeding_change(self):
         w = walk(self.c, self.y0, self.p0, {"bg.dose": 0.5}, self.probes["seed_b"], **TIGHT)
         r = integrate.run(self.c, self.y0, self.p0, 0.0, 10.0, inputs0={"bg.dose": 0.5},
-                          changes=(Change(1.0, seeds={"a.b": 1.0}),), t_out=[0.0, 2.0, 10.0], **TIGHT)
+                          changes=(Change(1.0, seeds={"a.b": 1.0}),), t_out=[0.0, 2.0, 10.0],
+                          solver=integrate.SOLVER, jacobian=integrate.JACOBIAN, **TIGHT)   # the probes' default
         np.testing.assert_array_equal(w.y, r.y)
         b = self.c.cells.index("a.b")
         self.assertEqual(w.present[:, b].tolist(), [False, True, True])
@@ -183,6 +184,31 @@ class Report(unittest.TestCase):
         seed_section = text.split("## seed_b")[1].split("## add_x")[0]
         self.assertNotIn("a.x |", seed_section)                       # show: only a.s and d.v
         self.assertIn("到 4 h 回到起点值", text)
+
+
+class Defaults(unittest.TestCase):
+    def test_walks_default_to_the_analytic_jacobian_with_gmres(self):
+        # batch 23n: group walks, probes, drift and reports use analytic + GMRES unless told otherwise.
+        from unittest import mock
+        from v8 import ensemble, probes
+        c = Model().cell("d.x", mean=1.0).mech(
+            "  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 1.0}\n", ["d.x"]).load().compiled
+        y0, p0, _ = absent.initial_state(c, {"d.x": 1.0})
+        seen = []
+        real = integrate.run
+
+        def spy(*a, **k):
+            seen.append((k["solver"], k["jacobian"]))
+            return real(*a, **k)
+        with mock.patch.object(probes.integrate, "run", spy):
+            probes.drift(c, y0, p0, {}, 1.0)
+            probes.drift(c, y0, p0, {}, 1.0, solver="lu", jacobian="difference")
+        self.assertEqual(seen, [("gmres", "analytic"), ("lu", "difference")])
+        w = ensemble.Walker(mock.Mock(compiled=c), 20.0, 75.0, {}, 1, 0)
+        self.assertEqual((w.solver, w.jacobian), ("gmres", "analytic"))
+        key = lambda j: ensemble.group_key({"model_combined": "m", "code_combined": "c"}, 75.0, {}, 1, 0,  # noqa: E731
+                                           integrate.RTOL, "gmres", j)
+        self.assertNotEqual(key("analytic"), key("difference"))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,8 @@
 without that background: per cell the median and the range (min to max) in the cell's own unit.
 
     python -m v8.report_background <model dir> --scenarios <file.json> --out <file.txt>
-        [--people 8] [--seed 0] [--cache <dir>] [--despite-problems]
+        [--people 8] [--seed 0] [--cache <dir>] [--despite-problems] [--solver gmres|lu]
+        [--jacobian analytic|difference]
 
 The scenarios file is a list of {"title", "source", "age_years", "with": {reported background},
 "without": {reported background}} (reported items as ``background.draw`` takes them); the program
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ensemble
+from . import ensemble, integrate
 from .background_schema import Model, load
 from .problems import render
 from .report_schema import table
@@ -55,7 +56,7 @@ def scenario_section(m: Model, root: Path, sc: dict, args) -> list[str]:
     groups = {}
     for side in ("with", "without"):
         g, found = ensemble.walk(root, float(sc["age_years"]), sc[side], args.people, args.seed,
-                                 cache_dir=args.cache, model=m)
+                                 cache_dir=args.cache, model=m, solver=args.solver, jacobian=args.jacobian)
         if g is None:
             return [f"## {sc['title']}", "", "走不了：", render(found)]
         groups[side] = g
@@ -88,6 +89,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--cache", type=Path, default=None)
     ap.add_argument("--despite-problems", action="store_true")
+    ap.add_argument("--solver", choices=("gmres", "lu"), default=integrate.SOLVER)
+    ap.add_argument("--jacobian", choices=("analytic", "difference"), default=integrate.JACOBIAN)
     args = ap.parse_args(argv)
     m = load(args.model_root)
     head = ["# 背景前推的一团（只证明代码走得通）", "", HEAD, ""]

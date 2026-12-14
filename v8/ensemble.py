@@ -37,7 +37,7 @@ from .population import draw as draw_people
 from .problems import Problem
 
 LOG_UNIT = 1.0   # the size a log-stored cell's tolerance scales with: an absolute error e in ln C is a relative error e in C
-CACHE_VERSION = 1   # bump when the cached layout changes (a file-format number, not a model number)
+CACHE_VERSION = 2   # bump when the cached layout changes (a file-format number, not a model number)
 
 
 @dataclass
@@ -71,16 +71,16 @@ class Group:
 
 
 def group_key(fingerprint: Mapping[str, str], age: float, reported: Mapping, n: int, seed: int, rtol: float,
-              solver: str) -> str:
+              solver: str, jacobian: str = integrate.JACOBIAN) -> str:
     text = json.dumps({"version": CACHE_VERSION, "model": fingerprint["model_combined"],
                        "code": fingerprint["code_combined"], "age": age, "reported": reported, "n": n, "seed": seed,
-                       "rtol": rtol, "solver": solver}, sort_keys=True, ensure_ascii=False)
+                       "rtol": rtol, "solver": solver, "jacobian": jacobian}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]], n: int, seed: int,
-         cache_dir: Path | None = None, solver: str = "lu", rtol: float = integrate.RTOL,
-         model: Model | None = None) -> tuple[Group | None, list[Problem]]:
+         cache_dir: Path | None = None, solver: str = integrate.SOLVER, rtol: float = integrate.RTOL,
+         model: Model | None = None, jacobian: str = integrate.JACOBIAN) -> tuple[Group | None, list[Problem]]:
     """The group for one presentation age and one reported background; (None, problems) when it cannot start."""
     model = model or load(Path(root))
     if model.compiled is None:
@@ -88,11 +88,11 @@ def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]]
     ages = sorted({a for a, _ in model.loaded.schema.reference_ages})
     if len(ages) != 1:
         return None, [Problem("(模型)", None, "", f"reference_age_years 要恰好一个值，读到 {ages}")]
-    key = group_key(manifest.build(Path(root)), age_years, reported, n, seed, rtol, solver)
+    key = group_key(manifest.build(Path(root)), age_years, reported, n, seed, rtol, solver, jacobian)
     if cache_dir is not None and (Path(cache_dir) / f"{key}.npz").exists():
         return read_cache(Path(cache_dir), key), []
     clock = time.perf_counter()
-    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol).run(key)
+    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol, jacobian).run(key)
     g.seconds = time.perf_counter() - clock
     if cache_dir is not None:
         write_cache(Path(cache_dir), g)
@@ -100,11 +100,11 @@ def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]]
 
 
 class Walker:
-    def __init__(self, model: Model, ref: float, age: float, reported: Mapping, n: int, seed: int, solver: str,
-                 rtol: float):
+    def __init__(self, model: Model, ref: float, age: float, reported: Mapping, n: int, seed: int,
+                 solver: str = integrate.SOLVER, rtol: float = integrate.RTOL, jacobian: str = integrate.JACOBIAN):
         self.m, self.c, self.bg = model, model.compiled, model.background
         self.ref, self.age, self.reported, self.n, self.seed = ref, age, reported, n, seed
-        self.solver, self.rtol = solver, rtol
+        self.solver, self.rtol, self.jacobian = solver, rtol, jacobian
         self.stats: dict[str, int] = {}
 
     def run(self, key: str) -> Group:
@@ -155,7 +155,8 @@ class Walker:
         for t_j in sorted({j.t for j in sch.jumps} | {sch.t_end}):
             if t_j > t:
                 r = integrate.run(self.c, y, present, t, t_j, inputs0=sch.inputs_at(self.c, t),
-                                  changes=sch.changes(self.c, t, t_j), rtol=self.rtol, atol=atol, solver=self.solver)
+                                  changes=sch.changes(self.c, t, t_j), rtol=self.rtol, atol=atol, solver=self.solver,
+                                  jacobian=self.jacobian)
                 for name, v in r.stats.items():
                     self.stats[name] = self.stats.get(name, 0) + v
                 if r.stopped:
