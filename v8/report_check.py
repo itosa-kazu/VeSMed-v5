@@ -47,7 +47,8 @@ def check_report(m: Model, tag: str) -> str:
            "每条一行：文件:行号: 位置: 哪里不对，按文件、行号排。", "",
            "这一次核了：格、人群起点、通路（fluxes，含背景文件里的）、代数量（derived）、小网络（neural_blocks）、"
            "背景输入与先验（background_inputs）、baseline_shifts、events、variables_written；"
-           "treatments/、observations/ 的文件只认了顶层段。没核的段见「这一批没核的段」。", ""]
+           "treatments/ 的文件（treatments 段、fluxes、variables_written；每种治疗的细表见治疗读核 report_treatment）；"
+           "observations/ 的文件只认了顶层段。没核的段见「这一批没核的段」。", ""]
     out.append(render(m.problems).rstrip("\n") if m.problems else "没有问题。")
     if m.warnings:
         out += ["", "告警（不算错，单列；约定 6.4 第 5 条）：", ""] + [render(m.warnings).rstrip("\n")]
@@ -135,8 +136,8 @@ def names_report(m: Model, tag: str) -> str:
 def unchecked_report(m: Model, tag: str) -> str:
     tree, fs = m.loaded.tree, m.loaded.fluxes
     out = [f"这一批没核的段（{tag}）", "",
-           "下面这些段属于后面几批（检查 observations、治疗 treatments 和它们文件里的 variables_written、fluxes，"
-           "病，以及 probes），这一次没有核它们的内容，也没有编译；不是说它们有错。", ""]
+           "下面这些段属于后面几批（检查 observations，病，以及 probes），这一次没有核它们的内容，也没有编译；"
+           "不是说它们有错。", ""]
     rows = []
     for line in m.not_checked:
         head, sep, tail = line.partition(": ")

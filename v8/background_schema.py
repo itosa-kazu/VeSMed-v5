@@ -496,15 +496,18 @@ class Model:
     problems: list[Problem]
     warnings: list[Problem]
     not_checked: list[str]
+    treatments: object = None              # batch 5: treatment_schema.TreatmentSchema (约定 8)
 
 
 def load(root: Path, parser: str = "auto") -> Model:
-    """Read, check (cells, population, fluxes, background) and compile a model directory."""
+    """Read, check (cells, population, fluxes, background, treatments) and compile a model directory."""
+    from .treatment_schema import check_treatments   # it reads distributions with this module's reader
     loaded = load_fluxes(Path(root), parser=parser)
     bg = check_background(loaded.tree, loaded.schema, loaded.fluxes)
-    problems = loaded.problems + bg.problems
+    tx = check_treatments(loaded.tree, loaded.schema, loaded.fluxes)
+    problems = loaded.problems + bg.problems + tx.problems
     return Model(loaded, bg, loaded.compiled if not problems else None, problems, bg.warnings,
-                 drop_keys(loaded.not_checked, BACKGROUND_KEYS))
+                 drop_keys(loaded.not_checked, BACKGROUND_KEYS), tx)
 
 
 def drop_keys(lines: list[str], keys: tuple[str, ...]) -> list[str]:

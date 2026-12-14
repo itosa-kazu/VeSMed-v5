@@ -13,9 +13,11 @@ the cells -- the read-only clock ``bg.age_years`` (§6.2.1), a background input
 sections that define them are checked by later batches.  A flux that reads a
 derived quantity (§4) is checked here and compiled with the derived quantities
 (``flux_compile``).  Disease files (``disease_id``, §7) are checked as a whole by a
-later batch; so are the files under ``treatments/`` (§8) and ``observations/`` (§9):
-here only their top-level sections are recognised (an unknown one is reported),
-and the sections are listed as not checked.
+later batch; so are the files under ``observations/`` (§9): here only their
+top-level sections are recognised (an unknown one is reported), and the sections
+are listed as not checked.  Files under ``treatments/`` (§8): their four top-level
+sections are recognised, their ``variables_written`` and ``fluxes`` checked here
+like a mechanism file's; ``treatments`` itself is read by ``treatment_schema``.
 """
 from __future__ import annotations
 
@@ -50,9 +52,10 @@ TAU_FIELDS = ("base", "gates")
 FILE_KEYS = ("module_id", "variables_written", "fluxes")
 # 约定 0.1 directories whose sections later batches check; 8 and 9 list what such a file declares.
 LATER_DIRS = {
-    "treatments": ("module_id", "treatments", "variables_written", "fluxes"),   # 约定 8 说明
     "observations": ("module_id", "observations"),                             # 约定 9 (module_id: 1 注)
 }
+TREATMENT_DIR = "treatments"                                                    # 约定 0.1
+TREATMENT_KEYS = ("module_id", "treatments", "variables_written", "fluxes")      # 约定 8 说明
 # 约定 6.3: the background blocks besides fluxes that write cells (checked by background_schema).
 WRITING_BLOCKS = (("baseline_shifts", None, "target"), ("events", "actions", "var"))
 ALL_PARAMS = tuple(sorted({p for spec in curves.CURVES.values() for p, _ in spec.params}))
@@ -595,6 +598,10 @@ def check_fluxes(tree: Tree, s: Schema, inputs: dict[str, Place] | None = None) 
         if later_dir is not None:
             later_file(fs, display, doc, later_dir)
             continue
+        if f"/{TREATMENT_DIR}/" in f"/{display}":   # 约定 8: fluxes and variables_written as any file's
+            unknown_top(fs, display, doc, TREATMENT_DIR, TREATMENT_KEYS, "8")
+            check_file(s, fs, display, doc)
+            continue
         if any(k in doc for k in ("fluxes", "variables_written", "neural_blocks")
                + tuple(b for b, _, _ in WRITING_BLOCKS)):
             check_file(s, fs, display, doc)
@@ -618,12 +625,16 @@ def later_dir_of(display: str) -> str | None:
 def later_file(fs: FluxSchema, display: str, doc: YMap, dir_name: str) -> None:
     """A treatments / observations file: its top-level sections recognised (约定 8, 9), none checked or compiled."""
     known = LATER_DIRS[dir_name]
+    unknown_top(fs, display, doc, dir_name, known, "9")
+    kept = [str(k) for k in doc if k in known and k != "module_id"]
+    if kept:
+        fs.not_checked.append(f"{display}: {', '.join(kept)}")
+
+
+def unknown_top(fs: FluxSchema, display: str, doc: YMap, dir_name: str, known: tuple[str, ...], rule: str) -> None:
     for key in doc:
         if key not in known:
             hint = closest(str(key), list(known))
             fs.problems.append(Problem(display, doc.key_lines[key], str(key),
-                                       f"{dir_name}/ 的文件里认不出的顶层段 {key!r}（约定 {'8' if dir_name == 'treatments' else '9'}："
+                                       f"{dir_name}/ 的文件里认不出的顶层段 {key!r}（约定 {rule}："
                                        f"这类文件只写 {'、'.join(known)}）" + (f"（最像：{hint}）" if hint else "")))
-    kept = [str(k) for k in doc if k in known and k != "module_id"]
-    if kept:
-        fs.not_checked.append(f"{display}: {', '.join(kept)}")
