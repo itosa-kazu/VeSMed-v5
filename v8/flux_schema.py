@@ -53,6 +53,11 @@ LATER_DIRS = {
     "treatments": ("module_id", "treatments", "variables_written", "fluxes"),   # 约定 8 说明
     "observations": ("module_id", "observations"),                             # 约定 9 (module_id: 1 注)
 }
+# 约定 0.1 / 7: a disease file sits in diseases/ and is keyed by disease_id; its sections (7, 7.2, 7.3; 0.2
+# name_ja / name_en; 1 注 module_id; 2.4 variables_written) are checked by ``disease``; here only recognised.
+DISEASE_DIR = "diseases"
+DISEASE_KEYS = ("disease_id", "name_ja", "name_en", "module_id", "propensity", "onset_lag_h", "intensity",
+                "on_onset", "fluxes", "neural_blocks", "variables_written", "is_unlisted_catchall")
 # 约定 6.3: the background blocks besides fluxes that write cells (checked by background_schema).
 WRITING_BLOCKS = (("baseline_shifts", None, "target"), ("events", "actions", "var"))
 ALL_PARAMS = tuple(sorted({p for spec in curves.CURVES.values() for p, _ in spec.params}))
@@ -586,8 +591,8 @@ def check_fluxes(tree: Tree, s: Schema, inputs: dict[str, Place] | None = None) 
         doc = tree.docs[display]
         if not isinstance(doc, YMap):
             continue
-        if is_disease_file(doc):
-            fs.not_checked.append(f"{display}: {', '.join(str(k) for k in doc)}")
+        if is_disease_file(doc) or f"/{DISEASE_DIR}/" in f"/{display}":
+            disease_top(fs, display, doc)
             continue
         if "/patient_schema/" in f"/{display}":   # batch 1 reports any key there that is not a cell or population
             continue
@@ -627,3 +632,18 @@ def later_file(fs: FluxSchema, display: str, doc: YMap, dir_name: str) -> None:
     kept = [str(k) for k in doc if k in known and k != "module_id"]
     if kept:
         fs.not_checked.append(f"{display}: {', '.join(kept)}")
+
+
+def disease_top(fs: FluxSchema, display: str, doc: YMap) -> None:
+    """A disease file: its top-level sections recognised (约定 0.1, 7); their content is checked by ``disease``."""
+    if f"/{DISEASE_DIR}/" not in f"/{display}":
+        fs.problems.append(Problem(display, doc.key_lines["disease_id"], "disease_id",
+                                   f"写了 disease_id 的文件要放在 {DISEASE_DIR}/ 里（约定 0.1）"))
+    elif "disease_id" not in doc:
+        fs.problems.append(Problem(display, None, "", f"{DISEASE_DIR}/ 里的文件缺 disease_id（约定 7：一病一文件）"))
+    for key in doc:
+        if key not in DISEASE_KEYS:
+            hint = closest(str(key), list(DISEASE_KEYS))
+            fs.problems.append(Problem(display, doc.key_lines[key], str(key),
+                                       f"病文件里认不出的顶层段 {key!r}（约定 7）" + (f"（最像：{hint}）" if hint else "")))
+    fs.not_checked.append(f"{display}: {', '.join(str(k) for k in doc)}")

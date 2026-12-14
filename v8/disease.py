@@ -1,0 +1,373 @@
+"""Diseases (写法约定 t5c §7): read and check ``diseases/``.
+
+Reading (甲).  One file, one disease (7).  Sections, as 7 / 7.1–7.3 / 0.2 / 2.4 write them:
+``disease_id``, ``name_ja``, ``name_en`` (0.2: both labels required), ``propensity``
+({form: log_hazard_per_year, intercept, terms}), ``onset_lag_h`` ({distribution:
+lognormal, median_h, log_sd}), ``intensity`` ({distribution: normal | student_t, mean,
+sd, df for student_t}), ``on_onset`` (the five ops of 7.2, checked by the same reader
+as the background ``events``), ``fluxes`` (section 2 grammar; they may read the two
+local names ``disease.time_since_onset_h`` and ``disease.intensity``),
+``variables_written`` (2.4: required once the file has ``fluxes`` / ``neural_blocks``;
+compared with what the fluxes and ``on_onset`` write), ``is_unlisted_catchall`` (7.3),
+``module_id`` (1 注: documentation only).  ``neural_blocks`` are recognised and listed
+as not checked; a disease that has them is not walked in this batch.  A propensity
+term is {var, kernel (+ the curve's parameters), weight, gates (optional)} and reads
+only the patient's weights (7.1 comment): a cell; a ``bg.*`` name is the 6.4.5
+warning (``background_schema.disease_reads``) and is then read like any input.
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import re
+import sys
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any, Mapping
+
+import numpy as np
+from scipy import stats
+
+from . import background, curves, integrate
+from .background_schema import Action, BackgroundSchema, BgReader, Model, load as load_model
+from .flux_compile import HOURS_PER_YEAR, Compiled, compile_all, compile_fluxes
+from .flux_schema import (CLOCK, DISEASE_DIR, DISEASE_KEYS, Factor, Flux, FluxSchema, Part, boundary_problems,
+                          compare_written, is_disease_file, read_written_list)
+from .jacobian import AnalyticJacobian, curve_slope
+from .names import Place, closest
+from .problems import Problem, render
+from .rhs import Rhs
+from .schema import describe
+from .yaml_load import YMap, YSeq, where_join
+
+LOCAL_TIME = "disease.time_since_onset_h"     # 7.2: hours since this instance's onset
+LOCAL_INTENSITY = "disease.intensity"         # 7.2: this instance's ξ
+LOCALS = (LOCAL_TIME, LOCAL_INTENSITY)
+REQUIRED = ("disease_id", "name_ja", "name_en", "propensity", "onset_lag_h", "intensity")
+PROPENSITY_FIELDS = ("form", "intercept", "terms")
+FORMS = ("log_hazard_per_year",)                                       # 7.1
+TERM_FIELDS = ("var", "kernel", "weight", "gates")                     # 7 example + 「可用 2.3 全部曲线与门」
+LAGS = {"lognormal": ("median_h", "log_sd")}                           # 7.1
+INTENSITIES = {"normal": ("mean", "sd"), "student_t": ("mean", "sd", "df")}   # 7
+CATCHALL_FILE = "_unlisted_disease.yaml"                               # 7.3
+NAME = re.compile(r"^[a-z0-9_]+(?:\.[a-z0-9_]+)*$")                    # 0.2
+
+
+# ------------------------------------------------------------------ objects ---
+
+@dataclass(frozen=True)
+class Lag:
+    median_h: float
+    log_sd: float
+
+    def logpdf(self, dt_h: float) -> float:
+        """ln density of Δt = t0 - t_onset (per hour), 7.1."""
+        return float(stats.lognorm(s=self.log_sd, scale=self.median_h).logpdf(dt_h))
+
+
+@dataclass(frozen=True)
+class Intensity:
+    family: str
+    mean: float
+    sd: float
+    df: float | None
+
+    def dist(self):
+        if self.family == "normal":
+            return stats.norm(loc=self.mean, scale=self.sd)
+        return stats.t(df=self.df, loc=self.mean, scale=self.sd)
+
+    def ppf(self, q: float) -> float:
+        return self.mean if self.sd == 0 else float(self.dist().ppf(q))
+
+    def logpdf(self, xi: float) -> float:
+        return float(self.dist().logpdf(xi))
+
+
+@dataclass(frozen=True)
+class Disease:
+    disease_id: str
+    name_ja: str
+    name_en: str
+    place: Place
+    intercept: float
+    terms: tuple[Factor, ...]        # each: weight * kernel(var) * prod(gates), the add_terms shape (2.1.4)
+    lag: Lag
+    intensity: Intensity
+    on_onset: tuple[Action, ...]
+    fluxes: tuple[Flux, ...]
+    catchall: bool
+    has_blocks: bool                 # neural_blocks written (not compiled in this batch)
+
+
+@dataclass
+class DiseaseSchema:
+    diseases: dict[str, Disease] = field(default_factory=dict)
+    problems: list[Problem] = field(default_factory=list)
+    warnings: list[Problem] = field(default_factory=list)
+    not_checked: list[str] = field(default_factory=list)
+
+
+# ------------------------------------------------------------------ reading ---
+
+class DReader(BgReader):
+    """The flux / background reader with the disease's own names and the disease id in every location."""
+
+    def __init__(self, s, fs: FluxSchema, file: str, did: str):
+        super().__init__(s, fs, file, BackgroundSchema(), set())
+        self.did, self.propensity_mode = did, False
+
+    def report(self, line, where: str, message: str) -> None:
+        super().report(line, (f"[{self.did}] {where}" if where else f"[{self.did}]") if self.did else where, message)
+
+    def read_name(self, name: Any, line: int, where: str):
+        if not self.propensity_mode:
+            return super().read_name(name, line, where)
+        if isinstance(name, str) and name in self.s.cells:
+            return name, "cell"
+        if isinstance(name, str) and name.startswith("bg.") and name in self.fs.inputs:
+            return name, "input"   # 6.4.5: a warning (background_schema.disease_reads), read like any input
+        if isinstance(name, str) and (name in LOCALS or name in self.fs.inputs or name in self.fs.derived):
+            what = "起病后的局部量" if name in LOCALS else "代数量" if name in self.fs.derived else "从格以外给的输入"
+            self.report(line, where, f"{name} 是{what}；propensity 只读病人权重 P(t)，即格（约定 7 propensity 注、7.1）")
+            return None
+        return self.unknown_name(name, line, where, list(self.s.cells))
+
+    def text(self, doc: YMap, key: str) -> str | None:
+        v = doc.get(key)
+        if isinstance(v, str) and v.strip():
+            return v
+        self.report(doc.key_lines.get(key, doc.line), key, f"要写非空的文字，读到的是{describe(v)}（约定 0.2）")
+        return None
+
+    def term(self, item: Any, where: str) -> Factor | None:
+        m = self.mapping(item, None, where, "每一项")
+        if m is None:
+            return None
+        self.unknown_fields(m, where, TERM_FIELDS, "kernel")
+        self.need(m, where, ("var", "weight"))
+        got = self.read_name(m["var"], m.key_lines["var"], where_join(where, "var")) if "var" in m else None
+        curve, params = self.curve(m, "kernel", where, required=True)
+        weight = self.number(m, "weight", where, None) if "weight" in m else None
+        gates = self.gates(m, where)
+        if got is None or curve is None or weight is None:
+            return None
+        return Factor((Part(got[0], got[1], 1.0, None, ()),), curve, params, None, weight,
+                      Place(self.file, m.line, where), gates)
+
+    def propensity(self, doc: YMap) -> tuple[float | None, tuple[Factor, ...]]:
+        m = self.mapping(doc["propensity"], doc.key_lines["propensity"], "propensity", "propensity ")
+        if m is None:
+            return None, ()
+        self.unknown_fields(m, "propensity", PROPENSITY_FIELDS)
+        self.need(m, "propensity", ("form", "intercept"))
+        if "form" in m:
+            self.choice(m, "form", "propensity", FORMS, FORMS[0])
+        intercept = self.number(m, "intercept", "propensity", None) if "intercept" in m else None
+        seq = m.get("terms")
+        if "terms" in m and not isinstance(seq, YSeq):
+            self.report(m.key_lines["terms"], "propensity.terms", f"要写成列表，读到的是{describe(seq)}")
+            seq = None
+        self.propensity_mode = True
+        got = [self.term(t, where_join("propensity.terms", i)) for i, t in enumerate(seq or ())]
+        self.propensity_mode = False
+        return intercept, tuple(t for t in got if t is not None)
+
+    def dist(self, doc: YMap, key: str, families: dict[str, tuple[str, ...]]) -> dict[str, float] | None:
+        m = self.mapping(doc[key], doc.key_lines[key], key, f"{key} ")
+        if m is None:
+            return None
+        family = m.get("distribution")
+        if family not in families:
+            hint = closest(family, list(families)) if isinstance(family, str) else None
+            self.report(m.key_lines.get("distribution", m.line), where_join(key, "distribution"),
+                        f"要写 {' / '.join(families)} 之一（约定 7、7.1），读到的是{describe(family)}"
+                        + (f"（最像：{hint}）" if hint else ""))
+            return None
+        names = families[family]
+        self.unknown_fields(m, key, ("distribution",) + names)
+        self.need(m, key, names)
+        got = {k: self.number(m, k, key, None) for k in names if k in m}
+        if len(got) < len(names) or None in got.values():
+            return None
+        out = {"family": family, **got}
+        for k in ("log_sd", "sd"):
+            if k in got and got[k] < 0:
+                self.report(m.key_lines[k], where_join(key, k), f"{k} 是标准差，不能为负，读到的是 {got[k]!r}")
+                return None
+        for k in ("median_h", "df"):
+            if k in got and not got[k] > 0:
+                self.report(m.key_lines[k], where_join(key, k), f"{k} 要 > 0，读到的是 {got[k]!r}")
+                return None
+        return out
+
+
+def read_disease(s, fs: FluxSchema, display: str, doc: YMap, ds: DiseaseSchema) -> Disease | None:
+    did = doc.get("disease_id") if isinstance(doc.get("disease_id"), str) else ""
+    r = DReader(s, fs, display, did)
+    n0 = len(fs.problems)
+    for key in REQUIRED:
+        if key not in doc:
+            r.report(None if key == "disease_id" else doc.line, "", f"缺 {key}（约定 7{'、0.2' if key.startswith('name') else ''}）")
+    if "disease_id" in doc and not (did and NAME.match(did)):
+        r.report(doc.key_lines["disease_id"], "disease_id",
+                 f"病名 {describe(doc['disease_id'])} 不合约定 0.2（小写英文字母、数字、下划线、点）")
+    name_ja = r.text(doc, "name_ja") if "name_ja" in doc else None
+    name_en = r.text(doc, "name_en") if "name_en" in doc else None
+    intercept, terms = r.propensity(doc) if "propensity" in doc else (None, ())
+    lag = r.dist(doc, "onset_lag_h", LAGS) if "onset_lag_h" in doc else None
+    xi = r.dist(doc, "intensity", INTENSITIES) if "intensity" in doc else None
+    actions = []
+    seq = doc.get("on_onset")
+    if "on_onset" in doc and not isinstance(seq, YSeq):
+        r.report(doc.key_lines["on_onset"], "on_onset", f"要写成列表，读到的是{describe(seq)}")
+        seq = None
+    for i, item in enumerate(seq or ()):
+        a = r.action(item, where_join("on_onset", i))
+        if a is not None:
+            actions.append(a)
+    fluxes, written = [], {}
+    seq = doc.get("fluxes")
+    if "fluxes" in doc and not isinstance(seq, YSeq):
+        r.report(doc.key_lines["fluxes"], "fluxes", f"要写成列表，读到的是{describe(seq)}")
+        seq = None
+    for i, item in enumerate(seq or ()):
+        where = where_join("fluxes", i)
+        if isinstance(item, YMap):
+            for key in ("target", "from", "to"):
+                if isinstance(item.get(key), str) and item[key] in s.cells:
+                    written.setdefault(item[key], Place(display, item.line, where))
+        flux = r.flux(item, where)
+        if flux is None:
+            continue
+        bounds = boundary_problems(flux, s)
+        for p in bounds:
+            r.report(p.line, p.where, p.message)
+        if not bounds:
+            fluxes.append(flux)
+    for a in actions:
+        written.setdefault(a.var, a.place)
+    for i, block in enumerate(doc.get("neural_blocks") or ()):
+        for j, o in enumerate((block.get("outputs") or ()) if isinstance(block, YMap) else ()):
+            if isinstance(o, YMap) and isinstance(o.get("var"), str) and o.get("as") != "derived":
+                written.setdefault(o["var"], Place(display, o.line, f"neural_blocks[{i}].outputs[{j}]"))
+    compare_written(r, doc, read_written_list(r, doc), written)
+    catchall = catchall_flag(r, doc, display)
+    if "neural_blocks" in doc:
+        ds.not_checked.append(f"{display}: neural_blocks（病文件里的小网络这一批不核、不编译；这个病不走）")
+    if did and NAME.match(did):
+        other = ds.diseases.get(did) or s.names.entry(did)
+        if other is not None:
+            r.report(doc.key_lines["disease_id"], "disease_id", f"名字 {did} 重复（另一处在 {other.place.text()}）")
+        else:
+            s.names.add("disease", did, Place(display, doc.key_lines["disease_id"], "disease_id"))
+    if len(fs.problems) > n0 or None in (name_ja, name_en, intercept, lag, xi) or not did:
+        return None
+    return Disease(did, name_ja, name_en, Place(display, doc.key_lines["disease_id"], "disease_id"), intercept, terms,
+                   Lag(lag["median_h"], lag["log_sd"]), Intensity(xi["family"], xi["mean"], xi["sd"], xi.get("df")),
+                   tuple(actions), tuple(fluxes), catchall, "neural_blocks" in doc)
+
+
+def catchall_flag(r: DReader, doc: YMap, display: str) -> bool:
+    """7.3: ``is_unlisted_catchall: true`` marks diseases/_unlisted_disease.yaml (and only it)."""
+    v = doc.get("is_unlisted_catchall", False)
+    if not isinstance(v, bool):
+        r.report(doc.key_lines["is_unlisted_catchall"], "is_unlisted_catchall", f"只写 true / false，读到的是{describe(v)}")
+        return False
+    named = display.replace("\\", "/").rsplit("/", 1)[-1] == CATCHALL_FILE
+    if v and not named:
+        r.report(doc.key_lines["is_unlisted_catchall"], "is_unlisted_catchall",
+                 f"标了 is_unlisted_catchall: true，文件却不叫 {CATCHALL_FILE}（约定 7.3）")
+    if named and not v:
+        r.report(doc.line, "", f"{CATCHALL_FILE} 要标 is_unlisted_catchall: true（约定 7.3）")
+    return v
+
+
+def check_diseases(m: Model) -> DiseaseSchema:
+    """Every disease file of a loaded model; all problems at once (top-level sections: flux_schema.disease_top)."""
+    ds = DiseaseSchema()
+    s, base = m.loaded.schema, m.loaded.fluxes
+    here = Place("(程序)", None, "约定 7.2 的病程局部量")
+    fs = FluxSchema(inputs={**base.inputs, **{n: here for n in LOCALS}}, derived=dict(base.derived))
+    for display in sorted(m.loaded.tree.docs):
+        doc = m.loaded.tree.docs[display]
+        if not isinstance(doc, YMap) or not (is_disease_file(doc) or f"/{DISEASE_DIR}/" in f"/{display}"):
+            continue
+        got = read_disease(s, fs, display, doc, ds)
+        if got is not None:
+            ds.diseases[got.disease_id] = got
+    ds.problems = fs.problems
+    flagged = [d for d in ds.diseases.values() if d.catchall]
+    for d in flagged[1:]:
+        ds.problems.append(Problem(d.place.file, d.place.line, f"[{d.disease_id}] is_unlisted_catchall",
+                                   f"名单外兜底文件不止一个（另一个是 {flagged[0].place.text()}；约定 7.3 只留一个）"))
+    ds.warnings = [w for w in m.warnings if in_disease_file(m, w.file)]
+    return ds
+
+
+def in_disease_file(m: Model, file: str) -> bool:
+    doc = m.loaded.tree.docs.get(file)
+    return f"/{DISEASE_DIR}/" in f"/{file}" or (isinstance(doc, YMap) and is_disease_file(doc))
+
+
+@dataclass
+class DiseaseModel:
+    model: Model
+    ds: DiseaseSchema
+    problems: list[Problem]              # the model's own and the diseases' together
+    _compiled: dict = field(default_factory=dict)
+
+    @property
+    def diseases(self) -> dict[str, Disease]:
+        return self.ds.diseases
+
+
+def load(root: Path, parser: str = "auto") -> DiseaseModel:
+    m = load_model(Path(root), parser=parser)
+    ds = check_diseases(m)
+    return DiseaseModel(m, ds, list(m.problems) + ds.problems)
+
+
+# ------------------------------------------------------------------ report ---
+
+def check_report(dm: DiseaseModel, tag: str) -> str:
+    m, ds = dm.model, dm.ds
+    files = sorted(f for f in m.loaded.tree.docs if in_disease_file(m, f))
+    mine = [p for p in m.problems if in_disease_file(m, p.file)] + ds.problems
+    out = [f"病文件读核（{tag}）", "",
+           f"病文件 {len(files)} 个，读通的病 {len(ds.diseases)} 个；问题 {len(mine)} 条，告警 {len(ds.warnings)} 条。"
+           "每条一行：文件:行号: [病名] 位置: 哪里不对，按文件、行号排。", ""]
+    out.append(render(mine).rstrip("\n") if mine else "没有问题。")
+    out += ["", "告警（不算错，单列；约定 6.4 第 5 条：病文件读了 bg.*）：", ""]
+    out.append(render(ds.warnings).rstrip("\n") if ds.warnings else "没有。")
+    others = [p for p in m.problems if not in_disease_file(m, p.file)]
+    if others:
+        out += ["", f"病文件以外的问题 {len(others)} 条（见背景 / 机制读核；有它们时整个模型不编译，病也不走）。"]
+    out += ["", "读通的病：", ""]
+    for did in sorted(ds.diseases):
+        d = ds.diseases[did]
+        terms = ", ".join(p.name for f in d.terms for p in f.parts) or "（无）"
+        out.append(f"- {did}（{d.name_ja} / {d.name_en}）{d.place.text()}：propensity 读 {terms}；on_onset {len(d.on_onset)} 条；"
+                   f"fluxes {len(d.fluxes)} 条" + ("；名单外兜底" if d.catchall else "")
+                   + ("；有 neural_blocks（这一批不走）" if d.has_blocks else ""))
+    if not ds.diseases:
+        out.append("（无）")
+    out += ["", "这一批没核的段：", ""] + ([f"- {line}" for line in ds.not_checked] or ["（无）"])
+    return "\n".join(out) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m v8.disease", description="病文件读核（约定 7）")
+    ap.add_argument("model")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--tag", default="病")
+    args = ap.parse_args(argv)
+    dm = load(Path(args.model))
+    Path(args.out).write_bytes(check_report(dm, args.tag).encode("utf-8"))
+    mine = [p for p in dm.problems if in_disease_file(dm.model, p.file)]
+    print(f"{args.out}: 病 {len(dm.diseases)} 个，问题 {len(mine)} 条，告警 {len(dm.ds.warnings)} 条")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
