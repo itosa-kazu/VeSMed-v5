@@ -2,12 +2,9 @@
 from __future__ import annotations
 
 import tempfile
-from types import SimpleNamespace
 from pathlib import Path
 
-from v8.flux_schema import check_fluxes
-from v8.schema import check_tree
-from v8.yaml_load import load_tree
+from v8.flux_compile import load
 from v8.names import Place
 
 AXIS = "    - {axis_id: ax_a, name_ja: 軸A, name_en: Axis A}\n"
@@ -53,11 +50,7 @@ class Model:
             root = Path(tmp) / "model"
             self.write(root)
             given = None if inputs is None else {n: Place("(test)", None, "") for n in inputs}
-            tree = load_tree(root)
-            s = check_tree(tree)
-            fs = check_fluxes(tree, s, given)
-            return SimpleNamespace(tree=tree, schema=s, fluxes=fs, problems=tree.problems + s.problems + fs.problems,
-                                   not_checked=list(fs.not_checked))
+            return load(root, inputs=given)
 
 
 def problems(loaded) -> list[str]:
