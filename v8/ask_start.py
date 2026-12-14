@@ -13,8 +13,15 @@ at every t: one v names one person at every moment (INTERFACES_s2 step 3).  At t
 
 Cells present in only some of the people: not present in the centre; listed by name (``notes``).  Inputs at t: each
 person's ``treatment.after_presentation``; an input whose value differs between people gets their mean, listed by
-name.  A time before the group's walk start, or a person whose walk stops before t: no state there, by name
-(``Start.problems``), the hypothesis is then left unbuilt by ``hypotheses.WalkProblem``.
+name.  A person whose walk stops before t: no state there, by name (``Start.problems``), the hypothesis is then left
+unbuilt by ``hypotheses.WalkProblem``.
+
+A time before the people's own walk start (the pre-onset trajectory's start t_traj_start) and not before birth
+(写法约定 t6d 6.2 新子条, q6 第 2 条: 「一律令病前状态保持 P_pre(t) = P_pre(t_traj_start)、不报错停下」): each person's
+state at that start (after the events the schedule puts there), the inputs those at that start held (a slope set to 0)
+and taking their own course again from it; ``Start.hold_until`` = that start, so the walk holds the state until then
+or the first onset (``laplace.walk(hold_until=...)``).  Before birth: no state, by name (the convention says nothing
+of it).  The people's walk starts must agree (one walk holds them all until one time); otherwise no state, by name.
 """
 from __future__ import annotations
 
@@ -24,7 +31,27 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from . import ensemble, hypotheses, integrate, treatment
+from .flux_compile import HOURS_PER_YEAR
 from .population import draw as draw_people
+
+
+def traj_start(schedules: Sequence) -> float | None:
+    """The pre-onset trajectory's start on the case clock (t6d 6.2 t_traj_start: where the people's walk starts),
+    None when the people's differ or there are none."""
+    ts = {sch.t_start - sch.t_end for sch in schedules}
+    return ts.pop() if len(ts) == 1 else None
+
+
+def held_state(w: ensemble.Walker, plan) -> tuple[tuple[np.ndarray, np.ndarray] | None, list[str]]:
+    """One person's state at their walk's start, after the events the schedule puts there (as ``walk_to`` gives a
+    state: absent cells nan), for the hold before it (t6d 6.2); (None, why) when an event there cannot be applied."""
+    from . import background
+    y, present, sch = plan[0].copy(), plan[1].copy(), plan[2]
+    for jump in (j for j in sch.jumps if j.t == sch.t_start):
+        found = background.apply_jump(w.c, y, present, jump)
+        if found:
+            return None, [str(p) for p in found]
+    return (np.where(present, y, np.nan), present.copy()), []
 
 
 @dataclass
@@ -119,6 +146,8 @@ class Starts:
         people = draw_people(self.m.loaded.schema, self.g.n, self.g.seed)
         got: dict[float, list] = {t: [] for t in self.times}
         why: dict[float, list[str]] = {t: [] for t in self.times}
+        holds: dict[float, set] = {t: set() for t in self.times}
+        birth = -float(self.g.age_years) * HOURS_PER_YEAR
         schedules = []
         prepared, walked = {}, None
         if each is not None:   # every person prepared first (each from its own seed), then all the walks at once
@@ -135,29 +164,52 @@ class Starts:
             schedules.append(sch)
             outs, stops = next(walked) if walked is not None else \
                 walk_to(w, plan, self.g.atol, [sch.t_end + t for t in self.times])
+            held = None
             for t in self.times:
                 tg = sch.t_end + t
-                if tg < sch.t_start:
-                    why[t].append(f"早于团的前推起点（第 {k} 人从就诊前 {sch.t_end - sch.t_start:.10g} h 起走）")
+                if t < birth:
+                    why[t].append(f"早于出生（就诊前 {-birth:.10g} h）：约定 6.2 的保持只到出生，早于出生约定没写")
+                elif tg < sch.t_start:       # t6d 6.2: held at the person's walk start
+                    held = held or held_state(w, plan)
+                    if held[0] is None:
+                        why[t].append(f"第 {k} 人轨迹起点上的事件施加不了：" + "；".join(held[1]))
+                    else:
+                        got[t].append(held[0])
+                        holds[t].add(sch.t_start - sch.t_end)
                 elif tg in outs:
                     got[t].append(outs[tg])
+                    holds[t].add(None)
                 else:
                     why[t].append(f"第 {k} 人没走到这里：" + "；".join(stops))
         self.states = {}
         for t in self.times:
+            hold = next(iter(holds[t])) if len(holds[t]) == 1 else None
+            if len(holds[t]) > 1:
+                why[t].append("人与人的病前轨迹起点不同（" + "、".join(f"{x:.10g} h" for x in sorted(
+                    x for x in holds[t] if x is not None)) + "），约定 6.2 的保持要一次走保持到同一个时刻")
             if why[t] or len(got[t]) != len(self.co.people):
                 self.states[t] = hypotheses.Start(problems=tuple(dict.fromkeys(why[t])) or ("没有状态",))
                 continue
-            self.states[t] = self.at(t, got[t], schedules)
+            self.states[t] = self.at(t, got[t], schedules, hold)
         self.seconds = _time.perf_counter() - clock
 
-    def at(self, t: float, got: list, schedules) -> hypotheses.Start:
+    def at(self, t: float, got: list, schedules, hold: float | None = None) -> hypotheses.Start:
         X = np.stack([y for y, _ in got])
         P = np.stack([p for _, p in got])
         common = P.all(axis=0)
         centre = np.where(common, np.nan_to_num(X).mean(axis=0), 0.0)
         D = np.where(common, np.nan_to_num(X) - centre, 0.0)
         basis = D.T @ self.co.U / self.co.sv
+        if hold is not None:      # t6d 6.2: the inputs at the trajectory's start, held until it
+            real, differ = self.inputs(schedules, hold)
+            if differ:
+                self.input_notes.append(f"{t:.10g} h（保持在 {hold:.10g} h）：人与人不同的输入取 {len(schedules)} 人的平均："
+                                        + "、".join(differ))
+            inputs0 = {n: ((v[0], 0.0) if isinstance(v, tuple) else v) for n, v in real.items()}
+            moving = {n: v for n, v in real.items() if isinstance(v, tuple) and v[1] != 0.0}
+            changes = ((integrate.Change(hold, inputs=moving),) if moving else ()) + self.plan.changes(self.c, hold,
+                                                                                                    self.t_end)
+            return hypotheses.Start(centre, basis, common, inputs0, changes, hold_until=hold)
         inputs0, differ = self.inputs(schedules, t)
         if differ:
             self.input_notes.append(f"{t:.10g} h：人与人不同的输入取 {len(schedules)} 人的平均：" + "、".join(differ))
@@ -211,7 +263,11 @@ def pre_trajectory(st: Starts, names: Sequence[str]):
     if st.states is None:
         st.walk_all()
     schedules, _ = st.schedules()
-    rows = [(t, s.centre, s.present) for t, s in sorted(st.states.items()) if not s.problems]
+    rows = [(t, s.centre, s.present) for t, s in sorted(st.states.items()) if not s.problems and s.hold_until is None]
+    held = [(s.hold_until, s.centre, s.present) for _, s in sorted(st.states.items())
+            if not s.problems and s.hold_until is not None]
+    if held and held[0][0] not in {t for t, _, _ in rows} | {0.0}:
+        rows.insert(0, held[0])       # t6d 6.2: the trajectory's start; before it the prior holds its first row
     rows.append((0.0, st.co.centre, st.co.present))
     t_end = schedules[0].t_end
     ts = np.array([t + t_end for t, _, _ in rows])

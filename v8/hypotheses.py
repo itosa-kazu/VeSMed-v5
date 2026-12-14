@@ -512,13 +512,15 @@ class Start:
     there in the problem's own v coordinates, y(t) = centre + basis v for the same v ~ N(v_mean, v_cov) (the same
     people walked to t, e.g. the background group's walk stopped at t with its sensitivities to v), the inputs at t
     and the input changes from t on; ``problems`` = why there is no state at t (by name; the hypothesis is then not
-    built)."""
+    built).  ``hold_until``: t is earlier than the pre-onset trajectory's start, the state there is the one at that
+    start and is held until it (写法约定 t6d 6.2; ``laplace.walk(hold_until=...)``); None: walked from t as it is."""
     centre: np.ndarray | None = None
     basis: np.ndarray | None = None
     present: np.ndarray | None = None
     inputs0: Mapping | None = None
     changes: tuple = ()
     problems: Sequence[str] = ()
+    hold_until: float | None = None
 
 
 class Started:
@@ -546,7 +548,8 @@ class WalkProblem:
     ``changes`` is the start given (the background-only hypothesis walks from it).  With ``earliest_for(disease_id) ->
     t`` (case clock, e.g. ``lag_reach``) and ``start_at(t) -> Start``, a hypothesis walks from the earliest of t0 and
     its diseases' ``earliest_for``; the state there comes from ``start_at`` (asked once per time), the start and which
-    disease set it go into the record's ``why``, a ``Start`` with problems leaves the hypothesis unbuilt by name."""
+    disease set it go into the record's ``why``, a ``Start`` with problems leaves the hypothesis unbuilt by name.
+    ``hold_until``: the given start is held until then (``Start.hold_until``, 写法约定 t6d 6.2)."""
 
     def __init__(self, c, centre, basis, present, t0: float, likelihood: laplace.Likelihood, v_mean, v_cov,
                  hypothesis_for: Callable[[Key], tuple[laplace.Hypothesis, list[str]]],
@@ -554,7 +557,8 @@ class WalkProblem:
                  log_mass_for: Callable[[str], float] | None = None, catchall: Sequence[str] = (),
                  v_starts: Sequence[np.ndarray] = (), inputs0: Mapping | None = None, changes: tuple = (),
                  rtol: float = laplace.RTOL, atol=laplace.ATOL, linear: str = laplace.integrate_sens.LINEAR,
-                 earliest_for: Callable[[str], float] | None = None, start_at: Callable[[float], Start] | None = None):
+                 earliest_for: Callable[[str], float] | None = None, start_at: Callable[[float], Start] | None = None,
+                 hold_until: float | None = None):
         if (earliest_for is None) != (start_at is None):
             raise ValueError("earliest_for 和 start_at 要么都给，要么都不给")
         self.c, self.centre, self.present, self.t0 = c, np.asarray(centre, dtype=float), present, float(t0)
@@ -569,7 +573,7 @@ class WalkProblem:
         self.earliest_for, self.start_at = earliest_for, start_at
         self.starts: dict[float, Start] = {}
         self.solver = dict(rtol=rtol, atol=atol, linear=linear)
-        self.walk_args = dict(inputs0=inputs0, changes=changes, **self.solver)
+        self.walk_args = dict(inputs0=inputs0, changes=changes, hold_until=hold_until, **self.solver)
 
     def origin(self, hypothesis):
         """(t0, centre, basis, present, walk arguments) the hypothesis is walked from."""
@@ -577,7 +581,7 @@ class WalkProblem:
         if s is None:
             return self.t0, self.centre, self.basis, self.present, self.walk_args
         return (hypothesis.walk_t0, np.asarray(s.centre, dtype=float), np.asarray(s.basis, dtype=float).reshape(self.c.n, -1),
-                s.present, dict(inputs0=s.inputs0, changes=tuple(s.changes), **self.solver))
+                s.present, dict(inputs0=s.inputs0, changes=tuple(s.changes), hold_until=s.hold_until, **self.solver))
 
     def forward(self, hypothesis, v_fixed):
         t0, centre, basis, present, args = self.origin(hypothesis)

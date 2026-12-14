@@ -106,6 +106,32 @@ class Glue(unittest.TestCase):
         self.assertEqual(G.log_symmetry(["a", "b"]), 0.0)
         self.assertAlmostEqual(G.log_symmetry(["a", "b", "a", "a"]), math.log(6.0), places=14)
 
+    def test_a_held_start_reads_y0_until_the_first_onset_and_walks_from_there(self):
+        """q6 第 2 条 (写法约定 t6d 6.2): laplace.walk(hold_until=H) from t0 < H: y0 as it is until the first onset or H;
+        an onset in the held stretch walks from itself with y0 (values as a walk started there), its t column from rest
+        (against a central difference of the held walk itself); an onset after H: held until H, walked from H."""
+        y0, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
+        hyp = G.Onsets(DM, C, [("toy_a", "")], [lambda t: (0.0, 0.0, 0.0)], lag=False)
+        times = (-30.0, -12.0, 2.0, 6.0)
+        none = np.zeros((C.n, 0))
+        tight = dict(final=False, rtol=1e-9, atol=1e-13)     # the toy's cells decay at 1 / h
+        held = laplace.walk(C, y0, none, present, -50.0, times, hyp, hold_until=0.0, **tight)
+        th = np.array([-20.0, 0.3])
+        a = held(th)
+        self.assertEqual(a.stopped, [])
+        y_held = np.where(present, y0, 0.0)
+        np.testing.assert_array_equal(a.ys[0], y_held)
+        from_onset = laplace.walk(C, y0, none, present, -20.0, times[1:], hyp, **tight)(th)
+        np.testing.assert_array_equal(a.ys[1:], from_onset.ys)
+        h = 1e-4
+        fd = (held(th + [h, 0.0]).ys - held(th - [h, 0.0]).ys) / (2 * h)
+        np.testing.assert_allclose(a.S[1:, :, 0], fd[1:], rtol=1e-6, atol=1e-10)
+        self.assertGreater(np.abs(a.S[1:, :, 0] - from_onset.S[:, :, 0]).max(), 1e-4)   # f(y0) moves: not from rest
+        late = held(np.array([3.0, 0.3]))
+        np.testing.assert_array_equal(late.ys[:2], [y_held, y_held])
+        from_h = laplace.walk(C, y0, none, present, 0.0, times[2:], hyp, **tight)(np.array([3.0, 0.3]))
+        np.testing.assert_array_equal(late.ys[2:], from_h.ys)
+
     def test_toy_disease_and_checks_give_a_finite_evidence(self):
         c, d = C, DM.diseases["toy_a"]
         y0, present, found = absent.initial_state(c, {"a.x": 1.5, "a.y": 0.8})

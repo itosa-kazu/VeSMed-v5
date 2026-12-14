@@ -192,9 +192,11 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         return finish()
     cache_in: dict[float, dict] = {}
 
+    hold_t = ask_start.traj_start(schedules)     # t6d 6.2: a finding before it reads the inputs held there
+
     def inputs_at(t: float) -> dict:
         if t not in cache_in:
-            cache_in[t], differ = st_obj.inputs(schedules, t)
+            cache_in[t], differ = st_obj.inputs(schedules, hold_t if (hold_t is not None and t < hold_t) else t)
             if differ:
                 t_holder.setdefault("differ", set()).update(differ)
         return cache_in[t]
@@ -246,9 +248,15 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
             steps.stop(row, [f"所见最早在 {t0:g} h，那里没有状态：" + "；".join(s0.problems)])
             return finish()
         centre, basis, present, inputs0, changes = s0.centre, s0.basis, s0.present, s0.inputs0, s0.changes
+        hold_until = s0.hold_until
+        if hold_until is not None:
+            n_early = sum(1 for t in lik.times if t < hold_until)
+            row["notes"].append(f"有 {n_early} 个所见时刻早于病前轨迹起点 {hold_until:.10g} h（最早 {t0:g} h）："
+                                "照写法约定 6.2 取轨迹起点那一刻的状态，不停")
     else:
         centre, basis, present = co.centre, co.basis, co.present
         inputs0, changes = inputs_at(t0), plan.changes(c, t0, t_end)
+        hold_until = None
     steps.done(row)
 
     # 7. the search
@@ -258,7 +266,7 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         hypothesis_for=onsets,
         starts_for=lambda did: hypotheses.lag_starts(dm.diseases[did]), log_mass_for=log_mass_for,
         catchall=[did for did, d in dm.diseases.items() if d.catchall], v_starts=(),
-        inputs0=inputs0, changes=changes, earliest_for=lambda did: reach[did], start_at=starts)
+        inputs0=inputs0, changes=changes, earliest_for=lambda did: reach[did], start_at=starts, hold_until=hold_until)
     if hold is not None:
         hold["problem"] = problem
         return res

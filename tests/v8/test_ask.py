@@ -112,6 +112,40 @@ class Entry(unittest.TestCase):
                 self.assertIn(why, self.text)
 
 
+class BeforeTheTrajectory(unittest.TestCase):
+    """q6 第 2 条 (写法约定 t6d 6.2 新子条): at 20 years the people's walk starts at presentation (t_traj_start = 0 h);
+    a finding a day earlier and every disease's earliest onset (its lag's reach, before 0 h) take the state held at
+    that start: every step goes through with a note, and every hypothesis is built (before: step 4/6 stopped)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = toy_root(cls.tmp.name)
+        out = Path(cls.tmp.name) / "out"
+        findings = [{"observation_id": "crea", "time": {"day": d}, "value": v, "unit": "mg/dL", "source": "s"}
+                    for d, v in ((-1, 90.0), (0, 92.0), (1, 95.0))]
+        cls.rc = ask.main([str(case_file(cls.tmp.name, age_years=20, age_source="20 歳", findings=findings)), str(root),
+                           "--out", str(out), "--people", "4", "--audit-budget", "4", "--ahead-h", "6"])
+        cls.res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_every_step_goes_through_and_says_the_findings_were_earlier(self):
+        self.assertEqual(self.rc, 0, self.res.get("traceback"))
+        self.assertEqual([r["stops"] for r in self.res["steps"]], [[] for _ in self.res["steps"]])
+        notes = [n for r in self.res["steps"] for n in r["notes"] if "早于病前轨迹起点" in n]
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("有 1 个所见时刻早于病前轨迹起点 0 h（最早 -24 h）", notes[0])
+        self.assertEqual(self.res["readings_used"], 3)
+
+    def test_every_hypothesis_is_built(self):
+        rows = self.res["search"]["rows"]
+        self.assertTrue(any(r["key"] == "toy_a" for r in rows))
+        self.assertEqual([r for r in rows if r["level"] == "failed" or any("建不起来" in w for w in r["why"])], [])
+
+
 class Stops(unittest.TestCase):
     def test_no_age_stops_by_name_and_the_words_reach_the_explanation(self):
         with tempfile.TemporaryDirectory() as tmp:
