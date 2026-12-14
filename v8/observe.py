@@ -5,7 +5,8 @@ Reading (§9, field names as the convention writes them):
 - every item: ``observation_id``, ``name_ja``, ``name_en``, ``kind`` (continuous / binary / ordinal) and an
   optional ``delay_h`` (default 0.0);
 - continuous: ``reads`` (a cell or a derived quantity, read 1:1) or ``expr`` (a §4 formula), exactly one;
-  ``unit``; optional ``alt_units`` ({unit: {scale}}); ``noise`` {family student_t / normal, df (student_t),
+  ``unit``; optional ``alt_units`` ({unit: {scale, offset}}: value in the main unit = value * scale + offset,
+  scale required, offset optional with 0.0, §9 rule 1); ``noise`` {family student_t / normal, df (student_t),
   on linear / log, scale, scale_rel (optional, on: linear only)}; optional ``detection_limit`` {lower, upper}
   (each optional), ``resolution``;
 - binary: ``probability`` {link: logistic, p_min (0.0), p_max (1.0), intercept, terms};
@@ -43,7 +44,7 @@ NOISE_FIELDS = ("family", "df", "on", "scale", "scale_rel")
 FAMILIES = ("student_t", "normal")
 NOISE_ON = ("linear", "log")
 LIMIT_FIELDS = ("lower", "upper")
-ALT_FIELDS = ("scale",)
+ALT_FIELDS = ("scale", "offset")
 PROB_FIELDS = ("link", "p_min", "p_max", "intercept", "terms")
 LINKS = ("logistic",)
 LATENT_FIELDS = ("intercept", "terms")
@@ -88,7 +89,7 @@ class Observation:
     lower: float | None = None
     upper: float | None = None
     resolution: float | None = None
-    alt_units: tuple[tuple[str, float], ...] = ()
+    alt_units: tuple[tuple[str, float, float], ...] = ()     # (unit, scale, offset)
     # binary / ordinal
     p_min: float = 0.0
     p_max: float = 1.0
@@ -192,7 +193,7 @@ class _Read:
             self.report(d.line, w, f"lower 要小于 upper，读到的是 {lo!r} 和 {hi!r}")
         return lo, hi, len(self.problems) == before
 
-    def alt_units(self, m: YMap, where: str) -> tuple[tuple[str, float], ...] | None:
+    def alt_units(self, m: YMap, where: str) -> tuple[tuple[str, float, float], ...] | None:
         w = where_join(where, "alt_units")
         a = self.mapping(m, "alt_units", where)
         if a is None:
@@ -201,18 +202,19 @@ class _Read:
         for unit in a:
             v, here = a[unit], where_join(w, str(unit))
             if not isinstance(v, YMap):
-                self.report(a.key_lines[unit], here, f"要写成 {{scale: 数}}，读到的是{describe(v)}")
+                self.report(a.key_lines[unit], here, f"要写成 {{scale: 数, offset: 数}}，读到的是{describe(v)}")
                 ok = False
                 continue
             before = len(self.problems)
             self.r.unknown_fields(v, here, ALT_FIELDS)
             scale = self.finite(v, "scale", here, None)
+            offset = self.finite(v, "offset", here, 0.0)   # §9 rule 1: offset optional, 0.0 when left out
             if scale is not None and scale == 0:
                 self.report(v.key_lines["scale"], where_join(here, "scale"), "换算的 scale 不能是 0")
-            if len(self.problems) > before or scale is None:
+            if len(self.problems) > before or scale is None or offset is None:
                 ok = False
                 continue
-            out.append((str(unit), scale))
+            out.append((str(unit), scale, offset))
         return tuple(out) if ok else None
 
     def term(self, item: Any, where: str) -> Term | None:

@@ -24,7 +24,7 @@ observations:
   - {observation_id: t_log, name_ja: 甲, name_en: A, kind: continuous, reads: a.x, unit: u,
      noise: {family: student_t, df: 5.0, on: log, scale: 0.2}}
   - {observation_id: t_log_r, name_ja: 甲, name_en: A, kind: continuous, reads: a.x, unit: u,
-     alt_units: {k: {scale: 0.001}}, noise: {family: student_t, df: 5.0, on: log, scale: 0.2},
+     alt_units: {k: {scale: 0.001}, f: {scale: 0.5, offset: -16.0}}, noise: {family: student_t, df: 5.0, on: log, scale: 0.2},
      detection_limit: {lower: 0.5, upper: 9.0}, resolution: 0.1}
   - {observation_id: n_lin, name_ja: 乙, name_en: B, kind: continuous, expr: "100 * b.d", unit: "%",
      noise: {family: normal, on: linear, scale: 2.0, scale_rel: 0.1}, detection_limit: {lower: 1.0, upper: 400.0}}
@@ -148,6 +148,10 @@ class ByHand(unittest.TestCase):
         want = math.log(stats.t(5.0).cdf(hi) - stats.t(5.0).cdf(lo))
         self.assertAlmostEqual(lk.loglik(o, p, lk.reading(o, 2.0))[0], want, places=12)
         self.assertAlmostEqual(lk.loglik(o, p, lk.reading(o, 2000.0, unit="k"))[0], want, places=12)
+        # 约定 9 细则 1: main = other * scale + offset (2.0 = 36.0 * 0.5 - 16.0)
+        self.assertAlmostEqual(lk.loglik(o, p, lk.reading(o, 36.0, unit="f"))[0], want, places=12)
+        self.assertEqual(lk.reading(o, "<34", unit="f"), lk.reading(o, "<1.0"))
+        self.assertEqual(lk.reading(o, "36", unit="f"), lk.reading(o, 2.0))
         want_below = math.log(stats.t(5.0).cdf((math.log(0.5) - math.log(1.5)) / 0.2))
         self.assertAlmostEqual(lk.loglik(o, p, lk.reading(o, "<"))[0], want_below, places=12)
 

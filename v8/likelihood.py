@@ -271,7 +271,7 @@ NO = ("没有", "无", "no", "negative", "-", "false")
 
 def reading(o: Observation, raw: Any, unit: str | None = None) -> Reading:
     """A case's reading as the program scores it.  Continuous: a number, "<x", ">x", "<" or ">" alone (then the
-    file's detection limit); ``unit`` one of ``alt_units`` (value in the main unit = value * scale).  Binary:
+    file's detection limit); ``unit`` one of ``alt_units`` (value in the main unit = value * scale + offset).  Binary:
     True / False or 有 / 没有.  Ordinal: a level name."""
     if o.kind == "binary":
         if isinstance(raw, bool):
@@ -287,24 +287,24 @@ def reading(o: Observation, raw: Any, unit: str | None = None) -> Reading:
             return Reading("level", level=raw)
         raise ValueError(f"{o.id}: 等级要是 {' / '.join(o.levels)} 之一，读到 {raw!r}"
                          + (f"（最像：{closest(str(raw), list(o.levels))}）" if closest(str(raw), list(o.levels)) else ""))
-    factor = 1.0
+    factor, offset = 1.0, 0.0
     if unit is not None and unit != o.unit:
-        alt = dict(o.alt_units)
+        alt = {u: (sc, off) for u, sc, off in o.alt_units}
         if unit not in alt:
             raise ValueError(f"{o.id}: 单位 {unit} 不是 {o.unit}，也不在 alt_units 里")
-        factor = alt[unit]
+        factor, offset = alt[unit]      # §9 rule 1: main = other * scale + offset
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        return Reading("value", float(raw) * factor)
+        return Reading("value", float(raw) * factor + offset)
     text = str(raw).strip()
     for sign, kind, limit in (("<", "below", o.lower), (">", "above", o.upper)):
         if text.startswith(sign):
             rest = text[1:].strip().lstrip("=").strip()
             if rest:
-                return Reading(kind, float(rest) * factor)
+                return Reading(kind, float(rest) * factor + offset)
             if limit is None:
                 raise ValueError(f"{o.id}: 读数写 {sign} 没写数，文件里也没有 detection_limit 的 {'lower' if sign == '<' else 'upper'}")
             return Reading(kind, limit)
-    return Reading("value", float(text) * factor)
+    return Reading("value", float(text) * factor + offset)
 
 
 def _dist(noise: Noise):

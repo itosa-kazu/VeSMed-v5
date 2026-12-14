@@ -89,7 +89,7 @@ class Reads(unittest.TestCase):
         self.assertEqual(os_.order, ["crea", "load", "culture", "dipstick"])
         c = os_.entries["crea"]
         self.assertEqual((c.reads, c.unit, c.lower, c.upper, c.resolution, c.delay_h, c.alt_units),
-                         ("a.x", "mg/dL", 0.1, None, 0.01, 0.0, (("umol/L", 0.01131),)))
+                         ("a.x", "mg/dL", 0.1, None, 0.01, 0.0, (("umol/L", 0.01131, 0.0),)))
         self.assertEqual(c.noise, observe.Noise("student_t", 7.0, "log", 0.05, None))
         self.assertEqual(os_.entries["load"].tape.names, ("a.b",))
         self.assertEqual(os_.entries["load"].noise, observe.Noise("normal", None, "linear", 2.0, 0.1))
@@ -180,10 +180,19 @@ class Checks(unittest.TestCase):
         loaded = model(GOOD + "fluxes: []\n").load()
         self.assertTrue(any("observations/ 的文件里认不出的顶层段 'fluxes'" in p for p in problems(loaded)))
 
-    def test_alt_unit_fields(self):
-        self.has(one(CONT + "    reads: a.x\n    noise: {family: normal, on: linear, scale: 1}\n"
-                     "    alt_units:\n      degF: {scale: 0.5, offset: -17.0}\n"),
-                 "observations[0].alt_units.degF.offset: 认不出的字段 'offset'")
+    def test_alt_unit_offset_is_optional_scale_is_required(self):
+        # 约定 9 细则 1: main = other * scale + offset; scale must be written, offset defaults to 0.0
+        noise = "    reads: a.x\n    noise: {family: normal, on: linear, scale: 1}\n"
+        _, os_ = checked(one(CONT + noise + "    alt_units:\n      degF: {scale: 0.5, offset: -17.0}\n"
+                                            "      cK: {scale: 2.0}\n"))
+        self.assertEqual(os_.problems, [])
+        self.assertEqual(os_.entries["c"].alt_units, (("degF", 0.5, -17.0), ("cK", 2.0, 0.0)))
+        self.has(one(CONT + noise + "    alt_units:\n      degF: {offset: -17.0}\n"),
+                 "observations[0].alt_units.degF: 缺 scale")
+        self.has(one(CONT + noise + "    alt_units:\n      degF: {scale: 0.5, offset: x}\n"),
+                 "observations[0].alt_units.degF.offset: 要一个有限的数")
+        self.has(one(CONT + noise + "    alt_units:\n      degF: {scale: 0.5, offst: 1}\n"),
+                 "认不出的字段 'offst'（最像：offset）")
 
     def test_domain_warning_for_a_value_that_can_be_negative(self):
         m = model(one("  - observation_id: b\n    name_ja: 所見\n    name_en: F\n    kind: binary\n    probability:\n"
