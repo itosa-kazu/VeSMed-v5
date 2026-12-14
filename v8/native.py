@@ -59,6 +59,83 @@ class Uncovered(Exception):
     pass
 
 
+_GUARDS: dict[int, tuple] = {}     # id(Compiled) -> (weakref to it, Guard)
+
+
+def guard(c):
+    """The machine-code pre-check of ``guard.check`` for ``c`` (None when the switch is off)."""
+    if not ON:
+        return None
+    got = _GUARDS.get(id(c))
+    if got is not None and got[0]() is c:
+        return got[1]
+    g = Guard(c)
+    if len(_GUARDS) > 512:
+        for k in [k for k, (ref, _) in _GUARDS.items() if ref() is None]:
+            del _GUARDS[k]
+    _GUARDS[id(c)] = (weakref.ref(c), g)
+    return g
+
+
+class Guard:
+    """Tables for ``native_kernel.guard_any``, made once per compiled model from the same fields ``guard.check``
+    reads.  ``quiet(ev, y, present)``: True only where none of guard.check's checks can fire; otherwise the
+    Python check runs and gives its own problems and words."""
+
+    def __init__(self, c):
+        from . import curves
+        from .flux_compile import ROLE_CODE
+        K = kernel()
+        checked = {curves.CURVE_ID[name] for name in curves.DOMAIN_WORDS}
+
+        def codes(ids):
+            return _i([K.CURVE_CODE[curves.NAMES[k]] if k in checked else -1 for k in np.asarray(ids).tolist()])
+
+        def two(params, m):
+            P = np.zeros((m, 2))
+            a = np.asarray(params, dtype=float).reshape(m, -1) if m else np.zeros((0, 0))
+            P[:, :min(2, a.shape[1])] = a[:, :2]
+            return _f(P[:, 0]), _f(P[:, 1])
+
+        lin = c.scale == 0
+        self.cells = (np.ascontiguousarray(lin & (c.domain >= 1)), np.ascontiguousarray(lin & (c.domain == 2)))
+        self.flows = (_i(c.k_flux), _i(c.k_cell))
+        p0, p1 = two(c.p_params, len(c.p_curve))
+        f0, f1 = two(c.f_params, len(c.f_curve))
+        self.curves = (codes(c.p_curve), p0, p1, _i(c.p_factor), codes(c.f_curve), f0, f1, _i(c.f_flux))
+        is_eq = c.x_role == ROLE_CODE["target_equilibrium"]
+        eq_phys = is_eq & c.x_physical & np.isin(c.scale[np.clip(c.x_target, 0, None)], (1, 2))
+        self.fluxes = (np.ascontiguousarray(is_eq), _i(c.x_base_slot), np.ascontiguousarray(c.absent_log, dtype=np.bool_),
+                       np.ascontiguousarray(np.isin(c.x_role, (ROLE_CODE["production"], ROLE_CODE["clearance"]))),
+                       np.ascontiguousarray(c.x_role == ROLE_CODE["transfer"]), _i(np.clip(c.x_to, 0, None)),
+                       np.ascontiguousarray(eq_phys))
+        p = getattr(c, "algebra", None)
+        if p is not None:
+            self.alg = (p.first_slot, len(p.derived), _i(p.domain), _i([o.cell for o in p.cell_outs]),
+                        np.array([bool(o.equilibrium and o.log_physical) for o in p.cell_outs], dtype=np.bool_))
+        else:
+            self.alg = None
+        self.none_f, self.none_b, self.none_i = np.zeros(0), np.zeros(0, dtype=np.bool_), np.zeros(0, dtype=np.int64)
+
+    def quiet(self, ev, y, present) -> bool:
+        alg = getattr(ev, "algebra", None)
+        if alg is not None:
+            if self.alg is None or alg.absent_reads or alg.bad_curves:
+                return False
+            first, nd, dom, o_cell, o_eqlog = self.alg
+            d_v, d_marked = alg.v[first:first + nd], alg.absent[first:first + nd]
+            o_value, o_rate = _f(alg.out_value), _f(alg.out_rate)
+            d_v, d_marked = _f(d_v), np.ascontiguousarray(d_marked, dtype=np.bool_)
+        else:
+            d_v, d_marked, dom, o_cell, o_eqlog = self.none_f, self.none_b, self.none_i, self.none_i, self.none_b
+            o_value = o_rate = self.none_f
+        return not kernel().guard_any(
+            _f(y), np.ascontiguousarray(present, dtype=np.bool_), _f(ev.part_in), _f(ev.factor_in),
+            np.ascontiguousarray(ev.part_absent, dtype=np.bool_), np.ascontiguousarray(ev.factor_absent, dtype=np.bool_),
+            _f(ev.flux), _f(ev.tau), _f(ev.target), *self.cells, *self.flows, *self.curves, *self.fluxes,
+            alg is not None, d_v, d_marked, dom, o_cell, o_eqlog, o_value, o_rate)
+
+
 # ---------------------------------------------------------------- the plan ---
 
 class Plan:

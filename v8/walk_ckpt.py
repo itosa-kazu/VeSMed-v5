@@ -53,7 +53,10 @@ NATIVE = ("the machine-code plan (native.attach, None with VESMED_V8_NATIVE off)
           "model when the object is made and only read after; the kernel makes its work arrays afresh on every call "
           "and keeps nothing between calls")
 
-# Not kept, with the reason.  Reasons other than MEMO, FACTOR, SHARED and TAPE promise that a walk before its first
+LAYOUT = ("sparse layouts by the (row, column) pattern they are made from (jacobian.CscLayout / ShiftLayout): "
+          "made again from the same pattern they are the same arrays, so they only save time")
+
+# Not kept, with the reason.  Reasons other than MEMO, FACTOR, SHARED, TAPE and LAYOUT promise that a walk before its first
 # onset does not write the attribute (the test holds every attribute to that).
 NOT_STORED: dict[str, dict[str, str]] = {
     "Walk": {"c": ONSET, "reads": ONSET, "rhs": ONSET, "jac": ONSET, "feeds": ONSET, "linear": OBJECT,
@@ -64,11 +67,11 @@ NOT_STORED: dict[str, dict[str, str]] = {
     "AnalyticJacobian": {name: BUILT for name in (
         "c", "rhs", "n", "rows", "cols", "first_derived", "width", "part_groups", "factor_groups", "derived_cols",
         "block_cols", "order", "at_pos", "not_last", "pair_contrib", "pair_part", "eq_contrib", "add_gate_term",
-        "eq_ln")} | {"memo": MEMO, "native": NATIVE},
+        "eq_ln")} | {"memo": MEMO, "native": NATIVE, "layouts": LAYOUT, "shifts": LAYOUT},
     "Linear": {"kind": FIXED, "stats": SHARED, "lu": FACTOR, "W": FACTOR, "d": FACTOR},
     "Feeds": {"c": BUILT, "k_flux": BUILT, "k_cell": BUILT},
 }
-WRITTEN = (MEMO, FACTOR, SHARED, TAPE)   # reasons under which a walk may write an attribute it does not keep
+WRITTEN = (MEMO, FACTOR, SHARED, TAPE, LAYOUT)   # reasons under which a walk may write an attribute it does not keep
 
 
 def parts(w) -> dict[str, object]:

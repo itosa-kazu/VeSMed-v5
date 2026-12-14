@@ -51,15 +51,14 @@ class State:
         self.n = c.n
         self.y, self.present = np.asarray(y, dtype=float), np.asarray(present, dtype=bool)
         self.inputs = np.zeros(len(c.inputs)) if inputs is None else np.asarray(inputs, dtype=float)
-        self.cell = {name: i for i, name in enumerate(c.cells)}
-        self.input = {name: i for i, name in enumerate(c.inputs)}
+        self.cell, self.input, evaluator = _per_system(c)      # made once per compiled system, only read here
         self.derived: dict[str, float] = {}
         self.derived_bad: dict[str, str] = {}
         self.rows: dict[str, np.ndarray] = {}
         p = getattr(c, "algebra", None)
         if p is None or not len(p.derived):
             return
-        ev = algebra.Evaluator(c).evaluate(np.concatenate([self.y, self.inputs]),
+        ev = evaluator.evaluate(np.concatenate([self.y, self.inputs]),
                                            np.concatenate([~self.present, np.zeros(len(c.inputs), dtype=bool)]))
         for k, name in enumerate(p.derived):
             self.derived[name] = float(ev.v[p.first_slot + k])
@@ -107,6 +106,25 @@ class State:
 @dataclass
 class _Ev:
     algebra: object
+
+
+_SYSTEMS: dict[int, tuple] = {}     # id(c) -> (c, cell index, input index, algebra.Evaluator or None); a few systems
+SYSTEMS_KEPT = 8                    # systems kept (a walk reads a handful; not a model number)
+
+
+def _per_system(c) -> tuple[dict, dict, object]:
+    """What every State of one compiled system shares and never writes: the name -> index maps and the algebra's
+    evaluator (``Rhs`` keeps one evaluator for all its evaluations in the same way)."""
+    got = _SYSTEMS.get(id(c))
+    if got is None or got[0] is not c:
+        from . import algebra
+        p = getattr(c, "algebra", None)
+        got = (c, {name: i for i, name in enumerate(c.cells)}, {name: i for i, name in enumerate(c.inputs)},
+               algebra.Evaluator(c) if p is not None and len(p.derived) else None)
+        if len(_SYSTEMS) >= SYSTEMS_KEPT:
+            _SYSTEMS.pop(next(iter(_SYSTEMS)))
+        _SYSTEMS[id(c)] = got
+    return got[1], got[2], got[3]
 
 
 _JAC: dict[int, object] = {}
@@ -312,8 +330,17 @@ def reading(o: Observation, raw: Any, unit: str | None = None) -> Reading:
     return Reading("value", float(text) * factor + offset)
 
 
+_DISTS: dict = {}
+
+
 def _dist(noise: Noise):
-    return stats.t(noise.df) if noise.family == "student_t" else stats.norm()
+    """The frozen distribution of a noise (one per family and df, made once and reused: freezing builds a new
+    object with its documentation every time, and a frozen distribution is only read)."""
+    key = (noise.family, noise.df) if noise.family == "student_t" else (noise.family,)
+    d = _DISTS.get(key)
+    if d is None:
+        d = _DISTS[key] = stats.t(noise.df) if noise.family == "student_t" else stats.norm()
+    return d
 
 
 def _dlogpdf(noise: Noise, z: float) -> float:

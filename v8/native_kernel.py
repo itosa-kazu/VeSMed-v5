@@ -881,3 +881,60 @@ def jac_values(t, y, in_value, in_slope, since, present, TI, TF, TP):
         out[w] = d_self
         w += 1
     return out, 0
+
+
+@njit(**OPT)
+def guard_any(y, present, part_in, factor_in, part_absent, factor_absent, flux, tau, target,
+              lin1, lin2, k_flux, k_cell, p_code, p_c0, p_c1, p_factor, f_code, f_c0, f_c1, f_flux,
+              is_eq, base_slot, absent_log, one_way, is_transfer, x_to, eq_phys, has_alg, d_v, d_marked, d_dom, o_cell, o_eqlog, o_value, o_rate):
+    """True where ``guard.check`` may find something (then Python runs it and names it); False only where every one
+    of its checks is quiet: cells (not finite, under 0, over 1), live curves outside their domain, fluxes (not
+    finite, negative, tau / T_eq not > 0, base_from absent), derived values and block outputs written to cells."""
+    n = len(y)
+    for i in range(n):
+        if present[i]:
+            v = y[i]
+            if not np.isfinite(v):
+                return True
+            if lin1[i] and v < 0:
+                return True
+            if lin2[i] and v > 1:
+                return True
+    active = np.zeros(len(flux), dtype=np.bool_)
+    for k in range(len(k_flux)):
+        if present[k_cell[k]]:
+            active[k_flux[k]] = True
+    for j in range(len(f_code)):
+        if f_code[j] >= 0 and not factor_absent[j] and active[f_flux[j]]:
+            if domain_bad(f_code[j], factor_in[j], f_c0[j], f_c1[j]):
+                return True
+    for k in range(len(p_code)):
+        fj = p_factor[k]
+        if p_code[k] >= 0 and not part_absent[k] and not factor_absent[fj] and active[f_flux[fj]]:
+            if domain_bad(p_code[k], part_in[k], p_c0[k], p_c1[k]):
+                return True
+    for j in range(len(flux)):
+        if not active[j]:
+            continue
+        f = flux[j]
+        if not np.isfinite(f) or (one_way[j] and f < 0):
+            return True
+        if is_transfer[j] and f < 0 and not present[x_to[j]] and absent_log[x_to[j]]:
+            return True
+        if is_eq[j]:
+            if not tau[j] > 0 or (eq_phys[j] and not target[j] > 0):
+                return True
+            b = base_slot[j]
+            if b >= 0 and b < n and not present[b] and absent_log[b]:
+                return True
+    if has_alg:
+        for k in range(len(d_v)):
+            if d_marked[k]:
+                continue
+            x = d_v[k]
+            if not np.isfinite(x) or (d_dom[k] == 1 and x < 0) or (d_dom[k] == 2 and not (0 <= x <= 1)):
+                return True
+        for j in range(len(o_cell)):
+            if present[o_cell[j]] and ((o_eqlog[j] and not o_value[j] > 0) or not np.isfinite(o_rate[j])):
+                return True
+    return False

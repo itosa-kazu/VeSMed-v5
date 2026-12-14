@@ -140,6 +140,92 @@ def network_jacobian(block, z: np.ndarray) -> np.ndarray:
 
 # ---------------------------------------------------------------- assembly ---
 
+class CscLayout:
+    """One fixed csc layout of a list of (row, column, value) entries: the same matrix, bit for bit, as
+    ``sp.csc_matrix((values, (rows, columns)))`` followed by ``sum_duplicates`` gives, without going through scipy's
+    constructors every step.  scipy groups the entries by column in the order given, sorts each column by row with
+    its own sort (the order of equal (row, column) pairs it leaves is read here from that same sort, run once on the
+    entries' positions), then adds every run of equal pairs left to right: ``matrix`` does those additions in that
+    order.  ``src`` maps each entry to its place in the caller's value array (``len(values)`` = an explicit 0)."""
+
+    def __init__(self, rows: np.ndarray, cols: np.ndarray, src: np.ndarray, shape: tuple[int, int]):
+        from scipy.sparse import _sparsetools
+        n_row, n_col = shape
+        nnz = len(rows)
+        idx = np.int32 if max(n_row, n_col, nnz) < 2 ** 31 - 1 else np.int64
+        indptr = np.empty(n_col + 1, dtype=idx)
+        indices = np.empty(nnz, dtype=idx)
+        pos = np.empty(nnz, dtype=float)
+        _sparsetools.coo_tocsr(n_col, n_row, nnz, cols.astype(idx), rows.astype(idx), np.arange(nnz, dtype=float),
+                               indptr, indices, pos)
+        x = sp.csc_matrix((pos, indices, indptr), shape=shape)
+        x.sort_indices()                    # scipy's own step: sorts (in place) only a column order not yet sorted
+        indptr, indices, pos = x.indptr, x.indices, x.data
+        order = src[pos.astype(np.int64)]                          # entry place of each sorted position
+        col_of = np.repeat(np.arange(n_col), np.diff(indptr))
+        new = np.r_[True, (indices[1:] != indices[:-1]) | (col_of[1:] != col_of[:-1])] if nnz else np.zeros(0, bool)
+        starts = np.flatnonzero(new)
+        run = np.diff(np.r_[starts, nnz])
+        self.first = order[starts]
+        self.adds = [(np.flatnonzero(run > j), order[starts[run > j] + j]) for j in range(1, int(run.max()) if nnz else 1)]
+        self.indices = np.ascontiguousarray(indices[starts])
+        self.indptr = np.r_[0, np.cumsum(new)][indptr].astype(idx)     # runs (unique pairs) before each column
+        self.shape = shape
+        self.ok = True
+
+    def data(self, vals: np.ndarray) -> np.ndarray:
+        ext = np.append(vals, 0.0)
+        out = ext[self.first]
+        for at, src in self.adds:
+            out[at] += ext[src]
+        return out
+
+    def matrix(self, vals: np.ndarray) -> sp.csc_matrix:
+        return sp.csc_matrix((self.data(vals), self.indices, self.indptr), shape=self.shape)
+
+    def check(self, ref: sp.csc_matrix, vals: np.ndarray) -> None:
+        got = self.matrix(vals)
+        self.ok = bool(np.array_equal(got.indptr, ref.indptr) and np.array_equal(got.indices, ref.indices)
+                       and got.data.tobytes() == ref.data.tobytes())
+
+
+class ShiftLayout:
+    """W = I - s J on J's fixed layout: bit for bit what ``(sp.identity(n, format="csc") - s * J).tocsc()`` gives.
+    scipy scales J's data (``J.data * s``), then subtracts over the union of the two patterns (1 - b where both,
+    1 - 0 on a diagonal J lacks, 0 - b where only J has it) and drops every result that is exactly 0."""
+
+    def __init__(self, J: sp.csc_matrix):
+        n = J.shape[0]
+        key_j = np.repeat(np.arange(n, dtype=np.int64), np.diff(J.indptr)) * n + J.indices
+        key_i = np.arange(n, dtype=np.int64) * (n + 1)
+        union = np.union1d(key_j, key_i)
+        self.jpos = np.searchsorted(union, key_j)
+        self.one = np.zeros(len(union))
+        self.one[np.searchsorted(union, key_i)] = 1.0
+        self.indices = (union % n).astype(J.indices.dtype)
+        self.indptr = np.r_[0, np.cumsum(np.bincount(union // n, minlength=n))].astype(J.indptr.dtype)
+        self.shape = J.shape
+        self.ok = True
+
+    def matrix(self, J: sp.csc_matrix, s: float) -> sp.csc_matrix:
+        b = np.zeros(len(self.one))
+        b[self.jpos] = J.data * s
+        w = self.one - b
+        keep = w != 0
+        if keep.all():
+            return sp.csc_matrix((w, self.indices, self.indptr), shape=self.shape)
+        return sp.csc_matrix((w[keep], self.indices[keep], np.r_[0, np.cumsum(keep)][self.indptr]), shape=self.shape)
+
+    def check(self, J: sp.csc_matrix, s: float) -> None:
+        got, ref = self.matrix(J, s), shift_scipy(J, s)
+        self.ok = bool(np.array_equal(got.indptr, ref.indptr) and np.array_equal(got.indices, ref.indices)
+                       and got.data.tobytes() == ref.data.tobytes())
+
+
+def shift_scipy(J: sp.csc_matrix, s: float) -> sp.csc_matrix:
+    return (sp.identity(J.shape[0], format="csc") - s * J).tocsc()
+
+
 class AnalyticJacobian:
     def __init__(self, c: Compiled, rhs):
         self.c, self.rhs, self.n = c, rhs, c.n
@@ -149,6 +235,8 @@ class AnalyticJacobian:
         self.memo: dict = {}             # entries by the right-hand side's exact inputs (rhs.state_key)
         self.first_derived = c.n + len(c.inputs)
         self.native = native.attach(c)   # native.py: machine code when VESMED_V8_NATIVE=1, else None (Python)
+        self.layouts: dict = {}          # CscLayout by the entries' (row, column) pattern (``_layout``)
+        self.shifts: dict = {}           # ShiftLayout by J's pattern (``shift``)
         self.width = self.first_derived          # columns carried: cells, then the outside inputs
         self._groups()
         self._pairs()
@@ -239,18 +327,59 @@ class AnalyticJacobian:
         """d(rate of every cell) / d(input j) as an (n x len(c.inputs)) matrix, column j = ``c.inputs[j]``.
         Not replaced when not finite (unlike the state Jacobian it enters the sensitivities themselves)."""
         rows, cols, vals = self.entries(t, y)
+        lay = self._layout("inputs", rows, cols, vals)
+        if lay.ok:
+            return lay.matrix(vals)
+        return self._inputs_scipy(rows, cols, vals)
+
+    def _inputs_scipy(self, rows, cols, vals) -> sp.csc_matrix:
         sel = cols >= self.n
         out = sp.csc_matrix((vals[sel], (rows[sel], cols[sel] - self.n)), shape=(self.n, len(self.c.inputs)))
         out.sum_duplicates()
         return out
 
-    def __call__(self, t: float, y: np.ndarray) -> sp.csc_matrix:
-        rows, cols, vals = self.entries(t, y)
+    def _state_scipy(self, rows, cols, vals) -> sp.csc_matrix:
         keep = cols < self.n
         rows, cols, vals = rows[keep], cols[keep], vals[keep]
         rows, cols, vals = np.r_[rows, self.rows], np.r_[cols, self.cols], np.r_[vals, np.zeros(len(self.rows))]
         J = sp.csc_matrix((vals, (rows, cols)), shape=(self.n, self.n))
         J.sort_indices()
+        return J
+
+    def _layout(self, which: str, rows, cols, vals) -> "CscLayout":
+        """The fixed csc layout of this entry pattern (made once per pattern, checked once against scipy's own
+        assembly on the values at hand: a pattern whose assembly would not match bit for bit is left to scipy)."""
+        key = (which, rows.tobytes(), cols.tobytes())
+        lay = self.layouts.get(key)
+        if lay is None:
+            if which == "state":
+                keep = cols < self.n
+                r = np.r_[rows[keep], self.rows]
+                k = np.r_[np.flatnonzero(keep), np.full(len(self.rows), len(vals))]
+                lay = CscLayout(r, np.r_[cols[keep], self.cols], k, (self.n, self.n))
+                ref = self._state_scipy(rows, cols, vals)
+            else:
+                sel = cols >= self.n
+                lay = CscLayout(rows[sel], cols[sel] - self.n, np.flatnonzero(sel), (self.n, len(self.c.inputs)))
+                ref = self._inputs_scipy(rows, cols, vals)
+            lay.check(ref, vals)
+            self.layouts[key] = lay
+        return lay
+
+    def shift(self, J: sp.csc_matrix, s: float) -> sp.csc_matrix:
+        """W = I - s J (the step's matrix) on J's fixed layout, as scipy's sum would give it."""
+        key = (J.indices.tobytes(), J.indptr.tobytes())
+        lay = self.shifts.get(key)
+        if lay is None:
+            lay = ShiftLayout(J)
+            lay.check(J, s)
+            self.shifts[key] = lay
+        return lay.matrix(J, s) if lay.ok else shift_scipy(J, s)
+
+    def __call__(self, t: float, y: np.ndarray) -> sp.csc_matrix:
+        rows, cols, vals = self.entries(t, y)
+        lay = self._layout("state", rows, cols, vals)
+        J = lay.matrix(vals) if lay.ok else self._state_scipy(rows, cols, vals)
         if np.all(np.isfinite(J.data)):
             self.last_finite = J
             return J
