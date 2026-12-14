@@ -16,9 +16,11 @@ Only fluxes that write at least one present cell are checked.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
-from . import curves
+from . import algebra, curves
 from .flux_compile import ROLE_CODE, Compiled
 from .problems import Problem
 from .rhs import Eval
@@ -33,6 +35,8 @@ def fmt(v: float) -> str:
 
 
 def slot_name(c: Compiled, slot: int) -> str:
+    if slot >= c.n + len(c.inputs):   # batch 3: a derived quantity
+        return c.derived[slot - c.n - len(c.inputs)]
     return c.cells[slot] if slot < c.n else c.inputs[slot - c.n]
 
 
@@ -43,6 +47,11 @@ def pushers(c: Compiled, ev: Eval, cell: int, sign: int) -> str:
     pick = ks[(np.sign(vals) == sign) | ~np.isfinite(vals)]
     order = sorted(pick.tolist(), key=lambda k: (-abs(ev.contribution[k]) if np.isfinite(ev.contribution[k])
                                                  else -np.inf, k))
+    if getattr(ev, "algebra", None) is not None:   # batch 3: small-network outputs push cells too
+        extra = algebra.pushers(c, ev.algebra, cell, sign)
+        if extra:
+            head = pushers(c, replace(ev, algebra=None), cell, sign) if order else ""   # the fluxes, as below
+            return "；".join(([head] if head else []) + extra)
     if not order:
         return "没有"
     return "；".join(f"{c.flux_places[c.k_flux[k]].text()} {c.flux_places[c.k_flux[k]].where}"
@@ -66,6 +75,8 @@ def check(c: Compiled, ev: Eval, y: np.ndarray, present: np.ndarray) -> list[Pro
     active = np.bincount(c.k_flux, present[c.k_cell], minlength=len(c.x_role)) > 0
     out += check_curves(c, ev, active)
     out += check_fluxes(c, ev, active, present)
+    if getattr(ev, "algebra", None) is not None:   # batch 3: derived quantities and small networks
+        out += algebra.problems_at(c, ev.algebra, ev.t, present)
     return out
 
 

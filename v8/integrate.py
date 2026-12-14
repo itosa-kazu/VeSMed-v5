@@ -27,6 +27,7 @@ from scipy.sparse.linalg import LinearOperator, gmres
 
 from . import absent, guard
 from .fdjac import GroupedDifference
+from .jacobian import AnalyticJacobian
 from .flux_compile import Compiled
 from .problems import Problem
 from .rhs import Inputs, Rhs
@@ -104,12 +105,16 @@ class Solver(BDF):
 
 
 class Run:
-    def __init__(self, c: Compiled, rtol: float, atol, solver: str):
+    def __init__(self, c: Compiled, rtol: float, atol, solver: str, jacobian: str = "difference"):
         if solver not in ("lu", "gmres"):
             raise ValueError(f"solver must be 'lu' or 'gmres', not {solver!r}")
         self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
         self.rhs = Rhs(c)
         self.jac = GroupedDifference(c, self.rhs)
+        if jacobian == "analytic":   # batch 3: closed-form Jacobian (jacobian.py); the default stays the difference
+            self.jac = AnalyticJacobian(c, self.rhs)
+        elif jacobian != "difference":
+            raise ValueError(f"jacobian must be 'difference' or 'analytic', not {jacobian!r}")
         self.stats = {"steps": 0, "rejected": 0, "solver_starts": 0, "nfev": 0, "njev": 0, "nlu": 0,
                       "linear_solves": 0, "gmres_not_converged": 0, "nonfinite_newton_matrix": 0,
                       "step_errors": 0}
@@ -276,13 +281,13 @@ def set_inputs(c: Compiled, rhs: Rhs, t: float, given: Mapping, first: bool) -> 
 
 def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), t_out=(),
-        rtol: float = RTOL, atol=ATOL, solver: str = "lu") -> Result:
+        rtol: float = RTOL, atol=ATOL, solver: str = "lu", jacobian: str = "difference") -> Result:
     """Integrate from (t0, y0) to t_stop.
 
     An output at a change time shows the state just before the change; an output
     at t0 shows the state after the changes at t0.
     """
-    r = Run(c, rtol, atol, solver)
+    r = Run(c, rtol, atol, solver, jacobian)
     r.rhs.present = present0.copy()
     y = np.array(y0, dtype=float)
     stopped = set_inputs(c, r.rhs, t0, dict(inputs0 or {}), first=True)

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import curves
+from . import algebra, curves
 from .flux_compile import KIND_ADD, ROLE_CODE, Compiled
 
 EQ = ROLE_CODE["target_equilibrium"]
@@ -59,6 +59,7 @@ class Eval:
     flux: np.ndarray           # per flux, before sign and conversion, per hour
     contribution: np.ndarray   # per contribution, in stored units per hour
     dy: np.ndarray
+    algebra: object = None     # batch 3: algebra.AlgEval (derived values, block outputs) when the model has them
 
 
 class Rhs:
@@ -80,6 +81,7 @@ class Rhs:
         self.present = np.ones(self.n, dtype=bool)
         self.inputs = Inputs(np.zeros(len(c.inputs)), np.zeros(len(c.inputs)), 0.0)
         self.calls = 0
+        self.algebra = None if getattr(c, "algebra", None) is None else algebra.Evaluator(c)   # batch 3
 
     def __call__(self, t: float, y: np.ndarray) -> np.ndarray:
         self.calls += 1
@@ -90,6 +92,10 @@ class Rhs:
         with np.errstate(all="ignore"):
             v = np.concatenate([y, self.inputs.at(t)])
             absent_slot = np.concatenate([~self.present, np.zeros(len(c.inputs), dtype=bool)])
+            alg = None
+            if self.algebra is not None:   # batch 3: derived quantities fill the slots after the inputs
+                alg = self.algebra.evaluate(v, absent_slot)
+                v, absent_slot = alg.v, alg.absent
             part_in = v[c.p_slot]
             pv = part_in.copy()
             for cid, idx in self.part_groups:
@@ -129,9 +135,12 @@ class Rhs:
             convert = np.where(c.k_convert, np.exp(-y[c.k_cell]), 1.0)
             contribution = c.k_coef * flux[c.k_flux] * convert
             dy = np.bincount(c.k_cell, contribution, minlength=self.n)
+            if alg is not None:   # batch 3: small-network outputs that write cells
+                dy = dy + self.algebra.rates(y, alg)
             dy[~self.present] = 0.0
         return Eval(t=t, part_in=part_in, factor_in=factor_in, factor_absent=factor_absent, factor=factor,
-                    product=product, tau=tau, base=base, target=target, flux=flux, contribution=contribution, dy=dy)
+                    product=product, tau=tau, base=base, target=target, flux=flux, contribution=contribution, dy=dy,
+                    algebra=alg)
 
 
 def _by_curve(ids: np.ndarray) -> list[tuple[int, np.ndarray]]:
