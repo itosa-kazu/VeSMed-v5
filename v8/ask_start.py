@@ -1,0 +1,214 @@
+"""The person's coordinates for the inverse walk, from the background group (INTERFACES_s2 steps 3 and 4).
+
+The group's people at presentation (``ensemble.walk``, those not stopped): centre = their mean, the deviations
+D = X - centre = U Σ Wᵀ (thin SVD, every direction with a singular value above numpy's rank tolerance max(N, n)·eps·Σ_max kept, so the people are
+represented exactly, no truncation); basis = W, person k's coordinates v_k = U_k Σ, v_mean = 0,
+v_cov = Σ² / (N - 1) (the people's own covariance in these coordinates).
+
+An earlier start t (case clock, < 0): the same people walked from the group's start to t (each with their own
+schedule, the walk ``ensemble.Walker.walk_one`` does, with outputs at t), centre(t) = their mean and
+basis(t) = D(t)ᵀ U Σ⁻¹ — the least-squares map from the same v_k to their states at t.  The people's deviations at
+any time and their coordinates both sum to zero over the people, so every person is exactly centre(t) + basis(t) v_k
+at every t: one v names one person at every moment (INTERFACES_s2 step 3).  At t = 0 this gives basis = W.
+
+Cells present in only some of the people: not present in the centre; listed by name (``notes``).  Inputs at t: each
+person's ``treatment.after_presentation``; an input whose value differs between people gets their mean, listed by
+name.  A time before the group's walk start, or a person whose walk stops before t: no state there, by name
+(``Start.problems``), the hypothesis is then left unbuilt by ``hypotheses.WalkProblem``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Mapping, Sequence
+
+import numpy as np
+
+from . import ensemble, hypotheses, integrate, treatment
+from .population import draw as draw_people
+
+
+@dataclass
+class Coordinates:
+    centre: np.ndarray
+    basis: np.ndarray                 # n x d
+    present: np.ndarray
+    v_mean: np.ndarray
+    v_cov: np.ndarray
+    v_people: np.ndarray              # N x d: the group's people (ok ones, in order) in these coordinates
+    people: list[int]                 # their index in the group
+    U: np.ndarray                     # N x d
+    sv: np.ndarray                    # Σ
+    notes: list[str] = field(default_factory=list)
+
+
+def coordinates(g: ensemble.Group) -> tuple[Coordinates | None, list[str]]:
+    people = [k for k in range(g.n) if k not in g.stopped]
+    if len(people) < 2:
+        return None, [f"走到就诊的人只有 {len(people)} 个（共 {g.n} 个），定不出人与人之间的方向"]
+    X, P = g.end[people], g.present[people]
+    common = P.all(axis=0)
+    notes = []
+    some = np.where(P.any(axis=0) & ~common)[0]
+    if len(some):
+        notes.append("只在部分人身上有的格，中心里当作没有：" + "、".join(
+            f"{g.cells[i]}（{int(P[:, i].sum())}/{len(people)} 人有）" for i in some))
+    centre = np.where(common, np.nan_to_num(X).mean(axis=0), 0.0)
+    D = np.where(common, np.nan_to_num(X) - centre, 0.0)
+    U, s, Wt = np.linalg.svd(D, full_matrices=False)
+    keep = s > s.max() * max(D.shape) * np.finfo(float).eps if s.size and s.max() > 0 else np.zeros(0, bool)
+    if not keep.any():
+        return None, [f"{len(people)} 个人在就诊时的状态完全相同，没有人与人之间的方向"]
+    U, s, W = U[:, keep], s[keep], Wt[keep].T
+    V = U * s
+    cov = np.diag(s ** 2 / (len(people) - 1))
+    return Coordinates(centre, W, common, np.zeros(len(s)), cov, V, people, U, s, notes), []
+
+
+class Starts:
+    """``start_at(t)`` for ``hypotheses.WalkProblem``: the first call walks the people once to every time in
+    ``times`` (all the starts the search can ask for) and keeps them; later calls read from that."""
+
+    def __init__(self, model, g: ensemble.Group, co: Coordinates, reported: Mapping, plan: treatment.Plan,
+                 times: Sequence[float], t_end: float):
+        self.m, self.c, self.g, self.co = model, model.compiled, g, co
+        self.reported, self.plan, self.t_end = reported, plan, float(t_end)
+        self.times = sorted({float(t) for t in times if t < 0.0})
+        self.states: dict[float, hypotheses.Start] | None = None
+        self.seconds = 0.0
+        self.input_notes: list[str] = []
+
+    def walker(self) -> ensemble.Walker:
+        ages = sorted({a for a, _ in self.m.loaded.schema.reference_ages})
+        return ensemble.Walker(self.m, float(ages[0]), self.g.age_years, self.reported, self.g.n, self.g.seed,
+                               plan=self.plan)
+
+    def schedules(self) -> tuple[list, list[str]]:
+        """Each of the people's schedules (no walking): for the inputs at the given start."""
+        w = self.walker()
+        people = draw_people(self.m.loaded.schema, self.g.n, self.g.seed)
+        out, why = [], []
+        for k in self.co.people:
+            plan, _, found = w.prepare(people, k)
+            if found:
+                why += ensemble.texts(k, found)
+            else:
+                out.append(plan[2])
+        return out, why
+
+    def inputs(self, schedules: Sequence, t: float) -> tuple[dict, list[str]]:
+        each = [treatment.after_presentation(self.c, sch, self.plan, t) for sch in schedules]
+        out, differ = {}, []
+        for name in each[0]:
+            vals = [e[name] for e in each]
+            if all(v == vals[0] for v in vals):
+                out[name] = vals[0]
+            elif all(isinstance(v, tuple) for v in vals):
+                out[name] = tuple(float(np.mean([v[i] for v in vals])) for i in range(len(vals[0])))
+                differ.append(name)
+            else:
+                out[name] = float(np.mean([float(v) for v in vals]))
+                differ.append(name)
+        return out, differ
+
+    def walk_all(self) -> None:
+        import time as _time
+        clock = _time.perf_counter()
+        w = self.walker()
+        people = draw_people(self.m.loaded.schema, self.g.n, self.g.seed)
+        got: dict[float, list] = {t: [] for t in self.times}
+        why: dict[float, list[str]] = {t: [] for t in self.times}
+        schedules = []
+        for k in self.co.people:
+            plan, _, found = w.prepare(people, k)
+            if found:
+                for t in self.times:
+                    why[t].append(f"第 {k} 人准备不了：" + "；".join(ensemble.texts(k, found)))
+                continue
+            sch = plan[2]
+            schedules.append(sch)
+            outs, stops = walk_to(w, plan, self.g.atol, [sch.t_end + t for t in self.times])
+            for t in self.times:
+                tg = sch.t_end + t
+                if tg < sch.t_start:
+                    why[t].append(f"早于团的前推起点（第 {k} 人从就诊前 {sch.t_end - sch.t_start:.10g} h 起走）")
+                elif tg in outs:
+                    got[t].append(outs[tg])
+                else:
+                    why[t].append(f"第 {k} 人没走到这里：" + "；".join(stops))
+        self.states = {}
+        for t in self.times:
+            if why[t] or len(got[t]) != len(self.co.people):
+                self.states[t] = hypotheses.Start(problems=tuple(dict.fromkeys(why[t])) or ("没有状态",))
+                continue
+            self.states[t] = self.at(t, got[t], schedules)
+        self.seconds = _time.perf_counter() - clock
+
+    def at(self, t: float, got: list, schedules) -> hypotheses.Start:
+        X = np.stack([y for y, _ in got])
+        P = np.stack([p for _, p in got])
+        common = P.all(axis=0)
+        centre = np.where(common, np.nan_to_num(X).mean(axis=0), 0.0)
+        D = np.where(common, np.nan_to_num(X) - centre, 0.0)
+        basis = D.T @ self.co.U / self.co.sv
+        inputs0, differ = self.inputs(schedules, t)
+        if differ:
+            self.input_notes.append(f"{t:.10g} h：人与人不同的输入取 {len(schedules)} 人的平均：" + "、".join(differ))
+        return hypotheses.Start(centre, basis, common, inputs0, self.plan.changes(self.c, t, self.t_end))
+
+    def __call__(self, t: float) -> hypotheses.Start:
+        if self.states is None:
+            self.walk_all()
+        t = float(t)
+        if t not in self.states:
+            return hypotheses.Start(problems=(f"{t:.10g} h 不在事先算好的起点里",))
+        return self.states[t]
+
+
+def walk_to(w: ensemble.Walker, plan, atol: np.ndarray, times: Sequence[float]):
+    """One person's walk as ``Walker.walk_one`` does it (pieces between the schedule's jumps, the jumps at their
+    times), stopped after the last of ``times`` (group clock) and read at each of them: ({t: (y, present)}, stops)."""
+    y, present, sch = plan[0].copy(), plan[1].copy(), plan[2]
+    want = sorted(t for t in times if t >= sch.t_start)
+    if not want:
+        return {}, []
+    last = want[-1]
+    t = sch.t_start
+    outs: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+    if t in want:
+        outs[t] = (np.where(present, y, np.nan), present.copy())
+    for t_j in sorted({j.t for j in sch.jumps if j.t <= last} | {last}):
+        if t_j > t:
+            here = [x for x in want if t < x <= t_j]
+            r = integrate.run(w.c, y, present, t, t_j, inputs0=sch.inputs_at(w.c, t), changes=sch.changes(w.c, t, t_j),
+                              t_out=here, rtol=w.rtol, atol=atol, solver=w.solver, jacobian=w.jacobian)
+            for k, tk in enumerate(r.t):
+                outs.setdefault(float(tk), (r.y[k].copy(), r.present[k].copy()))
+            if r.stopped:
+                return outs, [str(p) for p in r.stopped]
+            y, present, t = np.where(r.present_end, r.y_end, 0.0), r.present_end.copy(), t_j
+        for jump in (j for j in sch.jumps if j.t == t_j):
+            from . import background
+            found = background.apply_jump(w.c, y, present, jump)
+            if found:
+                return outs, [str(p) for p in found]
+    return outs, []
+
+
+
+def pre_trajectory(st: Starts, names: Sequence[str]):
+    """The pre-onset trajectory the onset-time prior reads (``disease.Trajectory``, group clock): the people's mean
+    state at each start that has one and at presentation, the inputs ``names`` averaged over their schedules
+    (clock = reference age + t / 8766 as ``disease.trajectory_of``)."""
+    from . import disease as D
+    if st.states is None:
+        st.walk_all()
+    schedules, _ = st.schedules()
+    rows = [(t, s.centre, s.present) for t, s in sorted(st.states.items()) if not s.problems]
+    rows.append((0.0, st.co.centre, st.co.present))
+    t_end = schedules[0].t_end
+    ts = np.array([t + t_end for t, _, _ in rows])
+    y = np.stack([np.where(p, c, np.nan) for _, c, p in rows])
+    pres = np.stack([p for _, _, p in rows])
+    inputs = [{n: float(np.mean([(s.ref_age + tg / D.HOURS_PER_YEAR) if n == D.CLOCK else s.value(n, tg)
+                                 for s in schedules])) for n in names} for tg in ts.tolist()]
+    return D.Trajectory(ts, y, pres, inputs), t_end
