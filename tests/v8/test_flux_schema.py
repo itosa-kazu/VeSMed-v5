@@ -60,7 +60,7 @@ class Clean(unittest.TestCase):
     def test_outside_inputs_and_later_sections(self):
         head = ("background_inputs:\n  - {name: bg.smoke, name_ja: 喫煙, name_en: Smoking}\n"
                 "treatments:\n  - {treatment_id: drug_a, name_ja: 薬A, name_en: Drug A}\n"
-                "derived:\n  - {name: d.sum, name_ja: 和, name_en: Sum}\n")
+                "derived:\n  - {name: d.sum, name_ja: 和, name_en: Sum, unit: u, expr: \"d.x + d.s\"}\n")
         loaded, found = check("""\
   - {target: d.x, role: production, source: bg.smoke, kernel: linear, weight: 1.0,
      gates: [{var: bg.age_years, transform: linear}, {var: input.drug_a, transform: linear}]}
@@ -70,8 +70,10 @@ class Clean(unittest.TestCase):
         self.assertEqual(sorted(loaded.fluxes.inputs), ["bg.age_years", "bg.smoke", "input.drug_a"])
         self.assertEqual(len(loaded.fluxes.later), 1)
         text = "\n".join(loaded.not_checked)
-        self.assertIn("background_inputs, treatments, derived", text)
-        self.assertIn("读代数量 d.sum，这一批不编译", text)
+        self.assertIn("background_inputs, treatments", text)
+        self.assertNotIn("derived", text)                  # batch 3 reads derived quantities
+        self.assertNotIn("这一批不编译", text)
+        self.assertEqual(loaded.compiled.derived, ("d.sum",))
 
     def test_disease_file_is_left_to_its_batch(self):
         loaded, found = check("  - {target: d.x, role: production, weight: 1.0, source: disease.intensity, "

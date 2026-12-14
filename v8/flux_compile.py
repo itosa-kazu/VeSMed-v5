@@ -31,6 +31,7 @@ from .names import Place
 from .problems import Problem
 from .schema import FREE, NONNEG, UNIT, Schema, check_tree
 from .yaml_load import Tree, load_tree
+from . import algebra
 
 HOURS_PER_YEAR = 8766.0   # 约定 0.4: 1 year = 365.25 x 24 hours (calendar, not a model number)
 
@@ -88,6 +89,9 @@ class Compiled:
     n_sums: int
     jac_rows: np.ndarray
     jac_cols: np.ndarray
+    # batch 3: derived quantities (slots after the inputs, by name) and the program reading them
+    derived: tuple[str, ...] = ()
+    algebra: object = None       # algebra.Program, or None when the files have no derived / neural_blocks
 
     @property
     def n(self) -> int:
@@ -101,6 +105,10 @@ class Compiled:
         h = hashlib.sha256()
         for f in fields(self):
             v = getattr(self, f.name)
+            if f.name in ("derived", "algebra"):   # batch 3: absent from files without them (same digest as before)
+                if v:
+                    h.update(f.name.encode() + b"\0" + (v.digest_bytes() if f.name == "algebra" else repr(v).encode()))
+                continue
             h.update(f.name.encode() + b"\0")
             if isinstance(v, np.ndarray):
                 h.update(str(v.dtype).encode() + repr(v.shape).encode() + np.ascontiguousarray(v).tobytes())
@@ -246,6 +254,7 @@ class Loaded:
     compiled: Compiled | None            # None while there is any problem
     problems: list[Problem] = field(default_factory=list)
     not_checked: list[str] = field(default_factory=list)
+    algebra: object = None               # batch 3: algebra.AlgebraSchema when the files have derived / neural_blocks
 
 
 def load(root: Path, inputs: dict[str, Place] | None = None, parser: str = "auto") -> Loaded:
@@ -253,7 +262,88 @@ def load(root: Path, inputs: dict[str, Place] | None = None, parser: str = "auto
     tree = load_tree(Path(root), parser=parser)
     s = check_tree(tree)
     fs = check_fluxes(tree, s, inputs)
+    if algebra.has_algebra(tree):   # batch 3: derived quantities and small networks
+        return _load_with_algebra(tree, s, fs)
     problems = tree.problems + s.problems + fs.problems
     # fs.not_checked re-lists every key batch 1 listed, minus the flux keys this batch checks.
     compiled = None if problems else compile_fluxes(s, fs)
     return Loaded(tree, s, fs, compiled, problems, list(fs.not_checked))
+
+
+# ------------------------------------------------- batch 3: derived and blocks ---
+
+class _AlgebraBuilder(_Builder):
+    """The builder with derived quantities as slots after the inputs (numbered by name)."""
+
+    def __init__(self, s: Schema, fs: FluxSchema, alg: "algebra.AlgebraSchema"):
+        super().__init__(s, fs)
+        self.inputs = tuple(sorted(set(self.inputs) | alg.inputs()))
+        self.slot = {name: i for i, name in enumerate(self.cells)}
+        self.slot.update({name: len(self.cells) + j for j, name in enumerate(self.inputs)})
+        self.first_derived = len(self.cells) + len(self.inputs)
+        self.derived = tuple(sorted(alg.producer))
+        self.slot.update({name: self.first_derived + k for k, name in enumerate(self.derived)})
+
+
+def _compiled_from(b: _Builder, s: Schema) -> Compiled:
+    """The arrays of ``compile_fluxes`` from a builder that has seen every flux (same layout)."""
+    cells = [s.cells[name] for name in b.cells]
+    arr = lambda rows, i, dt: np.array([r[i] for r in rows], dtype=dt)   # noqa: E731
+    params = lambda rows, i: np.array([r[i] for r in rows], dtype=float).reshape(len(rows), curves.WIDTH)  # noqa: E731
+    P, F, X, K = b.parts, b.factors, b.fluxes, b.contrib
+    return Compiled(
+        cells=b.cells, inputs=b.inputs, cell_places=tuple(cell.place for cell in cells),
+        scale=np.array([SCALE_CODE[cell.scale] for cell in cells], dtype=np.int8),
+        domain=np.array([DOMAIN_CODE[cell.domain] for cell in cells], dtype=np.int8),
+        absent_log=np.array([cell.absent_by_default and cell.scale == "log" for cell in cells], dtype=bool),
+        absent_zero=np.array([cell.absent_by_default and cell.scale == "linear" for cell in cells], dtype=bool),
+        extinction=np.array([float("nan") if cell.extinction_log is None else float(cell.extinction_log)
+                             for cell in cells], dtype=float),
+        p_factor=arr(P, 0, np.int64), p_slot=arr(P, 1, np.int64), p_weight=arr(P, 2, float),
+        p_curve=arr(P, 3, np.int64), p_params=params(P, 4),
+        f_curve=arr(F, 0, np.int64), f_params=params(F, 1), f_kind=arr(F, 2, np.int8),
+        f_group=arr(F, 3, np.int64), f_flux=arr(F, 4, np.int64), f_absent_value=arr(F, 5, float),
+        f_weight=arr(F, 6, float),
+        flux_places=tuple(r[0] for r in X), x_role=arr(X, 1, np.int8), x_target=arr(X, 2, np.int64),
+        x_from=arr(X, 3, np.int64), x_to=arr(X, 4, np.int64), x_weight=arr(X, 5, float),
+        x_physical=arr(X, 6, bool), x_rate=arr(X, 7, float), x_main=arr(X, 8, np.int64),
+        x_tau=arr(X, 9, np.int64), x_tau_base=arr(X, 10, float), x_base=arr(X, 11, float),
+        x_base_slot=arr(X, 12, np.int64), x_add=arr(X, 13, np.int64),
+        k_flux=arr(K, 0, np.int64), k_cell=arr(K, 1, np.int64), k_coef=arr(K, 2, float),
+        k_convert=arr(K, 3, bool), n_products=b.n_products, n_sums=b.n_sums,
+        jac_rows=np.zeros(0, np.int64), jac_cols=np.zeros(0, np.int64))
+
+
+def compile_all(s: Schema, fs: FluxSchema, alg: "algebra.AlgebraSchema") -> Compiled:
+    """Fluxes (also those reading derived quantities), derived quantities and blocks (call only without problems)."""
+    every = FluxSchema(fluxes=list(fs.fluxes) + list(fs.later), inputs=fs.inputs, derived=fs.derived)
+    b = _AlgebraBuilder(s, every, alg)
+    for x in sorted(every.fluxes, key=lambda x: (x.place.file, x.place.line or 0, x.place.where)):
+        b.flux(x)
+    c = _compiled_from(b, s)
+    c.derived = b.derived
+    c.algebra = algebra.compile_program(alg, s, b.slot, b.derived, b.first_derived)
+    c.jac_rows, c.jac_cols = algebra.sparsity(c)
+    return c
+
+
+def _not_checked_now(lines: list[str]) -> list[str]:
+    """``check_fluxes``' not-checked lines without what this batch now reads (derived, neural_blocks)."""
+    out = []
+    for line in lines:
+        if line.endswith("这一批不编译"):
+            continue
+        head, sep, keys = line.rpartition(": ")
+        kept = [k for k in keys.split(", ") if k not in ("derived", "neural_blocks")] if sep else [line]
+        if kept and sep:
+            out.append(f"{head}: {', '.join(kept)}")
+        elif kept:
+            out.append(line)
+    return out
+
+
+def _load_with_algebra(tree: Tree, s: Schema, fs: FluxSchema) -> Loaded:
+    alg = algebra.check_algebra(tree, s, fs)
+    problems = tree.problems + s.problems + fs.problems + alg.problems
+    compiled = None if problems else compile_all(s, fs, alg)
+    return Loaded(tree, s, fs, compiled, problems, _not_checked_now(list(fs.not_checked)), alg)
