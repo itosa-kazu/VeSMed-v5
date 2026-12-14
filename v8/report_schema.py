@@ -65,8 +65,9 @@ def check_report(tree: Tree, s: Schema, tag: str) -> str:
     if s.not_checked:
         out += ["", "下面这些文件里的段落属于后面几趟（通路、代数量、背景、治疗、检查、病），这一次只核了格和人群起点，没有核它们："]
         out += [f"  {line}" for line in s.not_checked]
-    out += ["", "问题按开头的字粗分的条数（只为一眼看出哪类多）："]
-    out += [f"  {k}: {n}" for k, n in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if problems:
+        out += ["", "问题按开头的字粗分的条数（只为一眼看出哪类多）："]
+        out += [f"  {k}: {n}" for k, n in sorted(kinds.items(), key=lambda kv: (-kv[1], kv[0]))]
     return "\n".join(out) + "\n"
 
 
