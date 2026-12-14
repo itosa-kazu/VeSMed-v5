@@ -1,8 +1,9 @@
 """Plain-text reports on the mechanism files for Gemini (写法约定 定稿 §10 items 1 and 4).
 
-- 读核结果: every problem, one line each (file:line: where: what); what is not
-  checked in this batch (the background sections, §6, are another batch's);
-  how many derived quantities, blocks and fluxes were read.
+- 读核结果: every problem, one line each (file:line: where: what); the
+  warnings "按写法看可能出定义域" apart (``domain_warn``, not problems); what is
+  not checked here (the background sections, §6, are in ``report_check``'s
+  read-check); how many derived quantities, blocks and fluxes were read.
 - 漂移表: people drawn from the population start walk N days with no push;
   every cell and derived quantity at the start and after N days, in its own
   unit (log cells as e^u, log_capacity as e^eta), sorted by relative change.
@@ -25,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import absent
+from . import absent, domain_warn
 from .flux_compile import Loaded, load
 from .population import draw
 from .probes import Probe, Walked, drift, read_probes, walk
@@ -76,6 +77,10 @@ def check_report(loaded: Loaded, tag: str) -> str:
     out = [f"读核结果（机制，{tag}）", "",
            f"读了 {len(loaded.tree.docs)} 个 YAML 文件；问题 {len(mine)} 条。每条一行：文件:行号: 位置: 哪里不对。", ""]
     out.append(render(mine).rstrip("\n") if mine else "没有问题。")
+    warned = [p for p in domain_warn.warnings(loaded) if not is_background(p.file)]
+    out += ["", f"告警：按写法看可能出定义域（{len(warned)} 处；不算错：约定 2.3 写了定义域的曲线直接读了可以取负的存储值，"
+                "真负了走到那一刻按名停）：", ""]
+    out.append(render(warned).rstrip("\n") if warned else "没有。")
     out += ["", "这一批没核："]
     for display in sorted(loaded.tree.docs):
         doc = loaded.tree.docs[display]

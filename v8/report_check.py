@@ -16,6 +16,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from . import domain_warn
 from .background_schema import Model, load
 from .flux_schema import block_items
 from .problems import render
@@ -50,6 +51,10 @@ def check_report(m: Model, tag: str) -> str:
     out.append(render(m.problems).rstrip("\n") if m.problems else "没有问题。")
     if m.warnings:
         out += ["", "告警（不算错，单列；约定 6.4 第 5 条）：", ""] + [render(m.warnings).rstrip("\n")]
+    warned = [p for p in domain_warn.warnings(m.loaded) if "/background_mechanisms/" in f"/{p.file}"]
+    out += ["", f"告警：背景文件里按写法看可能出定义域（{len(warned)} 处；不算错：约定 2.3 写了定义域的曲线直接读了可以取负的"
+                "存储值；机制文件里的见机制读核）：", ""]
+    out.append(render(warned).rstrip("\n") if warned else "没有。")
     used = readers(m)
     idle = [i for n, i in sorted(m.background.inputs.items()) if not any(used[k][n] for k in used)]
     if idle:

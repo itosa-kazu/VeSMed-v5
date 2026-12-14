@@ -26,6 +26,7 @@ class ReportCheck(unittest.TestCase):
         check = files["读核结果_试.txt"]
         self.assertIn("问题 1 条", check)   # d.load listed but not written (an add on a log_capacity cell is 7.2's)
         self.assertNotIn("events[1].actions[0].op", check)
+        self.assertIn("告警：背景文件里按写法看可能出定义域（0 处", check)
         self.assertIn("bg.allergen | アレルゲン曝露 | Allergen | recent_exposure", files["名字表_试.txt"])
         self.assertIn("model/observations/o.yaml | observations | 2", files["这一批没核的段.txt"])
         self.assertEqual(files, self.run_report(bad))
