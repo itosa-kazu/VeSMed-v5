@@ -85,6 +85,28 @@ class Timetable(unittest.TestCase):
             self.assertIn("bg.preg: duration_h = -2.0：时长 / 距今不能为负", text)
             self.assertIn("bg.allergen: hours_before_presentation = -1.0：时长 / 距今不能为负", text)
 
+    def test_pack_years_is_taken_carried_and_named_as_not_used(self):
+        # 约定 t6 6.4 第 2 条: 病例只给 pack_years 或二元 true 时，由上述 prior 补全缺失的起止年龄/强度
+        # (how pack_years turns into the input's numbers is not written: taken, kept as given, said not used)
+        given = {"bg.smoke": {"present": True, "pack_years": 20.0}}
+        items, sch, found = person(given, seed=7, who=3)
+        self.assertEqual(found, [])
+        plain = person({"bg.smoke": {"present": True}}, seed=7, who=3)
+        self.assertEqual(items["bg.smoke"].segments, plain[0]["bg.smoke"].segments)   # the prior fills, pack_years moves nothing
+        self.assertEqual(sch.windows, plain[1].windows)
+        self.assertEqual(items["bg.smoke"].carried, (("pack_years", 20.0),))
+        self.assertEqual(plain[0]["bg.smoke"].carried, ())
+        self.assertEqual(B.not_used(BG, given),
+                         ["bg.smoke.pack_years = 20.0：收下、原样带着，没用上（约定 6.4 第 2 条只写「病例只给 pack_years 或二元 "
+                          "true 时，由上述 prior 补全缺失的起止年龄/强度」，没写 pack_years 怎么折成背景输入的量）"])
+        self.assertEqual(B.not_used(BG, REPORTED), [])
+        text = "\n".join(p.text() for p in person({"bg.smoke": {"present": True, "pack_years": "x"},
+                                                   "bg.ckd": {"present": True, "pack_years": 3.0}})[2])
+        self.assertIn("bg.smoke.pack_years: 要一个有限的数，给的是 'x'", text)
+        self.assertIn("bg.ckd.pack_years: chronic_condition 的背景没有这一项", text)
+        text = "\n".join(p.text() for p in person({"bg.smoke": {"present": False, "pack_years": 3.0}})[2])
+        self.assertIn("bg.smoke: 写了没有（present: false），又给了它的数", text)
+
 
 class BelowReferenceAge(unittest.TestCase):
     """t5c 6.2: the two cases that no longer stop."""

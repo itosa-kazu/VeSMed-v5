@@ -3,7 +3,8 @@
 - observations (§9): observation_id, 日本語 / English, kind; continuous: the main unit and the other units
   (``alt_units``); ordinal: the level names.  In the files' order.
 - background inputs (§6.1): name, 日本語 / English, kind, unit, and the numbers a case may give for that kind
-  in a unit of time (``background.WHEN``) or, for ``time_course``, as segments (``background.SEGMENT_FIELDS``).
+  in a unit of time (``background.WHEN``) or, for ``time_course``, as segments (``background.SEGMENT_FIELDS``)
+  or as a number carried as given (``background.CARRIED``: pack_years, t6 6.4 第 2 条; not read by the walk).
   ``present`` is always there.  The kind's ξ (``background.XI``: severity / intensity, a number without unit
   on the model's own scale) is not offered: a case does not write it, so it is drawn from the prior.  By name.
 - treatments (§8): treatment_id, 日本語 / English, mode, dose_unit (none: no dose concept), default_route; the
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import observe
-from .background import SEGMENT_FIELDS, WHEN
+from .background import CARRIED, SEGMENT_FIELDS, WHEN
 from .background_schema import Model, load as load_model
 from .flux_compile import HOURS_PER_YEAR
 from .observe import ObservationSchema
@@ -54,7 +55,7 @@ class BgRow:
     name_en: str
     kind: str
     unit: str | None
-    numbers: tuple[str, ...]          # the WHEN field of the kind, or "segments" (time_course); () for binary
+    numbers: tuple[str, ...]          # the WHEN field of the kind, or "segments" + CARRIED (time_course); () for binary
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,8 @@ def tables(os_: ObservationSchema, model: Model) -> Tables:
     bg = []
     for name in sorted(model.background.inputs):
         inp = model.background.inputs[name]
-        numbers = (WHEN[inp.kind],) if inp.kind in WHEN else (SEGMENTS,) if inp.kind == "time_course" else ()
+        numbers = ((WHEN[inp.kind],) if inp.kind in WHEN else (SEGMENTS,) if inp.kind == "time_course" else ()) \
+            + CARRIED.get(inp.kind, ())
         bg.append(BgRow(name, inp.name_ja or "", inp.name_en or "", inp.kind, inp.unit, numbers))
     tx = tuple(TxRow(t.treatment_id, t.name_ja, t.name_en, t.mode, t.dose_unit, t.default_route)
                for _, t in sorted(model.treatments.treatments.items()))
@@ -135,6 +137,8 @@ def _number(field: str, unit: str | None) -> str:
     if field == SEGMENTS:
         return (f"{SEGMENTS}：每段 {{{', '.join(SEGMENT_FIELDS)}}}（年龄按岁；至今 end_age_years 写 null；"
                 f"intensity 按 {_cell(unit) or '这一项的单位'}）")
+    if any(field in keys for keys in CARRIED.values()):
+        return f"{field}：一个数（原文的写法照抄，不换算）"
     return f"{field}：一段时间 {{\"value\": 数, \"unit\": {' / '.join(TIME_UNITS)}}}"
 
 

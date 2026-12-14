@@ -178,6 +178,19 @@ class Background(unittest.TestCase):
         ci = case(bg=[{"name": "bg.smoke", "present": True, "segments": seg, "source": "s"}])
         self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "segments": seg}})
 
+    def test_pack_years_passed_as_written_and_named_as_not_used(self):
+        ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "source": "20 pack-years"}])
+        self.assertEqual(why(ci), [])
+        self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "pack_years": 20}})
+        self.assertEqual(len(background.not_used(N.model.background, ci.reported())), 1)
+        self.assertIn("bg.smoke.pack_years = 20", background.not_used(N.model.background, ci.reported())[0])
+        bad = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": "x", "source": "s"},
+                       {"name": "bg.ckd", "present": True, "pack_years": 20, "source": "s"}])
+        self.assertEqual(bad.background, [])
+        self.assertEqual(why(bad), [
+            "background[0] bg.smoke: bg.smoke.pack_years: 要一个有限的数，给的是 'x'",
+            "background[1] bg.ckd: 认不出的字段 'pack_years'（能写：name, present, source, duration_years）"])
+
     def test_refused_by_name(self):
         ci = case(bg=[{"name": "bg.ckd", "present": False, "duration_years": {"value": 1, "unit": "year"}, "source": "s"},
                       {"name": "bg.old_mi", "present": True, "years_ago": {"value": 6, "unit": "month"}, "source": "s"},

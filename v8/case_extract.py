@@ -74,7 +74,7 @@ RULES = """# 抽取的规矩（只做这一件事）
 - `age_years`：原文的岁数（没写就 null），`age_source` 抄原文那一句。
 - 背景表里的项：原文说有，`present` 写 true；原文明说没有，写 false；原文没提到的不写。
 - 表里列的那个数，原文写了才写：一段时间写 `{"value": 数, "unit": "hour" / "day" / "week" / "year"}`；
-  `segments` 每段的三个数原文都写了才写。
+  `segments` 每段的三个数原文都写了才写；`pack_years` 写原文的数。
 
 ## 治疗
 - `start`、`stop` 用上面「时刻」的写法；原文没说停的，`stop` 写 null。

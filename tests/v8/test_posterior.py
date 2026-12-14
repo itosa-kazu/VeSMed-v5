@@ -29,8 +29,12 @@ class Merging(unittest.TestCase):
             self.assertAlmostEqual(p, math.exp(ev[k] - top) / Z, places=8)
         dis = po.by_disease(post)
         self.assertAlmostEqual(dis["d0"], sum(p for k, p in post.probs.items() if "d0" in k), places=12)
-        grp = po.by_group(post, {"d0": "g", "d1": "g"})
+        grp = po.by_group(post, {"g": ("d0", "d1"), "h": ("d1", "d2"), "e": ()})     # d1 in two groups
         self.assertAlmostEqual(grp["g"], sum(p for k, p in post.probs.items() if {"d0", "d1"} & set(k)), places=12)
+        self.assertAlmostEqual(grp["h"], sum(p for k, p in post.probs.items() if {"d1", "d2"} & set(k)), places=12)
+        self.assertEqual(grp["e"], 0.0)
+        self.assertTrue(all(v <= 1.0 + 1e-12 for v in grp.values()))
+        self.assertEqual(po.by_group(post, {}), {})
         self.assertIsNone(post.catchall)
         self.assertTrue(any("都不像" in n for n in post.notes))
 

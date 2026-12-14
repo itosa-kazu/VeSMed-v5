@@ -4,8 +4,9 @@
   priors already carry how common each disease is; no other weight).  What the search left outstanding (``omitted``,
   under its tolerance) and what got no evidence (``unassessed``, mass unknown) are carried along, never folded in.
 - ``by_disease``: P(this disease is present) = Σ over hypotheses that contain it (singles, pairs, the same disease
-  twice).  Leaves into parent groups (§6 step 5 "叶 / 父组照 tree 合并") only through ``by_group(mapping)``: the
-  convention's §7 has no parent field (b6 #7), so no mapping is read from the model here.
+  twice).  ``by_group(groups)``: the optional post-hoc groups of 约定 7.4 (``model/disease_groups.yaml``, read and
+  checked by ``disease_groups.read``; group_id -> members, a disease in no group, one or several), P(g) = Σ over
+  hypotheses that meet the group.  No file = no groups, only the per-disease posteriors.
 - ``catchall``: P(some hypothesis containing the is_unlisted_catchall disease), None when none was in the search
   (then the entry says it cannot give 「都不像」 and prints ``fit_per_finding`` of the best hypothesis instead).
 - ``mixture``: the posterior as Gaussian components (each distinct peak of each hypothesis, weight P(H) × the peak's
@@ -60,6 +61,9 @@ def posterior(search: Search) -> Posterior:
         notes.append(f"搜索停下时还有估计 {search.omitted:.3g} 的质量没细算（容差 {search.tol:g}），不在这些概率里")
     if search.unassessed:
         notes.append("没有证据、质量不知道的假设：" + "、".join("+".join(k) or "（无急性病）" for k in search.unassessed))
+    hits = [f"{'+'.join(k)}：{'、'.join(search.records[k].boundary)}" for k in ev if search.records[k].boundary]
+    if hits:
+        notes.append("onset_boundary_hit（起病时刻停在走的起点上，证据按截断边界近似，约定 7.1）：" + "；".join(hits))
     if not has_catchall:
         notes.append("名单外的病因过程不在搜索里：这一版算不出「都不像」，只报最好假设对每条所见的拟合")
     return Posterior(probs, ev, search.omitted, list(search.unassessed), catch, notes)
@@ -73,12 +77,11 @@ def by_disease(post: Posterior) -> dict[str, float]:
     return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
-def by_group(post: Posterior, group_of: Mapping[str, str]) -> dict[str, float]:
-    """P(some disease of the group is present); a disease without a group is its own."""
-    out: dict[str, float] = {}
-    for key, p in post.probs.items():
-        for g in {group_of.get(d, d) for d in key}:
-            out[g] = out.get(g, 0.0) + p
+def by_group(post: Posterior, groups: Mapping[str, Sequence[str]]) -> dict[str, float]:
+    """约定 7.4: P(g | data) = Σ over hypotheses H with H ∩ g ≠ ∅ of P(H | data), for every group of the table
+    (``disease_groups.read(...).table()``: group_id -> members; a disease may be in no group, one or several).
+    An empty table (no file) gives {}: the per-disease posteriors stand alone."""
+    out = {g: sum(p for key, p in post.probs.items() if set(key) & set(members)) for g, members in groups.items()}
     return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
 
 

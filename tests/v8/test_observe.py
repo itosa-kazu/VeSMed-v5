@@ -197,6 +197,10 @@ class Checks(unittest.TestCase):
                  "observations[0].alt_units.degF.offset: 要一个有限的数")
         self.has(one(CONT + noise + "    alt_units:\n      degF: {scale: 0.5, offst: 1}\n"),
                  "认不出的字段 'offst'（最像：offset）")
+        for v in ("0.0", "-0.5"):   # t6 细则 1: scale > 0, <= 0 报错
+            self.has(one(CONT + noise + f"    alt_units:\n      degF: {{scale: {v}, offset: -17.0}}\n"),
+                     f"observations[0].alt_units.degF.scale: 换算的 scale 要 > 0，读到的是 {float(v)!r}"
+                     "（约定 9 细则 1：写 <= 0 直接报错，防止 <x / >x 删失方向翻转）")
 
     def test_negative_delay_stops_by_name(self):
         # 约定 9 细则 5: delay_h >= 0, a negative one stops with an error

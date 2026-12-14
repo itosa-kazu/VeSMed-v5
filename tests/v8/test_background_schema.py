@@ -154,8 +154,10 @@ class Problems(unittest.TestCase):
         self.has("prior.presence.link: 要写 constant / logistic 之一", INPUTS.replace("link: constant, probability: 0.1",
                                                                                      "link: probit, probability: 0.1"))
         self.has("terms[0]: 缺 weight", INPUTS.replace(", kernel: linear, weight: 0.4", ", kernel: linear"))
-        self.has("prior.severity.sd: sd 是标准差，不能为负", INPUTS.replace("sd: 0.4}\n  - name: bg.preg",
-                                                                        "sd: -0.4}\n  - name: bg.preg"))
+        for v in ("0.0", "-0.4"):   # 约定 7.1 (t6): 全库连续先验 sd / log_sd > 0
+            self.has(f"prior.severity.sd: sd 要 > 0（约定 7.1：全库所有连续先验分布的 sd / log_sd 均须严格大于 0），读到的是 {float(v)!r}",
+                     INPUTS.replace("sd: 0.4}\n  - name: bg.preg", f"sd: {v}}}\n  - name: bg.preg"))
+        self.has("prior.years_ago.log_sd: log_sd 要 > 0（约定 7.1：全库所有连续先验分布的 sd / log_sd 均须严格大于 0），读到的是 0.0", INPUTS.replace("log_sd: 0.8}", "log_sd: 0.0}"))
 
     def test_names(self):
         self.has("背景输入的名字 bg.Smoke 不合约定 0.2", INPUTS.replace("name: bg.smoke", "name: bg.Smoke"))
