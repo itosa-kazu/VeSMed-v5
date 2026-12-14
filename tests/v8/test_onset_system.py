@@ -1,7 +1,7 @@
 """Onsets of diseases with their own fluxes through integrate_sens (the system swaps at the onset): the course
 against disease.walk, every sensitivity column against central differences of whole walks, the jump derivatives
 of on_onset three ways (b6 ``jump_derivatives``, integrate_sens's S just after the onset, differences of
-``background.apply_jump``).  Toy fixtures of test_disease_course only."""
+``background.apply_jump``), and the onset_lag_h prior switch.  Toy fixtures of test_disease_course only."""
 from __future__ import annotations
 
 import math
@@ -146,6 +146,30 @@ class JumpDerivatives(unittest.TestCase):
             off = np.delete(S[:, col], i)
             self.assertFalse(np.any(off), C0.cells[i])     # each op changes only its own cell
         self.assertEqual(diag[C0.index()["toy.germ"]], 0.0)
+
+
+class LagPrior(unittest.TestCase):
+    def test_closed_form_against_scipy_and_differences(self):
+        d = DM.diseases["toy_a"]
+        for dt in (0.5, 5.0, 40.0):
+            v, g, info = G.lag_prior(d, dt)
+            self.assertAlmostEqual(v, d.lag.logpdf(dt), places=12)
+            e = 1e-5 * dt
+            self.assertAlmostEqual(g, (d.lag.logpdf(dt + e) - d.lag.logpdf(dt - e)) / (2 * e), places=6)
+            d2 = (d.lag.logpdf(dt + e) - 2 * v + d.lag.logpdf(dt - e)) / e ** 2
+            self.assertAlmostEqual(info, -d2, delta=1e-4 * max(1.0, abs(d2)))
+        self.assertEqual(G.lag_prior(d, 0.0)[0], -math.inf)
+
+    def test_switch_adds_exactly_the_lag_density(self):
+        off = hypothesis([("toy_a", "")])
+        on = hypothesis([("toy_a", "")], lag=True, presented_at=0.0)
+        ev = np.array([-6.0, 0.2])
+        a, b = off.log_prior(ev), on.log_prior(ev)
+        lv, lg, li = G.lag_prior(DM.diseases["toy_a"], 6.0)
+        self.assertAlmostEqual(b[0] - a[0], lv, places=12)
+        self.assertAlmostEqual(b[1][0] - a[1][0], -lg, places=12)
+        self.assertAlmostEqual(b[2][0, 0] - a[2][0, 0], li, places=12)
+        self.assertEqual(on.log_prior(np.array([1.0, 0.2]))[0], -math.inf)    # onset after presentation
 
 
 if __name__ == "__main__":

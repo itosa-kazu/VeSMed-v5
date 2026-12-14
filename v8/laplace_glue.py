@@ -15,7 +15,10 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
   instances with fluxes active once it has acted (instances at one time act by name), and ``integrate_sens`` swaps
   to it there.  A disease with neural blocks is refused by name (b6 第 8 条: not compiled yet).
   The prior per onset: ln p(t | person) from ``disease.onset_log_density`` (its own derivative; the second by a
-  central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form).
+  central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form); with ``lag=True``
+  also ln p(Δt = presented_at - t) of the disease's onset_lag_h (7.1, lognormal, closed form).  ``lag`` is off by
+  default: 7.1 gives the lag distribution, but DESIGN §6's log p(t, ξ | person) is the rate's first-arrival density
+  and does not say to multiply it in (open question to the foreman / Gemini).
 - Background and treatment: ``laplace.walk(c, ..., inputs0=treatment.after_presentation(c_all, sch, plan, t0),
   changes=plan.changes(c_all, t0, t_end))`` with ``c = hypothesis.c`` (the system before any onset) and
   ``c_all = hypothesis.system_all()`` (every instance's fluxes in): inputs only a disease's fluxes read are held until
@@ -125,17 +128,30 @@ def intensity_prior(d: D.Disease, xi: float) -> tuple[float, float, float]:
     return it.logpdf(xi), -(nu + 1.0) * z / (it.sd * (nu + z * z)), (nu + 1.0) * (nu - z * z) / (it.sd ** 2 * (nu + z * z) ** 2)
 
 
+def lag_prior(d: D.Disease, dt: float) -> tuple[float, float, float]:
+    """(ln p(Δt), d/dΔt, -d²/dΔt²) of the disease's onset_lag_h (7.1: lognormal(median_h, log_sd)); Δt <= 0: -inf."""
+    if not dt > 0:
+        return -math.inf, 0.0, 0.0
+    s, z = d.lag.log_sd, math.log(dt) - math.log(d.lag.median_h)
+    value = -math.log(dt) - math.log(s * math.sqrt(2.0 * math.pi)) - z * z / (2.0 * s * s)
+    return value, -(1.0 + z / (s * s)) / dt, (1.0 / (s * s) - 1.0 - z / (s * s)) / (dt * dt)
+
+
 class Onsets:
     """``laplace.Hypothesis``: onsets of listed disease instances, each with its own time prior.
 
-    ``c`` is the system before any onset (``disease.compiled_for(dm, ())``)."""
+    ``c`` is the system before any onset (``disease.compiled_for(dm, ())``).  ``lag``: also multiply in the
+    onset_lag_h density of Δt = ``presented_at`` - t (case clock: presentation = 0 h); off by default (see the module
+    text)."""
 
     def __init__(self, dm: D.DiseaseModel, c, instances: Sequence[tuple[str, str]],
-                 time_priors: Sequence[Callable[[float], tuple[float, float, float]]]):
+                 time_priors: Sequence[Callable[[float], tuple[float, float, float]]],
+                 lag: bool = False, presented_at: float = 0.0):
         self.dm, self.c = dm, c
         self.instances = tuple(instances)
         self.names = tuple(label or did for did, label in self.instances)
         self.time_priors = tuple(time_priors)
+        self.lag, self.presented_at = lag, float(presented_at)
         self.problems: list[str] = []
         for did, _ in self.instances:
             d = dm.diseases.get(did)
@@ -145,6 +161,8 @@ class Onsets:
                 self.problems.append(f"{did}（{d.place.text()}）：病写了 neural_blocks，这一批不编译（b6 第 8 条），不走")
             elif d.intensity.sd == 0:
                 self.problems.append(f"{did}：强度分布 sd = 0，没有密度")
+            elif lag and d.lag.log_sd == 0:
+                self.problems.append(f"{did}：onset_lag_h 的 log_sd = 0，没有密度（lag 开着）")
         self.problems += [f"实例名 {n} 用了两次；同一个病起两次要给两个 label" for n in sorted(set(self.names))
                           if self.names.count(n) > 1]
 
@@ -185,6 +203,9 @@ class Onsets:
         for k, (did, _) in enumerate(self.instances):
             d, t = self.dm.diseases[did], float(events[2 * k])
             lt, dt, it = self.time_priors[k](t)
+            if self.lag:
+                ll, dl, il = lag_prior(d, self.presented_at - t)
+                lt, dt, it = lt + ll, dt - dl, it + il       # Δt = presented_at - t: d/dt = -d/dΔt, d²/dt² = d²/dΔt²
             lx, dx, ix = intensity_prior(d, float(events[2 * k + 1]))
             total += lt + lx
             g[2 * k], g[2 * k + 1] = dt, dx
