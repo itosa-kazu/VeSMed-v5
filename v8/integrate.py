@@ -237,18 +237,14 @@ class Run:
 
     def extinction(self, sol, t_a: float, t_b: float, y_a: np.ndarray, y_b: np.ndarray):
         """Earliest time in (t_a, t_b] where a falling absent-capable cell is below its extinction_log."""
-        best = None
+        found = []
         for i in absent.below(self.c, self.rhs.present, y_b).tolist():
-            t_c = absent.crossing_time(sol, i, self.c.extinction[i], t_a, t_b, y_a[i])
-            if best is None or t_c < best[0]:
-                best = (t_c, i)
-        if best is None:
-            return None
-        t_c, i = best
-        y_c = sol(t_c) if t_c < t_b else y_b.copy()
-        if not self.rhs.evaluate(t_c, y_c).dy[i] < 0:
-            return None
-        return t_c, y_c, i
+            found.append((absent.crossing_time(sol, i, self.c.extinction[i], t_a, t_b, y_a[i]), i))
+        for t_c, i in sorted(found):
+            y_c = sol(t_c) if t_c < t_b else y_b.copy()
+            if self.rhs.evaluate(t_c, y_c).dy[i] < 0:
+                return t_c, y_c, i
+        return None
 
     def falling_below_now(self, t: float, y: np.ndarray) -> None:
         """At a breakpoint: cells already below extinction_log and falling go absent at once."""
