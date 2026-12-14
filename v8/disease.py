@@ -527,19 +527,13 @@ def input_columns(c: Compiled, rhs: Rhs, t: float, y: np.ndarray, names, jac: An
 
     For an instance: d/dξ is the column of ``disease.intensity[label]``; d/d(onset time)
     is minus the column of ``disease.time_since_onset_h[label]`` (that input is t - t_onset).
-    An input no compiled flux reads has a zero column.
+    An input nothing compiled reads has a zero column.  The columns are ``AnalyticJacobian.inputs``: through the
+    fluxes, derived quantities and small networks alike.
     """
     jac = jac or AnalyticJacobian(c, rhs)
-    rows, cols, vals = jac.flux_entries(rhs.evaluate(t, y), y)
-    slot = {name: c.n + j for j, name in enumerate(c.inputs)}
-    out = {}
-    for name in names:
-        col = np.zeros(c.n)
-        if name in slot:
-            sel = (cols == slot[name]) & rhs.present[rows]
-            np.add.at(col, rows[sel], vals[sel])
-        out[name] = col
-    return out
+    cols = jac.inputs(t, y).toarray()
+    index = {name: j for j, name in enumerate(c.inputs)}
+    return {name: cols[:, index[name]].copy() if name in index else np.zeros(c.n) for name in names}
 
 
 def delta_slope(a: Action, xi: float) -> float:

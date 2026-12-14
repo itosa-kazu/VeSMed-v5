@@ -14,7 +14,11 @@ Mirrors ``rhs.Rhs.evaluate`` term by term, by the chain rule:
 - derived quantities (formula tapes swept backward, product forms) and small
   networks (layer by layer: W, activation slope, residual, gated_silu, output
   gates, the three kinds of output), carried to the cells they read;
-- absent cells have zero rows (their rate is held at 0).
+- absent cells have zero rows (their rate is held at 0);
+- the outside inputs (``input.*``, ``bg.*``, a disease instance's local inputs)
+  are carried as columns too: ``inputs(t, y)`` gives d(rate)/d(input), the
+  columns the state Jacobian leaves out (through derived quantities and blocks
+  as well).
 
 As in ``fdjac``, a matrix that is not finite (a state outside some curve's
 domain) is replaced by the last finite one: it only steers Newton.
@@ -142,11 +146,12 @@ class AnalyticJacobian:
         self.last_finite: sp.csc_matrix | None = None
         self.stale = 0
         self.first_derived = c.n + len(c.inputs)
+        self.width = self.first_derived          # columns carried: cells, then the outside inputs
         self._groups()
         self._pairs()
         if c.algebra is not None:
             from .algebra import dependencies
-            self.derived_cols, self.block_cols = dependencies(c)
+            self.derived_cols, self.block_cols = dependencies(c, inputs=True)
 
     def _groups(self) -> None:
         """Position of every product factor inside its group, for exact products of the other factors."""
@@ -197,7 +202,9 @@ class AnalyticJacobian:
         out[self.order] = pre * suf
         return out
 
-    def __call__(self, t: float, y: np.ndarray) -> sp.csc_matrix:
+    def entries(self, t: float, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(rows, columns, values) of d(rate)/d(cell) (columns < n) and d(rate)/d(input) (columns n + j for input
+        j), present rows only; repeated (row, column) pairs add up."""
         ev = self.rhs.evaluate(t, y)
         rows, cols, vals = self.flux_entries(ev, y)
         if self.c.algebra is not None:
@@ -205,7 +212,21 @@ class AnalyticJacobian:
             rows, cols, vals = self.through_derived(G, rows, cols, vals)
             r2, c2, v2 = self.block_entries(ev, y, G, dh)
             rows, cols, vals = np.r_[rows, r2], np.r_[cols, c2], np.r_[vals, v2]
-        keep = self.rhs.present[rows] & (cols < self.n)
+        keep = self.rhs.present[rows] & (cols < self.width)
+        return rows[keep], cols[keep], vals[keep]
+
+    def inputs(self, t: float, y: np.ndarray) -> sp.csc_matrix:
+        """d(rate of every cell) / d(input j) as an (n x len(c.inputs)) matrix, column j = ``c.inputs[j]``.
+        Not replaced when not finite (unlike the state Jacobian it enters the sensitivities themselves)."""
+        rows, cols, vals = self.entries(t, y)
+        sel = cols >= self.n
+        out = sp.csc_matrix((vals[sel], (rows[sel], cols[sel] - self.n)), shape=(self.n, len(self.c.inputs)))
+        out.sum_duplicates()
+        return out
+
+    def __call__(self, t: float, y: np.ndarray) -> sp.csc_matrix:
+        rows, cols, vals = self.entries(t, y)
+        keep = cols < self.n
         rows, cols, vals = rows[keep], cols[keep], vals[keep]
         rows, cols, vals = np.r_[rows, self.rows], np.r_[cols, self.cols], np.r_[vals, np.zeros(len(self.rows))]
         J = sp.csc_matrix((vals, (rows, cols)), shape=(self.n, self.n))
@@ -280,8 +301,9 @@ class AnalyticJacobian:
 
     # ----------------------------------------------------- derived, blocks ---
     def derived_rows(self, ev) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
-        """(d(derived value) / d(cells) per derived slot, d(last layer) / d(cells) per block node), dense over cells."""
-        p, alg, n = self.c.algebra, ev.algebra, self.n
+        """(d(derived value) / d(cells, inputs) per derived slot, d(last layer) / d(cells, inputs) per block node),
+        dense over the cells and then the outside inputs."""
+        p, alg, n = self.c.algebra, ev.algebra, self.width
         G: dict[int, np.ndarray] = {}
         dhs: dict[int, np.ndarray] = {}
 
@@ -290,7 +312,7 @@ class AnalyticJacobian:
                 r = np.zeros(n)
                 r[slot] = 1.0
                 return r
-            return G.get(slot)     # inputs: None (not a state)
+            return G.get(slot)
 
         def add(acc: np.ndarray, slot: int, scale: float) -> None:
             r = row_of(slot)
@@ -365,7 +387,7 @@ class AnalyticJacobian:
 
     def block_entries(self, ev, y: np.ndarray, G, dh):
         """Rows of the cells that block outputs write (rate_per_h, target_equilibrium)."""
-        p, alg, n = self.c.algebra, ev.algebra, self.n
+        p, alg, n = self.c.algebra, ev.algebra, self.width
 
         def add(acc: np.ndarray, slot: int, scale: float) -> None:
             if slot < n:

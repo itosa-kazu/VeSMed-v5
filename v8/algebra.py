@@ -356,22 +356,24 @@ class Evaluator:
 
 # --------------------------------------------------------------- sparsity ---
 
-def dependencies(c) -> tuple[dict[int, np.ndarray], list[np.ndarray]]:
-    """(cells each derived slot reads, transitively; cells each CellOut reads), sorted index arrays."""
-    deps, block_cells, cells_of = _deps(c)
+def dependencies(c, inputs: bool = False) -> tuple[dict[int, np.ndarray], list[np.ndarray]]:
+    """(cells each derived slot reads, transitively; cells each CellOut reads), sorted index arrays; with
+    ``inputs`` the outside inputs read (slots c.n .. first derived slot) are listed with the cells."""
+    deps, block_cells, cells_of = _deps(c, inputs)
     out = [np.array(sorted(block_cells[o.node] | cells_of(s for f in o.gates for s, *_ in f.parts)), dtype=np.int64)
            for o in c.algebra.cell_outs]
     return {k: np.array(sorted(v), dtype=np.int64) for k, v in deps.items()}, out
 
 
-def _deps(c):
+def _deps(c, inputs: bool = False):
     n, p = c.n, c.algebra
-    deps: dict[int, set[int]] = {}       # derived slot -> cells it reads, transitively
+    deps: dict[int, set[int]] = {}       # derived slot -> cells (and, with ``inputs``, inputs) it reads, transitively
+    own = p.first_slot if inputs else n   # slots below this are read directly
 
     def cells_of(slots) -> set[int]:
         out: set[int] = set()
         for s in slots:
-            if s < n:
+            if s < own:
                 out.add(s)
             elif s >= p.first_slot:
                 out |= deps.get(s, set())

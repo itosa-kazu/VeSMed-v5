@@ -208,6 +208,78 @@ class Assembled(unittest.TestCase):
         self.check_states(c, states, present)
 
 
+def inputs_model():
+    """The algebra fixture with three outside inputs read by a flux gate, a formula, a product item, a block input
+    (a vars sum) and a block output gate (arbitrary numbers, no medical content)."""
+    m = fx.model()
+    m.files["mechanisms/00_derived.yaml"] = (fx.DERIVED
+        .replace('expr: "a.x * exp(a.l) + a.y"', 'expr: "a.x * exp(a.l) + a.y + bg.k1 * a.x"')
+        .replace("      - {var: a.x, transform: hill, K: 2.0, n: 2.0}\n",
+                 "      - {var: a.x, transform: hill, K: 2.0, n: 2.0}\n      - {var: bg.k2, transform: linear}\n"))
+    m.files["mechanisms/01_mech.yaml"] = (fx.MECH
+        .replace("{target: a.l, role: production, weight: 0.3, space: physical}",
+                 "{target: a.l, role: production, weight: 0.3, space: physical, gates: [{var: bg.k2, transform: linear}]}")
+        .replace("      - {var: a.y, transform: tanh}\n",
+                 "      - {vars: [{var: a.y}, {var: bg.k3, weight: 0.5}], transform: tanh}\n")
+        .replace("gates: [{var: a.f, transform: linear}]",
+                 "gates: [{vars: [{var: a.f}, {var: bg.k1, weight: 0.2}], transform: linear}]"))
+    loaded = m.load(["bg.k1", "bg.k2", "bg.k3"])
+    assert problems(loaded) == [], problems(loaded)
+    return loaded.compiled
+
+
+def central_inputs(rhs, t, y) -> np.ndarray:
+    keep = rhs.inputs
+    out = np.zeros((len(y), len(keep.value)))
+    try:
+        for j in range(len(keep.value)):
+            h = 1e-6 * max(1.0, abs(keep.value[j]))
+            e = np.zeros(len(keep.value))
+            e[j] = h
+            rhs.inputs = Inputs(keep.value + e, keep.slope, keep.since)
+            up = rhs.evaluate(t, y).dy
+            rhs.inputs = Inputs(keep.value - e, keep.slope, keep.since)
+            out[:, j] = (up - rhs.evaluate(t, y).dy) / (2 * h)
+    finally:
+        rhs.inputs = keep
+    return out
+
+
+class InputColumns(unittest.TestCase):
+    """d(rate)/d(input): the columns the state Jacobian leaves out, against central differences on the inputs."""
+
+    def check(self, c, states, present, value):
+        rhs = Rhs(c)
+        rhs.present = present
+        rhs.inputs = Inputs(np.asarray(value, dtype=float), np.zeros(len(value)), 0.0)
+        jac = AnalyticJacobian(c, rhs)
+        for y in states:
+            got = jac.inputs(0.0, y).toarray()
+            want = central_inputs(rhs, 0.0, y)
+            self.assertEqual(got.shape, (c.n, len(c.inputs)))
+            np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-8 * max(1.0, float(np.abs(want).max())))
+            self.assertTrue(np.all(np.abs(want).max(axis=0) > 1e-3), want)   # every input is really read
+            np.testing.assert_array_equal(jac(0.0, y).toarray(), AnalyticJacobian(c, rhs)(0.0, y).toarray())
+
+    def test_through_fluxes_formulas_products_and_a_block(self):
+        c = inputs_model()
+        self.assertEqual(c.inputs, ("bg.k1", "bg.k2", "bg.k3"))
+        y0, present, found = absent.initial_state(c, fx.START)
+        self.assertEqual(found, [])
+        rng = np.random.default_rng(2)
+        states = [y0] + [y0 + rng.uniform(-0.1, 0.1, c.n) for _ in range(4)]
+        self.check(c, states, present, [0.7, 1.3, -0.4])
+
+    def test_flux_only_model_and_absent_rows(self):
+        c = flux_model()
+        y = np.zeros(c.n)
+        for name, (lo, hi) in RANGES.items():
+            y[c.cells.index(name)] = 0.5 * (lo + hi)
+        present = np.ones(c.n, dtype=bool)
+        present[c.cells.index("c.z")] = False
+        self.check(c, [y], present, [0.8])
+
+
 class AgainstFdjac(unittest.TestCase):
     def test_entry_by_entry_against_the_grouped_forward_difference(self):
         from v8.fdjac import GroupedDifference

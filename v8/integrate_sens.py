@@ -19,8 +19,8 @@ error control is on the state only.
 
 Columns of S: the starting directions (``S0``, n x d: y0 = centre + S0 v), then two per onset
 (its time t and its intensity ξ).  F_p comes from the onsets' inputs (an input an onset set to
-a + b (t - τ) has d/dτ = -b and d/dξ = da + db (t - τ); ∂f/∂input by a central difference on that
-input) plus whatever the caller gives in ``dfdp(t, y, present) -> (n, m)``.
+a + b (t - τ) has d/dτ = -b and d/dξ = da + db (t - τ); ∂f/∂input from the analytic Jacobian's
+input columns, ``AnalyticJacobian.inputs``) plus whatever the caller gives in ``dfdp(t, y, present) -> (n, m)``.
 
 Jumps (one formula): at a time τ that may move with p, y+ = g(y-), G = dg/dy-:
     S+ = G S- + (G f- - f+) dτ/dp,
@@ -66,7 +66,7 @@ SAFETY = 0.9           # aim a little under the tolerance so the next step is no
 GROW = 5.0             # largest growth of h after a step
 SHRINK = 0.2           # largest cut of h after a rejected step
 FIRST = 0.01           # first step = FIRST x |y| / |f| in the error norm (Hairer's start heuristic)
-DIFF = 1e-6            # relative step of the central differences (∂f/∂input, d inflow/dp, d inflow/dt)
+DIFF = 1e-6            # relative step of the central differences (d inflow/dp, d inflow/dt)
 
 
 @dataclass(frozen=True)
@@ -250,26 +250,25 @@ class Walk:
         return out
 
     def Fp(self, t: float, y: np.ndarray) -> np.ndarray:
-        """Explicit ∂f/∂p (n x m): onsets' inputs (central difference on the input) + the caller's dfdp."""
+        """Explicit ∂f/∂p (n x m): onsets' inputs (∂f/∂input from the analytic Jacobian's input columns, times
+        d input / dp) + the caller's dfdp."""
         out = np.zeros((self.c.n, self.m))
         if self.owner:
-            dirs = self.input_dirs(t)
-            value = self.rhs.inputs.at(t)
-            for j in sorted(self.owner):
-                e = np.zeros(len(self.c.inputs))
-                e[j] = DIFF * max(1.0, abs(value[j]))
-                g = (self.shifted(t, y, e).dy - self.shifted(t, y, -e).dy) / (2 * e[j])
-                out += np.outer(g, dirs[j])
+            owned = sorted(self.owner)
+            out += np.asarray(self.jac.inputs(t, y)[:, owned] @ self.input_dirs(t)[owned])
         if self.dfdp is not None:
             out += np.asarray(self.dfdp(t, y, self.present.copy()), dtype=float).reshape(self.c.n, self.m)
         out[~self.present] = 0.0
         return out
 
     def T(self, t: float, y: np.ndarray, f0: np.ndarray) -> np.ndarray:
-        if not np.any(self.rhs.inputs.slope):
+        """∂f/∂t: only inputs with a slope depend on t, so ∂f/∂input (analytic columns) times the slopes."""
+        slope = self.rhs.inputs.slope
+        if not np.any(slope):
             return np.zeros_like(y)
-        dt = math.sqrt(np.finfo(float).eps) * max(1.0, abs(t))
-        return (self.f(t + dt, y) - f0) / dt
+        out = np.asarray(self.jac.inputs(t, y) @ slope).ravel()
+        out[~self.present] = 0.0
+        return out
 
     def norm(self, v: np.ndarray, y_a: np.ndarray, y_b: np.ndarray) -> float:
         p = self.present

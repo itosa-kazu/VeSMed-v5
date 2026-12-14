@@ -196,6 +196,32 @@ class Sensitivity(unittest.TestCase):
         self.check(r.S[:, :, 0], fd, np.max(np.abs(fd)))
 
 
+class InputColumns(unittest.TestCase):
+    def test_explicit_terms_against_central_differences(self):
+        """∂f/∂p and ∂f/∂t now come from the analytic Jacobian's input columns; the central difference on the
+        input (the first round's way) and on t give the same numbers."""
+        c = flux_model()
+        y, present = fake_start(c)
+        w = isens.Walk(c, 1e-8, 1e-10, "lu", 2, None)
+        w.rhs.present = present
+        t, tau, xi, b = 5.0, 3.0, 0.2, 0.01
+        integrate.set_inputs(c, w.rhs, tau, {"bg.dose": (float(np.exp(xi)), b)}, first=True)
+        j = c.inputs.index("bg.dose")
+        w.owner[j] = (0, 1, b, float(np.exp(xi)), 0.0, tau)
+        got = w.Fp(t, y)
+        value = w.rhs.inputs.at(t)
+        e = np.zeros(len(c.inputs))
+        e[j] = 1e-6 * max(1.0, abs(value[j]))
+        col = (w.shifted(t, y, e).dy - w.shifted(t, y, -e).dy) / (2 * e[j])
+        want = np.outer(col, w.input_dirs(t)[j])
+        self.assertGreater(float(np.abs(want).max()), 1e-3)
+        np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-9 * float(np.abs(want).max()))
+        f0 = w.f(t, y)
+        dt = 1e-4
+        dfdt = (w.f(t + dt, y) - w.f(t - dt, y)) / (2 * dt)
+        np.testing.assert_allclose(w.T(t, y, f0), dfdt, rtol=1e-6, atol=1e-9 * max(1.0, float(np.abs(dfdt).max())))
+
+
 class Pieces(unittest.TestCase):
     def test_batched_gmres_against_a_dense_solve(self):
         rng = np.random.default_rng(1)
