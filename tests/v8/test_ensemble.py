@@ -68,6 +68,16 @@ class ClosedForm(unittest.TestCase):
             np.testing.assert_allclose(g.end[:, i[name]], value, rtol=1e-6, atol=1e-12, err_msg=name)
         np.testing.assert_array_equal(alone.end, alone.start)   # nothing short: the state after the shifts
 
+    def test_analytic_jacobian_walk_and_key(self):
+        fp = {"model_combined": "m", "code_combined": "c"}
+        same = ensemble.group_key(fp, 60.0, {}, 2, 0, 1e-5, "lu")
+        self.assertEqual(same, ensemble.group_key(fp, 60.0, {}, 2, 0, 1e-5, "lu", (), "difference"))   # default: old key
+        self.assertNotEqual(same, ensemble.group_key(fp, 60.0, {}, 2, 0, 1e-5, "lu", (), "analytic"))
+        with tempfile.TemporaryDirectory() as tmp:
+            a, _ = walk(toy(), Path(tmp) / "model", rtol=1e-9, jacobian="analytic")
+            b, _ = walk(toy(), Path(tmp) / "model", rtol=1e-9)
+        np.testing.assert_allclose(a.end, b.end, rtol=1e-6)
+
     def test_a_person_leaving_a_domain_stops_by_name(self):
         hb_down = "  - {target: d.hb, role: signed_rate, rate_unit: per_year, weight: -1.0}\n"
         with tempfile.TemporaryDirectory() as tmp:

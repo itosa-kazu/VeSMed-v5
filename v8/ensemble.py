@@ -70,18 +70,21 @@ class Group:
 
 
 def group_key(fingerprint: Mapping[str, str], age: float, reported: Mapping, n: int, seed: int, rtol: float,
-              solver: str, treatments: Sequence[Mapping] = ()) -> str:
+              solver: str, treatments: Sequence[Mapping] = (), jacobian: str = "difference") -> str:
     keyed = {"version": CACHE_VERSION, "model": fingerprint["model_combined"], "code": fingerprint["code_combined"],
              "age": age, "reported": reported, "n": n, "seed": seed, "rtol": rtol, "solver": solver}
     if treatments:   # batch 5: treatments declared as on before presentation (约定 6.3 第 4 条)
         keyed["treatments"] = [dict(e) for e in treatments]
+    if jacobian != "difference":   # batch 5: keys of the default stay as they were
+        keyed["jacobian"] = jacobian
     text = json.dumps(keyed, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]], n: int, seed: int,
          cache_dir: Path | None = None, solver: str = "lu", rtol: float = integrate.RTOL,
-         model: Model | None = None, treatments: Sequence[Mapping] = ()) -> tuple[Group | None, list[Problem]]:
+         model: Model | None = None, treatments: Sequence[Mapping] = (),
+         jacobian: str = "difference") -> tuple[Group | None, list[Problem]]:
     """The group for one presentation age and one reported background; (None, problems) when it cannot start.
 
     ``treatments``: the case's treatment entries (约定 8 第 1 条); those on before presentation are on in the walk.
@@ -95,11 +98,11 @@ def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]]
     plan, found = treatment.read(model.treatments, treatments)
     if found:
         return None, found
-    key = group_key(manifest.build(Path(root)), age_years, reported, n, seed, rtol, solver, treatments)
+    key = group_key(manifest.build(Path(root)), age_years, reported, n, seed, rtol, solver, treatments, jacobian)
     if cache_dir is not None and (Path(cache_dir) / f"{key}.npz").exists():
         return read_cache(Path(cache_dir), key), []
     clock = time.perf_counter()
-    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol, plan).run(key)
+    g = Walker(model, float(ages[0]), age_years, reported, n, seed, solver, rtol, plan, jacobian).run(key)
     g.seconds = time.perf_counter() - clock
     if cache_dir is not None:
         write_cache(Path(cache_dir), g)
@@ -108,11 +111,12 @@ def walk(root: Path, age_years: float, reported: Mapping[str, Mapping[str, Any]]
 
 class Walker:
     def __init__(self, model: Model, ref: float, age: float, reported: Mapping, n: int, seed: int, solver: str,
-                 rtol: float, plan: "treatment.Plan | None" = None):
+                 rtol: float, plan: "treatment.Plan | None" = None, jacobian: str = "difference"):
         self.m, self.c, self.bg = model, model.compiled, model.background
         self.ref, self.age, self.reported, self.n, self.seed = ref, age, reported, n, seed
         self.solver, self.rtol = solver, rtol
         self.plan = plan   # batch 5: the case's treatments (None or empty: every input.* is 0.0, 约定 6.3 第 4 条)
+        self.jacobian = jacobian   # "difference" (default) or "analytic" (integrate.run)
         self.stats: dict[str, int] = {}
 
     def run(self, key: str) -> Group:
@@ -165,7 +169,8 @@ class Walker:
         for t_j in sorted({j.t for j in sch.jumps} | {sch.t_end}):
             if t_j > t:
                 r = integrate.run(self.c, y, present, t, t_j, inputs0=sch.inputs_at(self.c, t),
-                                  changes=sch.changes(self.c, t, t_j), rtol=self.rtol, atol=atol, solver=self.solver)
+                                  changes=sch.changes(self.c, t, t_j), rtol=self.rtol, atol=atol, solver=self.solver,
+                                  jacobian=self.jacobian)
                 for name, v in r.stats.items():
                     self.stats[name] = self.stats.get(name, 0) + v
                 if r.stopped:

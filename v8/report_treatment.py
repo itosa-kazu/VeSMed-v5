@@ -185,9 +185,9 @@ def start_at_reference(m: Model, reported: dict, n: int, seed: int) -> Start:
 
 
 def start_at_age(m: Model, root: Path, age: float, reported: dict, n: int, seed: int, solver: str,
-                 cache: Path | None) -> tuple[Start | None, list[Problem]]:
+                 cache: Path | None, jacobian: str = "difference") -> tuple[Start | None, list[Problem]]:
     """The group walked from the reference age to ``age`` (ensemble.walk); each person's timetable recomputed."""
-    g, found = ensemble.walk(root, age, reported, n, seed, cache_dir=cache, solver=solver, model=m)
+    g, found = ensemble.walk(root, age, reported, n, seed, cache_dir=cache, solver=solver, model=m, jacobian=jacobian)
     if g is None:
         return None, found
     w = ensemble.Walker(m, g.ref_age, age, reported, n, seed, solver, integrate.RTOL)
@@ -287,7 +287,7 @@ def curve_report(m: Model, args, t: Treatment, plan: treatment.Plan, start: Star
             + ("（pulse_and_hold 的开窗是 [start_h, start_h + pulse_duration_h]，--for-hours 不用）" if t.mode == "pulse_and_hold" else ""),
             f"- 走多久：{args.hours:g} h（t = 0 是开药那一刻）；印的时刻：{', '.join(f'{x:g}' for x in times)} h",
             f"- 起点：" + (f"{start.age:g} 岁（参考年龄）那一团：人群起点、背景按先验在这个年龄抽、baseline_shifts、落在起点的 events；"
-                         "没走几十年" if args.at_start else f"走到 {start.age:g} 岁的一团（ensemble.walk，用时 {start.seconds:.1f} s）"),
+                         "没走几十年" if args.at_start else f"走到 {start.age:g} 岁的一团（ensemble.walk，同一解法和 Jacobian，用时 {start.seconds:.1f} s）"),
             f"- 报告的背景：{json.dumps(args.reported, ensure_ascii=False, sort_keys=True)}；{args.people} 人，随机种子 {args.seed}；"
             f"解法 {args.solver}，Jacobian {args.jacobian}，rtol {args.rtol:g}",
             f"- 走完的 {len(cv.treated)} 人，停下的 {len(cv.stopped)} 人；两遍（给药 / 不给药）共积分步 {cv.stats.get('steps', 0)}、"
@@ -376,7 +376,7 @@ def main(argv: list[str]) -> int:
         start = start_at_reference(m, args.reported, args.people, args.seed)
     else:
         start, found = start_at_age(m, args.model_root, args.age, args.reported, args.people, args.seed, args.solver,
-                                    args.cache)
+                                    args.cache, args.jacobian)
         if start is None:
             args.out.write_bytes(("走不到起点：\n" + render(found)).encode("utf-8"))
             return 1
