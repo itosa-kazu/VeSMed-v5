@@ -332,7 +332,7 @@ class AnalyticJacobian:
             if r is not None and scale != 0.0:
                 acc += scale * r
 
-        for what, i in self.rhs.algebra.plan:
+        for what, i in alg.plan:          # the plan of the evaluator that gave these values (its runs, its registers)
             if what == "run":
                 R, skip = alg.runs[id(i)]
                 i.rows(R, skip, curve_slopes, n, G)

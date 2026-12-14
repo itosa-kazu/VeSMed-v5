@@ -242,6 +242,7 @@ class AlgEval:
     absent_reads: list[tuple[str, Place, str, str]]         # (who, place, absent name, why it stops)
     absent_keys: set = field(default_factory=set)          # gates that took their absent value
     runs: dict = field(default_factory=dict)               # id(ExprRun) -> (registers, formulas that read absent)
+    plan: list = field(default_factory=list)               # the evaluator's reading plan these values came from
 
 
 class Evaluator:
@@ -304,6 +305,7 @@ class Evaluator:
         v = np.concatenate([v, np.full(d, np.nan)])
         absent = np.concatenate([absent, np.zeros(d, dtype=bool)])
         ev = AlgEval(v, absent, {}, {}, {}, {}, {}, {}, np.zeros(len(p.cell_outs)), np.zeros(len(p.cell_outs)), [], [])
+        ev.plan = self.plan
         for what, i in self.plan:
             if what == "run":
                 self.run_block(i, v, absent, ev)

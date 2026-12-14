@@ -239,6 +239,28 @@ class Batched(unittest.TestCase):
                 np.testing.assert_array_equal(x, w)
         self.assertTrue(seen_bad and seen_absent, (seen_bad, seen_absent))   # both report paths were exercised
 
+    def test_rows_of_another_evaluators_values(self):
+        """likelihood.State evaluates with an Evaluator of its own and asks the Jacobian for the rows: the rows follow
+        the plan of the evaluator that gave the values, and equal the Jacobian's own."""
+        import types
+        from v8 import algebra
+        from v8.jacobian import AnalyticJacobian
+        c = compiled(self.model())
+        y = np.zeros(c.n)
+        for name, x in (("a.x", 1.3), ("a.y", -0.4), ("a.b", 0.2)):
+            y[c.cells.index(name)] = x
+        v = np.concatenate([y, np.zeros(len(c.inputs))])
+        absent_slot = np.zeros(len(v), dtype=bool)
+        jac = AnalyticJacobian(c, Rhs(c))
+        for batch in (True, False):
+            other = algebra.Evaluator(c, batch=batch).evaluate(v.copy(), absent_slot.copy())
+            own = jac.rhs.algebra.evaluate(v.copy(), absent_slot.copy())
+            got, _ = jac.derived_rows(types.SimpleNamespace(algebra=other))
+            want, _ = jac.derived_rows(types.SimpleNamespace(algebra=own))
+            self.assertEqual(sorted(got), sorted(want))
+            for slot in want:
+                np.testing.assert_array_equal(got[slot], want[slot])
+
 
 if __name__ == "__main__":
     unittest.main()
