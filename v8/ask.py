@@ -142,8 +142,10 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         return finish()
     res["section1"] = report_case.text(ci, names)
     res["counts"] = ci.counts()
-    if ci.age_years is None:
-        steps.stop(row, "年龄读不到：病例里没有就诊时的年龄，背景的团走不到就诊（entry1 交回第 25 行）")
+    if ci.age_years is None:     # 写法约定 t6d 6.4 第 1 条: 缺就诊年龄或 <= 0 停下报错
+        bad = [w for r in ci.refused if r.section == "top" and r.name == "age_years" for w in r.why]
+        steps.stop(row, "年龄读不到：" + ("；".join(bad) if bad else "病例里没有就诊时的年龄") +
+                   "，背景的团走不到就诊（entry1 交回第 25 行；约定 t6d 6.4 第 1 条）")
         return finish()
     readings = ci.readings(os_.entries)
     entries = ci.treatment_entries()

@@ -354,6 +354,9 @@ def read(raw: Any, names: Names) -> CaseInput:
     age = raw.get("age_years")
     if age is not None and not finite(age):
         out.refused.append(Refused("top", None, "age_years", (f"要一个有限的数或 null，写的是 {age!r}",), age))
+    elif age is not None and not age > 0:     # 写法约定 t6d 6.4 第 1 条 (q6 第 10 条)
+        out.refused.append(Refused("top", None, "age_years", (f"要 > 0，写的是 {age!r}（约定 t6d 6.4 第 1 条：就诊年龄"
+                                                              "缺或 <= 0 停下报错）",), age))
     elif age is not None:
         out.age_years = float(age)
         out.age_source = raw.get("age_source") if isinstance(raw.get("age_source"), str) else None

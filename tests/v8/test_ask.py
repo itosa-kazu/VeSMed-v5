@@ -162,6 +162,20 @@ class Stops(unittest.TestCase):
             self.assertIn(f"【{title}】", text)
         self.assertIn("没有算出来", text)
 
+    def test_an_age_not_above_zero_stops_by_name(self):
+        """q6 第 10 条 (写法约定 t6d 6.4 第 1 条): 「每份病例必须给出就诊年龄（age_t0 > 0，缺就诊年龄或 <= 0 停下报错）」."""
+        for age in (0, -3.5):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = toy_root(tmp)
+                out = Path(tmp) / "out"
+                ask.main([str(case_file(tmp, age_years=age)), str(root), "--out", str(out)])
+                res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+            stops = [w for r in res["steps"] for w in r["stops"]]
+            self.assertEqual(len(stops), 1, stops)
+            self.assertIn("年龄读不到", stops[0])
+            self.assertIn(f"要 > 0，写的是 {age!r}", stops[0])
+            self.assertIn("6.4 第 1 条", stops[0])
+
     def test_a_treatment_without_a_start_reads_with_the_ages(self):
         """t6c 8 第 2 条 start_h: null: the entry passes the presentation age and the reference age to
         treatment.read, so step 1 reads it (before, it stopped: the start needs both ages)."""
