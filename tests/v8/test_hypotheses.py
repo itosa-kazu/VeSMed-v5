@@ -183,11 +183,13 @@ class ThroughTheWalk(unittest.TestCase):
         best = max(post, key=post.get)
         self.assertEqual(best, tuple(truth), (post, res.stop))
         self.assertGreater(post[best], 0.9, post)
-        # a wrong hypothesis may need an onset before the walk's start (0 h, no earlier state in this toy): it stops by
-        # name and its mass stays unknown, never 0 (before the Counted fix the fit never saw the start)
-        self.assertNotIn(tuple(truth), res.unassessed)
-        for k in res.unassessed:
-            self.assertIn(lp.PEAK_AT_WALK_START, " ".join(res.records[k].why), k)
+        # a wrong hypothesis may want an onset before the walk's start (0 h, no earlier state in this toy): the fit holds
+        # it on the start and gives the truncated boundary evidence, named (约定 7.1: not stopped, not dropped)
+        self.assertEqual(res.unassessed, [])
+        for k, r in res.records.items():
+            if r.boundary:
+                self.assertIn(lp.ONSET_BOUNDARY_HIT, " ".join(r.why), k)
+                self.assertIsNotNone(r.log_evidence if r.level == "full" else r.approx, k)
         return res
 
     def test_the_generating_single_wins(self):
@@ -212,13 +214,19 @@ class CountedPassesTheWalkOn(unittest.TestCase):
         cf(theta)
         self.assertEqual(cf.n, 2)              # the tighter walk counts with the search's
 
-    def test_an_onset_before_the_given_start_stops_by_name_in_a_few_walks(self):
+    def test_an_onset_before_the_given_start_is_held_there_with_an_evidence(self):
         toy = EarlyToy()
         res = hy.search(toy.problem(0.0), [toy.name], pairs=False)
         r = res.records[(toy.name,)]
-        self.assertIn(lp.PEAK_AT_WALK_START, " ".join(r.why))
-        self.assertEqual(res.unassessed, [(toy.name,)])
-        self.assertLess(r.total_walks, 10, r.walks)        # was 152 + 156: the fit never saw the start
+        self.assertIn(f"{lp.ONSET_BOUNDARY_HIT}：ta#0 ", " ".join(r.why))
+        self.assertEqual((r.level, r.boundary, res.unassessed), ("full", ["ta#0"], []))
+        self.assertTrue(np.isfinite(r.log_evidence))
+        self.assertLess(r.total_walks, 60, r.walks)        # was 152 + 156 before the fit saw the start
+        post = search_posterior(res)
+        self.assertEqual(set(post), {(), (toy.name,)})
+        from v8 import posterior
+        self.assertIn("onset_boundary_hit（起病时刻停在走的起点上，证据按截断边界近似，约定 7.1）：ta：ta#0",
+                      posterior.posterior(res).notes)
 
 
 class EarlierStart(unittest.TestCase):

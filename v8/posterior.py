@@ -60,6 +60,9 @@ def posterior(search: Search) -> Posterior:
         notes.append(f"搜索停下时还有估计 {search.omitted:.3g} 的质量没细算（容差 {search.tol:g}），不在这些概率里")
     if search.unassessed:
         notes.append("没有证据、质量不知道的假设：" + "、".join("+".join(k) or "（无急性病）" for k in search.unassessed))
+    hits = [f"{'+'.join(k)}：{'、'.join(search.records[k].boundary)}" for k in ev if search.records[k].boundary]
+    if hits:
+        notes.append("onset_boundary_hit（起病时刻停在走的起点上，证据按截断边界近似，约定 7.1）：" + "；".join(hits))
     if not has_catchall:
         notes.append("名单外的病因过程不在搜索里：这一版算不出「都不像」，只报最好假设对每条所见的拟合")
     return Posterior(probs, ev, search.omitted, list(search.unassessed), catch, notes)

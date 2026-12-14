@@ -24,13 +24,24 @@ The evidence step walks one notch tighter: a forward built by ``walk`` carries `
 rtol and atol × EVIDENCE_TIGHTEN; once LM stops, L, g and A at θ* are taken again from it (the error control is on
 the state only, so the columns of S, hence A and its log det, are good to fewer digits than the state; b7a 第 19 行).
 
-The walk's start bounds the onset times: an onset before it cannot be walked (``walk``'s forward stops by name
-instead of leaving it out).  The search puts the start where every disease's onset_lag_h leaves at most the search
-tolerance of its mass earlier (``hypotheses``).  An LM trial that takes an onset time before the start is not walked;
-instead the point where the step meets the start is walked once: if L there is no lower than at the current point,
-L rises all the way to the boundary and the fit stops by name, ``PEAK_AT_WALK_START``, not converged and without a
-Laplace evidence (the maximum is on the boundary, where the approximation does not hold).  Otherwise the trial counts
-as failed (damping up).
+The walk's start bounds the onset times: an onset before it cannot be walked (``walk``'s forward stops by name,
+``ONSET_BEFORE_WALK_START``, instead of leaving it out).  The search puts the start where every disease's onset_lag_h
+leaves at most the search tolerance of its mass earlier (``hypotheses``; 写法约定 t6b 7.1 「倒推搜索起点」).  An LM
+trial that takes an onset time before the start is not walked; instead the point where the step meets the start is
+walked once: if L there is no lower than at the current point, L rises all the way to the boundary, the fit moves
+there and holds that onset time on the start (the column is fixed, the others go on); otherwise the trial counts as
+failed (damping up).  A held time is let go again when L would rise by moving it back into the window by at least
+OBJ_TOL on its own quadratic model (½ g²/A_tt).  Neither the fit nor the hypothesis stops on the boundary (7.1:
+「不得停下报错，也不得丢弃该假设不出证据」): the evidence is the truncated boundary approximation (7.1 「或截断边界
+近似」), the Laplace integral of the quadratic model at the constrained maximum taken over the allowed side only,
+t_k ≥ start for the held columns h:
+    log Z = L(θ_b) + (p/2) log 2π − ½ log det A + ½ gᵀa⁻¹g + log P(X ≥ 0),   X ~ N(a⁻¹g, a⁻¹),
+g = ∂L/∂t_h at θ_b (≤ 0: L rises towards earlier times), a = A_hh − A_hf A_ff⁻¹ A_fh (what is left of the held
+block once the free columns are integrated out).  One held column: ½ g²/a + log Φ(g/√a) = log(½ erfcx(−g/√(2a)));
+two (a pair, both on the start): one dimension in closed form, the other by adaptive quadrature to TOL.  It is exact
+when L is quadratic in θ; g = 0 gives half the Gaussian.  The peak names the onsets so held (``Peak.boundary``) and
+says ``ONSET_BOUNDARY_HIT`` (onset_boundary_hit, with the onset's name) in its message.  (The other way 7.1 names, a
+quadrature along ln Δt_lag, needs a fit of all the other unknowns at every node; not chosen.)
 
 An onset that falls exactly on a finding's time is a kink of the course in t (the reading sees the state just before
 the jump on one side and after it on the other): there the derivative in t is one-sided.  Starts avoid it; LM lands
@@ -43,10 +54,11 @@ evidences of distinct peaks add (log-sum-exp).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Callable, Mapping, Protocol, Sequence
 
 import numpy as np
+from scipy import integrate, special
 
 from . import integrate_sens
 from .integrate import RTOL, ATOL, Change
@@ -62,7 +74,10 @@ LAMBDA_STEP = 10.0     # damping up after a failed trial, down after a good one
 LAMBDA_MAX = 1e16      # damping at which no step can improve L any more: stop and report
 SAME_PEAK = 1.0        # Mahalanobis² below which two maxima are one peak for the Gaussian approximation
 EVIDENCE_TIGHTEN = 0.1  # the evidence step's tolerances relative to the search's: one notch (a decade) tighter
-PEAK_AT_WALK_START = "PEAK_AT_WALK_START"   # the name a fit stops by when its maximum sits on the walk's start
+TOL = 1e-4             # DESIGN §10 搜索停止容差 (hypotheses.TOL is this one; moved here unchanged): also the relative
+                       # accuracy of the one quadrature in the boundary evidence
+ONSET_BEFORE_WALK_START = "ONSET_BEFORE_WALK_START"   # the name a forward stops by on an onset before its start
+ONSET_BOUNDARY_HIT = "onset_boundary_hit"   # the note on a peak whose onset time sits on the walk's start (7.1)
 
 
 @dataclass
@@ -142,7 +157,7 @@ def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: floa
 
     def forward(theta: np.ndarray) -> Course:
         onsets = hypothesis.onsets(theta[d:]) if hypothesis is not None else ()
-        early = [f"{PEAK_AT_WALK_START}: 起病时刻 {on.t:.10g} h 早于走的起点 {t0:.10g} h" for on in onsets if on.t < t0]
+        early = [f"{ONSET_BEFORE_WALK_START}: 起病时刻 {on.t:.10g} h 早于走的起点 {t0:.10g} h" for on in onsets if on.t < t0]
         r = None if early else integrate_sens.run(
             c, centre + basis @ theta[:d], present, t0, max(times), inputs0=inputs0, changes=changes, onsets=onsets,
             S0=basis, dfdp=dfdp, t_out=times, rtol=rtol, atol=atol, linear=linear, sens=sens)
@@ -183,6 +198,7 @@ class Peak:
     converged: bool
     iterations: int
     message: str
+    boundary: tuple[str, ...] = ()   # onsets whose time is held on the walk's start (onset_boundary_hit)
 
 
 def evaluate(theta: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Prior) -> State | None:
@@ -225,14 +241,17 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
         return Peak(theta0, -math.inf, -math.inf, -math.inf, np.zeros(p), np.zeros((p, p)), None, None, [], False, 0,
                     "起点上前推就走不下去（或似然、先验不是有限值）")
     lam, trials, converged, message = LAMBDA0, 0, False, ""
+    held: list[int] = []                 # t[..] columns held on the walk's start
     while trials < MAX_ITER:
         trials += 1
-        scale = np.diag(cur.A).copy()
+        free = [j for j in range(len(cur.theta)) if j not in held]
+        scale = np.diag(cur.A)[free].copy()
         floor = np.finfo(float).eps * max(float(np.max(np.abs(scale), initial=0.0)), 1.0)
-        M = cur.A + lam * np.diag(np.maximum(scale, floor))
+        M = cur.A[np.ix_(free, free)] + lam * np.diag(np.maximum(scale, floor))
         try:
             np.linalg.cholesky(M)
-            step = np.linalg.solve(M, cur.grad)
+            step = np.zeros(len(cur.theta))
+            step[free] = np.linalg.solve(M, cur.grad[free])
         except np.linalg.LinAlgError:
             lam *= LAMBDA_STEP
             if lam > LAMBDA_MAX:
@@ -242,8 +261,9 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
         edge = before_start(cur, step, forward, likelihood, prior, names)
         if edge is not None:
             if edge[0] is not None and edge[0].value >= cur.value:
-                cur, message = edge[0], edge[1]
-                break
+                cur = edge[0]
+                held.append(edge[1])
+                continue
             lam *= LAMBDA_STEP
             if lam > LAMBDA_MAX:
                 message = f"阻尼到顶，没有步子再能让 L 变大（|g| = {np.linalg.norm(cur.grad):.3g}）"
@@ -259,14 +279,16 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
         change = new.value - cur.value
         cur = new
         lam = max(lam / LAMBDA_STEP, np.finfo(float).eps)
-        if change < OBJ_TOL and (np.linalg.norm(cur.grad) < GRAD_TOL or remaining(cur) < OBJ_TOL):
+        free = [j for j in range(len(cur.theta)) if j not in held]
+        if change < OBJ_TOL and (np.linalg.norm(cur.grad[free]) < GRAD_TOL or remaining(cur, free) < OBJ_TOL):
+            back = [j for j in held if cur.grad[j] > 0 and cur.grad[j] ** 2 >= 2 * OBJ_TOL * cur.A[j, j]]
+            if back:                     # L rises back into the window: the start no longer holds these
+                held = [j for j in held if j not in back]
+                continue
             converged = True
             break
     else:
         message = f"{MAX_ITER} 次试步用完（|g| = {np.linalg.norm(cur.grad):.3g}）"
-    if message.startswith(PEAK_AT_WALK_START):
-        pk = peak(cur, names, False, trials, message)
-        return replace(pk, cov=None, log_evidence=None, unconstrained=[message])
     tight = getattr(forward, "final", None)
     if tight is not None:
         again = evaluate(cur.theta, tight, likelihood, prior)
@@ -274,13 +296,13 @@ def fit(theta0: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Pri
             message = (message + "；" if message else "") + "收紧一档的前推在峰上走不下去，证据用搜索那一档的"
         else:
             cur = again
-    return peak(cur, names, converged, trials, message)
+    return peak(cur, names, converged, trials, message, held)
 
 
 def before_start(cur: State, step: np.ndarray, forward, likelihood: Likelihood, prior: Prior, names: Sequence[str]
-                 ) -> tuple[State | None, str] | None:
+                 ) -> tuple[State | None, int] | None:
     """A trial that takes an onset time (a column named t[..]) before the walk's start: the state where the step
-    first meets the start (None when that walk fails) and the stop message; None when the trial stays after the start
+    first meets the start (None when that walk fails) and that column; None when the trial stays after the start
     (or the forward has no start)."""
     t0 = getattr(forward, "t0", None)
     if t0 is None:
@@ -292,22 +314,56 @@ def before_start(cur: State, step: np.ndarray, forward, likelihood: Likelihood, 
     a, j = min(((t0 - cur.theta[j]) / step[j], j) for j in cols)
     point = cur.theta + a * step
     point[j] = t0
-    st = evaluate(point, forward, likelihood, prior)
-    return st, (f"{PEAK_AT_WALK_START}：{names[j]} 走到起点 {t0:.6g} h，L 一路仍在变大"
-                f"（起点上 {st.value:.6g}，前一点 {cur.value:.6g}），峰在边界上，不出 Laplace 证据" if st is not None else "")
+    return evaluate(point, forward, likelihood, prior), j
 
 
-def remaining(st: State) -> float:
-    """½ gᵀA⁻¹g: what L would still gain on its quadratic model (inf when A is not positive definite)."""
+def remaining(st: State, free: Sequence[int] | None = None) -> float:
+    """½ gᵀA⁻¹g over the free columns: what L would still gain on its quadratic model (inf when A is not positive
+    definite there)."""
+    free = list(range(len(st.theta))) if free is None else list(free)
+    g, A = st.grad[free], st.A[np.ix_(free, free)]
     try:
-        return 0.5 * float(st.grad @ np.linalg.solve(np.linalg.cholesky(st.A).T,
-                                                     np.linalg.solve(np.linalg.cholesky(st.A), st.grad)))
+        Lc = np.linalg.cholesky(A)
+        return 0.5 * float(g @ np.linalg.solve(Lc.T, np.linalg.solve(Lc, g)))
     except np.linalg.LinAlgError:
         return math.inf
 
 
-def peak(st: State, names: Sequence[str], converged: bool, trials: int, message: str) -> Peak:
+def truncated(g: np.ndarray, a: np.ndarray) -> float | None:
+    """log ∫_{s ≥ 0} exp(gᵀs − ½ sᵀ a s) ds − log ∫ exp(−½ sᵀ a s) ds, for one or two dimensions (None for more,
+    or when a is not positive definite): what the truncated boundary approximation adds to the Laplace evidence."""
+    m = len(g)
+    if m == 0:
+        return 0.0
+    if m > 2 or np.any(np.linalg.eigvalsh(a) <= 0):
+        return None
+    if m == 1:
+        return math.log(0.5 * float(special.erfcx(-g[0] / math.sqrt(2.0 * a[0, 0]))))
+    # s2 in closed form given s1, then s1 by quadrature; h(s1) = log of the integrand (½ log(π / 2a22) left out)
+    a11, a12, a22 = float(a[0, 0]), float(a[0, 1]), float(a[1, 1])
+
+    def h(s1: float) -> float:
+        return g[0] * s1 - 0.5 * a11 * s1 ** 2 + math.log(float(special.erfcx(-(g[1] - a12 * s1) / math.sqrt(2.0 * a22))))
+    marg = a11 - a12 ** 2 / a22          # where s1 would peak with s2 free on both sides
+    top = max(h(0.0), h(max(0.0, (g[0] - a12 * g[1] / a22) / marg)))
+    inner, _ = integrate.quad(lambda s1: math.exp(h(s1) - top), 0.0, math.inf, epsabs=0.0, epsrel=TOL)
+    if not inner > 0:
+        return None
+    log_half = top + math.log(inner) + 0.5 * math.log(math.pi / (2.0 * a22))
+    return log_half - (math.log(2.0 * math.pi) - 0.5 * float(np.linalg.slogdet(a)[1]))
+
+
+def peak(st: State, names: Sequence[str], converged: bool, trials: int, message: str,
+         held: Sequence[int] = ()) -> Peak:
+    """The Laplace evidence at st; with ``held`` columns (onset times on the walk's start) the truncated boundary
+    approximation (module text) and an ONSET_BOUNDARY_HIT note naming each such onset."""
     p = len(st.theta)
+    held = sorted(held)
+    boundary = tuple(names[j][2:-1] for j in held)
+    if held:
+        message = (message + "；" if message else "") + "；".join(
+            f"{ONSET_BOUNDARY_HIT}：{names[j][2:-1]} 的起病时刻停在走的起点 {st.theta[j]:.6g} h（L 往更早一路变大），"
+            "证据按截断边界近似（约定 7.1）" for j in held)
     w, U = np.linalg.eigh(st.A)
     tiny = p * np.finfo(float).eps * max(float(np.max(np.abs(w), initial=0.0)), np.finfo(float).tiny)
     loose = []
@@ -317,10 +373,21 @@ def peak(st: State, names: Sequence[str], converged: bool, trials: int, message:
                      + f"（该方向的精度 {w[k]:.3g}）")
     if loose:
         return Peak(st.theta, st.value, st.loglik, st.logprior, st.grad, st.A, None, None, loose, converged, trials,
-                    (message + "；" if message else "") + "有方向所见和先验都没约束到，不出证据")
+                    (message + "；" if message else "") + "有方向所见和先验都没约束到，不出证据", boundary)
     logZ = st.value + 0.5 * p * math.log(2 * math.pi) - 0.5 * float(np.sum(np.log(w)))
     cov = (U / w) @ U.T
-    return Peak(st.theta, st.value, st.loglik, st.logprior, st.grad, st.A, cov, logZ, [], converged, trials, message)
+    if held:
+        free = [j for j in range(p) if j not in held]
+        Ahh, Ahf, Aff = st.A[np.ix_(held, held)], st.A[np.ix_(held, free)], st.A[np.ix_(free, free)]
+        a = Ahh - Ahf @ np.linalg.solve(Aff, Ahf.T) if free else Ahh
+        more = truncated(st.grad[held], 0.5 * (a + a.T))
+        if more is None:
+            return Peak(st.theta, st.value, st.loglik, st.logprior, st.grad, st.A, cov, None,
+                        [f"{len(held)} 个起病时刻同时停在起点上，截断积分这一版只做一、两维"], converged, trials,
+                        message, boundary)
+        logZ += more
+    return Peak(st.theta, st.value, st.loglik, st.logprior, st.grad, st.A, cov, logZ, [], converged, trials, message,
+                boundary)
 
 
 def combine(peaks: Sequence[Peak]) -> tuple[float | None, list[Peak], list[str]]:

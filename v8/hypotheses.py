@@ -20,7 +20,9 @@ full − approximate offset seen so far; or a pair's bound) is refined: a bound 
 estimate becomes a full Laplace over (v, events) from several starts.  Stop when the outstanding estimates add up to
 less than ``tol`` of the total (DESIGN §10: the probability mass left unexamined).  A hypothesis no pass could rank
 (pass 1 had no finite peak, or an unbounded direction) is fitted in full regardless; one that still gets no evidence
-is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).
+is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).  An onset time that the
+fit pushes onto the walk's start does not make a hypothesis unassessed (约定 7.1): the fit holds it there and gives the
+truncated boundary evidence (``laplace``); the record names it (``Record.boundary``, onset_boundary_hit in ``why``).
 
 Several starts (numerical, DESIGN §10 "多起点个数"): starts are fitted in order until one leaves the combined
 evidence and the number of distinct peaks unchanged (within ``tol`` of the mass); a start whose walk fails does not
@@ -40,7 +42,7 @@ import numpy as np
 from . import laplace
 from .laplace import Course, Peak
 
-TOL = 1e-4      # DESIGN §10 搜索停止容差: probability mass allowed to stay unexamined (also the multi-start test)
+TOL = laplace.TOL   # DESIGN §10 搜索停止容差: probability mass allowed to stay unexamined (also the multi-start test)
 
 Key = tuple[str, ...]
 
@@ -96,6 +98,12 @@ class Record:
     @property
     def total_walks(self) -> int:
         return sum(self.walks.values())
+
+    @property
+    def boundary(self) -> list[str]:
+        """onset_boundary_hit (约定 7.1): the onsets whose time sits on the walk's start at a peak of the latest pass
+        (its evidence is the truncated boundary approximation; laplace module text)."""
+        return sorted({name for pk in (self.peaks or self.approx_peaks) for name in pk.boundary})
 
 
 @dataclass
