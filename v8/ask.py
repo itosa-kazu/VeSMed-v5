@@ -25,6 +25,10 @@ from . import (ask_probes, ask_start, audit_is, case_io, case_names, disease, en
 QUANTILES = (0.1, 0.5, 0.9)     # the posterior ranges printed: 10 % / median / 90 % (display only)
 
 
+class OverLimit(Exception):
+    """The caller's time limit for one case (``--limit-s``), checked each time the search builds a hypothesis."""
+
+
 def label(key) -> str:
     return "+".join(key) if key else "()"
 
@@ -43,6 +47,11 @@ class Steps:
                 f.write(f"{time.perf_counter() - self.clock:.1f} s 开始：{name}\n")
         row["_t"] = time.perf_counter()
         return row
+
+    def mark(self, text: str) -> None:
+        if self.progress is not None:
+            with open(self.progress, "a", encoding="utf-8") as f:
+                f.write(f"{time.perf_counter() - self.clock:.1f} s {text}\n")
 
     def done(self, row: dict) -> None:
         row["seconds"] = time.perf_counter() - row.pop("_t")
@@ -76,7 +85,7 @@ def record_row(r: hypotheses.Record) -> dict:
 
 def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),
         audit_budget: int = 64, cache: Path | None = None, res: dict | None = None,
-        progress: Path | None = None) -> dict:
+        progress: Path | None = None, limit_s: float | None = None) -> dict:
     steps = Steps(progress)
     res = {} if res is None else res
     res.update({"case": str(case_path), "model": str(root), "people": people, "seed": seed,
@@ -210,6 +219,18 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
         starts_for=lambda did: hypotheses.lag_starts(dm.diseases[did]), log_mass_for=None,
         catchall=[did for did, d in dm.diseases.items() if d.catchall], v_starts=(),
         inputs0=inputs0, changes=changes, earliest_for=lambda did: reach[did], start_at=starts)
+    built = problem.candidate
+    count = [0]
+
+    def candidate(key):   # the progress file says how far the search got (a case over the time limit)
+        count[0] += 1
+        spent = time.perf_counter() - steps.clock
+        if limit_s is not None and spent > limit_s:
+            raise OverLimit(f"超过时限 {limit_s:g} 秒（已用 {spent:.1f} 秒）：停在搜索里，第 {count[0]} 次建假设"
+                            f" {label(key)} 之前；之前已建 {count[0] - 1} 次")
+        steps.mark(f"搜索：第 {count[0]} 次建假设 {label(key)}")
+        return built(key)
+    problem.candidate = candidate
     search = hypotheses.search(problem, ids)
     res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
                      "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
@@ -309,13 +330,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ahead-h", type=float, nargs="*", default=[24.0, 72.0, 168.0])
     ap.add_argument("--audit-budget", type=int, default=64)
     ap.add_argument("--cache", type=Path, default=None)
+    ap.add_argument("--limit-s", type=float, default=None)
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     res: dict = {}
     progress = a.out / "进度.txt"
     progress.write_text("", encoding="utf-8")
     try:
-        run(a.case, a.model_root, a.people, a.seed, tuple(a.ahead_h), a.audit_budget, a.cache, res, progress)
+        run(a.case, a.model_root, a.people, a.seed, tuple(a.ahead_h), a.audit_budget, a.cache, res, progress, a.limit_s)
     except Exception as exc:   # reported by name with where it happened, never hidden
         import traceback
         res["crash"] = f"{type(exc).__name__}: {exc}"
