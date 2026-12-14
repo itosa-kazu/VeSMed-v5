@@ -27,7 +27,7 @@ Nothing is clipped: out-of-domain inputs give what the formula gives, and
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
@@ -68,6 +68,9 @@ class Eval:
     algebra: object = None     # batch 3: algebra.AlgEval (derived values, block outputs) when the model has them
 
 
+MEMO = 4   # evaluations kept per right-hand side (a step reads at most three points; not a model number)
+
+
 class Rhs:
     def __init__(self, c: Compiled):
         self.c = c
@@ -89,13 +92,33 @@ class Rhs:
         self.present = np.ones(self.n, dtype=bool)
         self.inputs = Inputs(np.zeros(len(c.inputs)), np.zeros(len(c.inputs)), 0.0)
         self.calls = 0
+        self.memo: dict = {}            # the last few evaluations by their exact inputs (state_key); same values, not recomputed
         self.algebra = None if getattr(c, "algebra", None) is None else algebra.Evaluator(c)   # batch 3
 
     def __call__(self, t: float, y: np.ndarray) -> np.ndarray:
         self.calls += 1
         return self.evaluate(t, y).dy
 
+    def state_key(self, t: float, y: np.ndarray) -> tuple:
+        """Everything ``evaluate`` reads besides the compiled model, byte for byte: t, y, the inputs, present."""
+        return (float(t), np.asarray(y, dtype=float).tobytes(), self.inputs.value.tobytes(),
+                self.inputs.slope.tobytes(), float(self.inputs.since), self.present.tobytes())
+
     def evaluate(self, t: float, y: np.ndarray) -> Eval:
+        """``compute`` at (t, y) with the current inputs and present cells; the same point asked again (the step's
+        end is read by the step, the guard, the event search and the next Jacobian) is given from ``memo``: a copy
+        of the arrays, bit for bit what ``compute`` gives."""
+        key = self.state_key(t, y)
+        ev = self.memo.get(key)
+        if ev is None:
+            ev = self.compute(t, y)
+            if len(self.memo) >= MEMO:
+                self.memo.pop(next(iter(self.memo)))
+            self.memo[key] = ev
+        return replace(ev, **{f.name: getattr(ev, f.name).copy() for f in fields(ev)
+                              if isinstance(getattr(ev, f.name), np.ndarray)})
+
+    def compute(self, t: float, y: np.ndarray) -> Eval:
         c = self.c
         with np.errstate(all="ignore"):
             v = np.concatenate([y, self.inputs.at(t)])

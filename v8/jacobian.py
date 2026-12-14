@@ -30,6 +30,7 @@ import scipy.sparse as sp
 from scipy.special import expit
 
 from . import curves, expr
+from .rhs import MEMO
 from .flux_compile import KIND_ADD, KIND_ADD_GATE, KIND_TAU_GATE, ROLE_CODE, Compiled
 
 EQ = ROLE_CODE["target_equilibrium"]
@@ -145,6 +146,7 @@ class AnalyticJacobian:
         self.rows, self.cols = c.jac_rows, c.jac_cols
         self.last_finite: sp.csc_matrix | None = None
         self.stale = 0
+        self.memo: dict = {}             # entries by the right-hand side's exact inputs (rhs.state_key)
         self.first_derived = c.n + len(c.inputs)
         self.width = self.first_derived          # columns carried: cells, then the outside inputs
         self._groups()
@@ -204,7 +206,18 @@ class AnalyticJacobian:
 
     def entries(self, t: float, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(rows, columns, values) of d(rate)/d(cell) (columns < n) and d(rate)/d(input) (columns n + j for input
-        j), present rows only; repeated (row, column) pairs add up."""
+        j), present rows only; repeated (row, column) pairs add up.  The same point asked again (the state
+        Jacobian, ∂f/∂t and ∂f/∂p all read the step's points) is given from ``memo``: copies, bit for bit."""
+        key = self.rhs.state_key(t, y)
+        got = self.memo.get(key)
+        if got is None:
+            got = self.compute_entries(t, y)
+            if len(self.memo) >= MEMO:
+                self.memo.pop(next(iter(self.memo)))
+            self.memo[key] = got
+        return tuple(a.copy() for a in got)
+
+    def compute_entries(self, t: float, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         ev = self.rhs.evaluate(t, y)
         rows, cols, vals = self.flux_entries(ev, y)
         if self.c.algebra is not None:
