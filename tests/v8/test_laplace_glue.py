@@ -81,12 +81,68 @@ class Glue(unittest.TestCase):
         prior c and the toy's lognormal lag, median 10 h, log_sd 0.5): c · Φ((ln Δt_max − ln 10) / 0.5)."""
         from scipy.stats import norm
         h = G.Onsets(DM, C, [("toy_a", "")], [lambda t: (-9.0, 0.0, 0.0)], presented_at=0.0)
-        for lo in (-3.0, -20.0, -400.0):
-            want = -9.0 + math.log(norm.cdf((math.log(-lo) - math.log(10.0)) / 0.5))
+        for lo in (-3.0, -20.0, -400.0):    # t6d 7.1: each onset prior carries the presentation window 168 h
+            want = -9.0 + math.log(168.0) + math.log(norm.cdf((math.log(-lo) - math.log(10.0)) / 0.5))
             self.assertAlmostEqual(h.log_mass(0, lo), want, delta=2e-4)
         t = -7.0
         self.assertEqual(h.onset_log_prior(0, t)[0] + G.intensity_prior(DM.diseases["toy_a"], 0.3)[0],
                          h.log_prior(np.array([t, 0.3]))[0])
+
+    def test_each_instance_carries_the_presentation_window_and_a_repeated_disease_its_symmetry(self):
+        """q6 第 1 条 (写法约定 t6d 7.1): ln p_d(t) = ln(Δt_pres · λ_h) + ln p_lag, Δt_pres = 168 h, once per instance;
+        the same disease twice in one hypothesis takes off ln 2!; two different diseases take off nothing."""
+        d = DM.diseases["toy_a"]
+        tp = lambda t: (-9.0, 0.0, 0.0)
+        one = G.Onsets(DM, C, [("toy_a", "")], [tp])
+        self.assertAlmostEqual(one.onset_log_prior(0, -7.0)[0], -9.0 + math.log(168.0) + G.lag_prior(d, 7.0)[0],
+                               places=12)
+        self.assertAlmostEqual(one.log_prior(np.array([-7.0, 0.3]))[0],
+                               -9.0 + math.log(168.0) + G.lag_prior(d, 7.0)[0] + G.intensity_prior(d, 0.3)[0], places=12)
+        two = G.Onsets(DM, C, [("toy_a", "toy_a#1"), ("toy_a", "toy_a#2")], [tp, tp])
+        e = np.array([-7.0, 0.3, -5.0, -0.2])
+        each = [-9.0 + math.log(168.0) + G.lag_prior(d, -t)[0] + G.intensity_prior(d, x)[0]
+                for t, x in ((-7.0, 0.3), (-5.0, -0.2))]
+        self.assertAlmostEqual(two.log_prior(e)[0], sum(each) - math.log(2.0), places=12)
+        self.assertEqual(G.log_symmetry(["a", "b"]), 0.0)
+        self.assertAlmostEqual(G.log_symmetry(["a", "b", "a", "a"]), math.log(6.0), places=14)
+
+    def test_a_held_start_reads_y0_until_the_first_onset_and_walks_from_there(self):
+        """q6 第 2 条 (写法约定 t6d 6.2): laplace.walk(hold_until=H) from t0 < H: y0 as it is until the first onset or H;
+        an onset in the held stretch walks from itself with y0 (values as a walk started there), its t column from rest
+        (against a central difference of the held walk itself); an onset after H: held until H, walked from H."""
+        y0, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
+        hyp = G.Onsets(DM, C, [("toy_a", "")], [lambda t: (0.0, 0.0, 0.0)], lag=False)
+        times = (-30.0, -12.0, 2.0, 6.0)
+        none = np.zeros((C.n, 0))
+        tight = dict(final=False, rtol=1e-9, atol=1e-13)     # the toy's cells decay at 1 / h
+        held = laplace.walk(C, y0, none, present, -50.0, times, hyp, hold_until=0.0, **tight)
+        th = np.array([-20.0, 0.3])
+        a = held(th)
+        self.assertEqual(a.stopped, [])
+        y_held = np.where(present, y0, 0.0)
+        np.testing.assert_array_equal(a.ys[0], y_held)
+        from_onset = laplace.walk(C, y0, none, present, -20.0, times[1:], hyp, **tight)(th)
+        np.testing.assert_array_equal(a.ys[1:], from_onset.ys)
+        h = 1e-4
+        fd = (held(th + [h, 0.0]).ys - held(th - [h, 0.0]).ys) / (2 * h)
+        np.testing.assert_allclose(a.S[1:, :, 0], fd[1:], rtol=1e-6, atol=1e-10)
+        self.assertGreater(np.abs(a.S[1:, :, 0] - from_onset.S[:, :, 0]).max(), 1e-4)   # f(y0) moves: not from rest
+        late = held(np.array([3.0, 0.3]))
+        np.testing.assert_array_equal(late.ys[:2], [y_held, y_held])
+        from_h = laplace.walk(C, y0, none, present, 0.0, times[2:], hyp, **tight)(np.array([3.0, 0.3]))
+        np.testing.assert_array_equal(late.ys[2:], from_h.ys)
+
+    def test_a_one_sample_trajectory_is_read_as_held(self):
+        """t6d 6.2: everything before presentation held (t_traj_start = 0 h) leaves the pre-onset trajectory one row;
+        the onset prior reads that row (no 0 / 0 between two samples), slope 0."""
+        import warnings
+        y0, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
+        hz = D.Hazard(DM.diseases["toy_a"], C.cells)
+        tr = D.Trajectory(np.array([0.0]), np.array([y0]), np.array([present]), [{"bg.q": 2.0}])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            got = G.onset_time_prior(hz, tr)(-30.0)
+        self.assertEqual(got, (hz.log_rate(np.nan_to_num(y0), present, {"bg.q": 2.0})[0] - math.log(8766.0), 0.0, 0.0))
 
     def test_toy_disease_and_checks_give_a_finite_evidence(self):
         c, d = C, DM.diseases["toy_a"]

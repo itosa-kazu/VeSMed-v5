@@ -252,8 +252,9 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
     when = background.WHEN.get(inp.kind) if inp is not None else None
     carried = background.CARRIED.get(inp.kind, ()) if inp is not None else ()
     xi = background.XI.get(inp.kind) if inp is not None else None
+    own = background.TIME_COURSE_OWN if inp is not None and inp.kind == "time_course" else ()   # t6d 6.4 第 2 条
     allowed = BACKGROUND + ((when,) if when else ()) + ((SEGMENTS,) if inp is not None and inp.kind == "time_course" else ()) \
-        + carried + ((xi,) if xi else ())
+        + carried + own + ((xi,) if xi else ())
     why = unknown_keys(e, allowed) if inp is not None else []
     if xi:
         why = [f"{inp.kind} 的 ξ 写在 {xi}（约定 t6c 6.2 写「severity（或 intensity）」，这一类先验里叫 {xi}），写的是 {k}"
@@ -275,12 +276,12 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
         reported[when] = value
     if SEGMENTS in e and inp is not None and inp.kind == "time_course":
         reported[SEGMENTS] = e[SEGMENTS]
-    for key in carried + ((xi,) if xi else ()):   # pack_years, ξ: passed as written; background.check_reported checks
+    for key in carried + own + ((xi,) if xi else ()):   # pack_years, t6d's own, ξ: as written; background.check_reported checks
         if key in e:
             reported[key] = e[key]
     if inp is not None and not why:
         why += [p.message if p.where == name else f"{p.where}: {p.message}"
-                for p in background.check_reported(names.model.background, {name: reported})]
+                for p in background.check_reported(names.model.background, {name: reported}, out.age_years)]
     if why:
         out.refused.append(Refused("background", k, str(name) if name is not None else "?", tuple(why), e))
         return
@@ -353,6 +354,9 @@ def read(raw: Any, names: Names) -> CaseInput:
     age = raw.get("age_years")
     if age is not None and not finite(age):
         out.refused.append(Refused("top", None, "age_years", (f"要一个有限的数或 null，写的是 {age!r}",), age))
+    elif age is not None and not age > 0:     # 写法约定 t6d 6.4 第 1 条 (q6 第 10 条)
+        out.refused.append(Refused("top", None, "age_years", (f"要 > 0，写的是 {age!r}（约定 t6d 6.4 第 1 条：就诊年龄"
+                                                              "缺或 <= 0 停下报错）",), age))
     elif age is not None:
         out.age_years = float(age)
         out.age_source = raw.get("age_source") if isinstance(raw.get("age_source"), str) else None

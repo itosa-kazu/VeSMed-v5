@@ -360,6 +360,7 @@ class Walk:
         self.out: list[tuple[float, np.ndarray, np.ndarray, np.ndarray]] = []
         self.every = False
         self.tape = None            # walk_ckpt.Tape while checkpoints are recorded (before the first onset)
+        self.rest: float | None = None     # the walk's start when the state was held up to it (``run(rest=True)``)
 
     # ------------------------------------------------------------ pieces ---
     @property
@@ -749,7 +750,7 @@ class Walk:
         ct, cx = d0 + 2 * k, d0 + 2 * k + 1
         if not self.m:          # a walk without sensitivities: the columns are worked on a scratch block and dropped
             S = np.zeros((self.c.n, cx + 1))
-        f_minus = self.f(t, y)
+        f_minus = np.zeros(self.c.n) if t == self.rest else self.f(t, y)
         missing, problems = self.use(on.system, t) if on.system is not None else ([], [])
         if problems:
             return problems
@@ -827,7 +828,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), onsets: tuple[Onset, ...] = (),
         S0: np.ndarray | None = None, dfdp: Callable | None = None, t_out=(),
         rtol: float = RTOL, atol=ATOL, linear: str = LINEAR, sens: bool = True, steps: bool = False,
-        ckpt=None) -> SensResult:
+        ckpt=None, rest: bool = False) -> SensResult:
     """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
 
     At one time: changes first, then onsets by ``Onset.name``, then in the order given.  An output at a breakpoint
@@ -841,12 +842,15 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     ``ckpt``: a ``walk_ckpt.Cache`` shared by walks that differ only in their onsets (and S0's values): the walk
     before its first onset is taken up from the last checkpoint an earlier walk left on the way, the result the same
     byte for byte.
+    ``rest``: the state was held (not walked) up to t0 (写法约定 t6d 6.2 的保持; ``laplace.walk(hold_until=...)``): an
+    onset at t0 jumps from rest, f- = 0 in its t column (nothing moved before it).
     """
     d0 = 0 if (S0 is None or not sens) else np.asarray(S0).reshape(c.n, -1).shape[1]
     m = d0 + 2 * len(onsets) if sens else 0
     columns = ([f"v{k}" for k in range(d0)] + [f"{w}[{k}]" for k in range(len(onsets)) for w in ("t", "xi")]) if sens else []
     w = Walk(c, rtol, atol, linear, m, dfdp if sens else None)
     w.every = steps
+    w.rest = t0 if rest else None
     w.rhs.present = np.array(present0, dtype=bool).copy()
     y = np.array(y0, dtype=float)
     S = np.zeros((c.n, m))
@@ -865,7 +869,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     if ckpt is not None and not stopped:
         key = (id(c), id(dfdp), w.rtol, w.atol.tobytes(), linear, sens, steps, repr(sorted((inputs0 or {}).items())),
                repr(changes), t0, t_stop, tuple(outs), m, tuple(sorted(w.known)), y.tobytes(), S.tobytes(),
-               w.present.tobytes())
+               w.present.tobytes(), w.rest)
         first = min([mk[0] for mk in marks if mk[1] == 1], default=math.inf)
         at = ckpt.start(w, key, [mk[0] for mk in marks], first, t_stop)
     while not stopped:

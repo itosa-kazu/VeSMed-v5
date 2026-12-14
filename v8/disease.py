@@ -648,7 +648,11 @@ def trajectory_of(course: Course, sch: background.Schedule, hz: Hazard) -> Traje
 
 
 def on_line(hz: Hazard, tr: Trajectory, s: float) -> tuple[int, float, float]:
-    """(segment i, ln λ per year at s, its derivative in s) with the state and inputs on the samples' straight lines."""
+    """(segment i, ln λ per year at s, its derivative in s) with the state and inputs on the samples' straight lines;
+    one sample (a pre-onset trajectory held whole at presentation, 写法约定 t6d 6.2): that sample, derivative 0."""
+    if len(tr.t) == 1:
+        v, _, _ = hz.log_rate(np.nan_to_num(tr.y[0]), tr.present[0], tr.inputs[0])
+        return 0, v, 0.0
     i = min(int(np.searchsorted(tr.t, s, side="right")) - 1, len(tr.t) - 2)
     h = tr.t[i + 1] - tr.t[i]
     w = (s - tr.t[i]) / h

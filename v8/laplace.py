@@ -146,21 +146,32 @@ def joint(v_prior: Prior, d: int, hypothesis: Hypothesis | None) -> Prior:
 def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: float, times: Sequence[float],
          hypothesis: Hypothesis | None = None, inputs0: Mapping | None = None, changes: tuple[Change, ...] = (),
          dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = integrate_sens.LINEAR, final: bool = True,
-         sens: bool = True, ckpt: bool | None = None) -> Forward:
+         sens: bool = True, ckpt: bool | None = None, hold_until: float | None = None) -> Forward:
     """θ -> Course by integrate_sens: y0 = centre + basis v, onsets from the hypothesis.  ``forward.final``: the same
     walk one notch tighter, for the evidence step (``final=False``: none).  ``sens=False``: values only (Course.S has
     no columns; for spot checks, per-finding values, information), no ``final``.  ``forward.t0`` is the walk's start
     and ``forward.d`` the number of v columns; an onset before t0 stops the walk by name.  ``ckpt`` (default
     ``walk_ckpt.USE``): the forward's walks share their checkpoints before the first onset (``forward.cache``, None
-    without); a walk of the same v takes up the last one on its way, the Course the same byte for byte."""
+    without); a walk of the same v takes up the last one on its way, the Course the same byte for byte.
+
+    ``hold_until`` later than t0: the start is the pre-onset trajectory's start held back to t0 (写法约定 t6d 6.2 新子条,
+    q6 第 2 条: 「一律令病前状态保持 P_pre(t) = P_pre(t_traj_start)」): y0 = centre + basis v stays as it is, without
+    walking, until the first onset or ``hold_until``, whichever comes first, and the walk starts there; an onset in the
+    held stretch jumps from rest (its t column starts from 0, ``integrate_sens.run(rest=True)``), and from it the
+    walk goes on to the findings (「从 t_onset 处的 P_pre(t_traj_start) 向前积分至 t_obs」).  A finding at or before
+    that time reads y0.  ``inputs0`` are then the inputs held there and ``changes`` those from ``hold_until`` on."""
     basis = np.asarray(basis, dtype=float).reshape(c.n, -1)
     d = basis.shape[1]
     times = tuple(float(t) for t in times)
     cache = walk_ckpt.Cache() if (walk_ckpt.USE if ckpt is None else ckpt) else None
 
+    held = hold_until is not None and hold_until > t0
+
     def forward(theta: np.ndarray) -> Course:
         onsets = hypothesis.onsets(theta[d:]) if hypothesis is not None else ()
         early = [f"{ONSET_BEFORE_WALK_START}: 起病时刻 {on.t:.10g} h 早于走的起点 {t0:.10g} h" for on in onsets if on.t < t0]
+        if held and not early:
+            return held_forward(theta, onsets)
         r = None if early else integrate_sens.run(
             c, centre + basis @ theta[:d], present, t0, max(times), inputs0=inputs0, changes=changes, onsets=onsets,
             S0=basis, dfdp=dfdp, t_out=times, rtol=rtol, atol=atol, linear=linear, sens=sens, ckpt=cache)
@@ -169,11 +180,40 @@ def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: floa
             return Course(np.zeros((len(times), c.n)), np.zeros((len(times), c.n, width)),
                           np.zeros((len(times), c.n), dtype=bool), early or r.stopped or ["(没走到最后一个所见的时刻)"])
         return Course(np.nan_to_num(r.y), r.S, r.present, [])
+
+    def held_forward(theta: np.ndarray, onsets) -> Course:
+        """The held start (``hold_until``): y0 until the first onset or hold_until, the walk from there."""
+        begin = min([float(hold_until)] + [on.t for on in onsets])
+        y0 = centre + basis @ theta[:d]
+        width = len(theta) if sens else 0
+        keep = np.asarray(present, dtype=bool)
+        S0 = np.zeros((c.n, width))
+        if sens:
+            S0[:, :d] = basis
+        S0[~keep] = 0.0
+        n_held = sum(1 for t in times if t <= begin)
+        later = times[n_held:]
+        r = None
+        if later:
+            r = integrate_sens.run(
+                c, y0, present, begin, max(later), inputs0=inputs0, changes=changes, onsets=onsets, S0=basis, dfdp=dfdp,
+                t_out=later, rtol=rtol, atol=atol, linear=linear, sens=sens,
+                ckpt=cache if begin == hold_until else None, rest=True)
+            if r.stopped or len(r.t) != len(later):
+                return Course(np.zeros((len(times), c.n)), np.zeros((len(times), c.n, width)),
+                              np.zeros((len(times), c.n), dtype=bool), r.stopped or ["(没走到最后一个所见的时刻)"])
+        ys = np.zeros((len(times), c.n))
+        S = np.zeros((len(times), c.n, width))
+        pr = np.zeros((len(times), c.n), dtype=bool)
+        ys[:n_held], S[:n_held], pr[:n_held] = np.where(keep, y0, 0.0), S0, keep
+        if r is not None:
+            ys[n_held:], S[n_held:], pr[n_held:] = np.nan_to_num(r.y), r.S, r.present
+        return Course(ys, S, pr, [])
     forward.t0, forward.d, forward.cache = float(t0), d, cache
     if final and sens:
         forward.final = walk(c, centre, basis, present, t0, times, hypothesis, inputs0, changes, dfdp,
                              rtol * EVIDENCE_TIGHTEN, np.asarray(atol, dtype=float) * EVIDENCE_TIGHTEN, linear,
-                             final=False, ckpt=ckpt)
+                             final=False, ckpt=ckpt, hold_until=hold_until)
     return forward
 
 

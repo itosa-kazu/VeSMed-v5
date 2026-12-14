@@ -48,7 +48,8 @@ class Tables(unittest.TestCase):
         self.assertEqual({r.name: r.numbers for r in t.background},
                          {"bg.allergen": ("hours_before_presentation",), "bg.ckd": ("duration_years",),
                           "bg.old_mi": ("years_ago",), "bg.preg": ("duration_h",), "bg.sex_female": (),
-                          "bg.smoke": ("segments", "pack_years")})
+                          "bg.smoke": ("segments", "pack_years", "start_age_years", "currently_active",
+                                       "quit_duration_years")})     # t6d 6.4 第 2 条
         self.assertIn("pack_years：一个数", case_names.render(t)["背景表.md"])
         self.assertEqual([(r.id, r.mode, r.dose_unit) for r in t.treatments],
                          [("drug_a", "continuous", "mg"), ("proc_b", "pulse_and_hold", None),

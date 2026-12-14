@@ -129,6 +129,70 @@ class Timetable(unittest.TestCase):
         self.assertIn("跨度", item.notes[0])
 
 
+class TimeCourseOwnFields(unittest.TestCase):
+    """q6 第 4、6 条 (写法约定 t6d 6.4 第 2 条): start_age_years / currently_active / quit_duration_years, only without
+    segments; what the case gives is taken, the rest drawn from the prior (pack_years and present: true alike); a
+    span <= 0 keeps its end (an end <= 0 becomes min(age_t0, 0.25)) and starts 0.25 years earlier, not below 0."""
+
+    def one(self, given, u_quit, age=64.0):
+        inp = BG.inputs["bg.smoke"]
+        z = {k: 0.0 for k, _ in inp.dists}
+        item, found = B.one_item(inp, given, lambda n: 0.0, 0.5, u_quit, z, age, 0)
+        self.assertEqual(found, [])
+        return item
+
+    def test_given_fields_taken_the_rest_drawn(self):
+        prior = self.one({"present": True}, 1.0).segments[0]                 # u_quit 1: the prior does not quit
+        quit_prior = self.one({"present": True}, 0.0).segments[0]            # u_quit 0: the prior quits
+        self.assertEqual(prior[1], None)
+        self.assertIsNotNone(quit_prior[1])
+        self.assertEqual(self.one({"present": True, "start_age_years": 30.0}, 1.0).segments,
+                         ((30.0, None, prior[2]),))
+        self.assertEqual(self.one({"present": True, "currently_active": True}, 0.0).segments, (prior,))
+        self.assertEqual(self.one({"present": True, "currently_active": False}, 1.0).segments, (quit_prior,))
+        self.assertEqual(self.one({"present": True, "quit_duration_years": 5.0}, 1.0).segments,
+                         ((prior[0], 59.0, prior[2]),))
+        self.assertEqual(self.one({"present": True, "currently_active": False, "quit_duration_years": 5.0}, 1.0).segments,
+                         ((prior[0], 59.0, prior[2]),))
+        got = self.one({"present": True, "pack_years": 20.0, "start_age_years": 30.0, "currently_active": True}, 0.0)
+        self.assertEqual(got.segments, ((30.0, None, 20.0 / 34.0),))
+        got = self.one({"present": True, "pack_years": 20.0, "start_age_years": 30.0, "quit_duration_years": 14.0}, 1.0)
+        self.assertEqual(got.segments, ((30.0, 50.0, 1.0),))
+        items, _, found = person({"bg.smoke": {"present": True, "start_age_years": 30.0, "quit_duration_years": 4.0}})
+        self.assertEqual(found, [])
+        self.assertEqual(items["bg.smoke"].segments[0][:2], (30.0, AGE - 4.0))
+
+    def test_what_stops_by_name(self):
+        seg = [{"start_age_years": 20.0, "end_age_years": None, "intensity": 1.0}]
+        bad = {
+            "bg.smoke": {"present": True, "segments": seg, "start_age_years": 30.0, "currently_active": True},
+        }
+        text = "\n".join(p.text() for p in person(bad)[2])
+        self.assertIn("bg.smoke: start_age_years、currently_active 和 segments 同写", text)
+        for given, words in (
+                ({"present": True, "currently_active": True, "quit_duration_years": 3.0},
+                 "bg.smoke: quit_duration_years 和 currently_active: true 同写"),
+                ({"present": True, "start_age_years": -1.0}, "bg.smoke.start_age_years: 给的是 -1.0"),
+                ({"present": True, "start_age_years": 61.0}, "bg.smoke.start_age_years: 给的是 61.0"),
+                ({"present": True, "quit_duration_years": 0.0}, "bg.smoke.quit_duration_years: 给的是 0.0"),
+                ({"present": True, "currently_active": "yes"}, "bg.smoke.currently_active: 要 true / false"),
+                ({"present": True, "quit_duration_years": "x"}, "bg.smoke.quit_duration_years: 要一个有限的数")):
+            text = "\n".join(p.text() for p in person({"bg.smoke": given})[2])
+            self.assertIn(words, text, given)
+        text = "\n".join(p.text() for p in person({"bg.ckd": {"present": True, "currently_active": True}})[2])
+        self.assertIn("bg.ckd.currently_active: chronic_condition 的背景没有这一项", text)
+
+    def test_a_span_not_above_zero_keeps_its_end_and_floors(self):
+        got = self.one({"present": True, "pack_years": 10.0, "quit_duration_years": 70.0}, 1.0)   # end 64 - 70 < 0
+        self.assertEqual(got.segments, ((0.0, 0.25, 40.0),))
+        self.assertIn("跨度", got.notes[0])
+        got = self.one({"present": True, "pack_years": 10.0, "start_age_years": 0.05, "quit_duration_years": 70.0}, 1.0,
+                       age=0.1)
+        self.assertEqual(got.segments, ((0.0, 0.1, 100.0),))
+        got = self.one({"present": True, "pack_years": 10.0, "start_age_years": 50.0, "quit_duration_years": 20.0}, 1.0)
+        self.assertEqual(got.segments, ((43.75, 44.0, 40.0),))
+
+
 class BelowReferenceAge(unittest.TestCase):
     """t5c 6.2: the two cases that no longer stop."""
 
