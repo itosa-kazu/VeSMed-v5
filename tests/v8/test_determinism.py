@@ -18,6 +18,16 @@ def write_fixture(root: Path) -> None:
     (root / "s" / "one.yaml").write_text("variables:\n" + rows + "\n  - name: d0.v000\n", encoding="utf-8")
     (root / "two.yaml").write_text("variables:\n  - name: d0.v001\n    k: 1\n    k: 2\n", encoding="utf-8")
     (root / "bad.yaml").write_text("a:\n\tb: 1\n", encoding="utf-8")
+    (root / "patient_schema").mkdir()
+    cells = "".join(f"  - {{name: c{i % 4}.v{i:03d}, name_ja: セル{i}, name_en: Cell {i}, unit: u, "
+                    f"scale: {('linear', 'log', 'log_capacity', 'signed')[i % 4]}, "
+                    f"category: {('volume', 'load', 'capacity', 'balance')[i % 4]}}}\n" for i in range(40))
+    pops = "".join(f"    - {{name: c{i % 4}.v{i:03d}, mean: {i}e-1, sd: 0.{i % 7}, "
+                   f"loadings: {{ax_{i % 3}: {i % 5 - 2}, ax_{(i + 1) % 3}: 0.5}}}}\n" for i in range(0, 40, 2))
+    axes = "".join(f"    - {{axis_id: ax_{k}, name_ja: 軸{k}, name_en: Axis {k}}}\n" for k in (2, 0, 1))
+    (root / "patient_schema" / "cells.yaml").write_text("variables:\n" + cells, encoding="utf-8")
+    (root / "patient_schema" / "pop.yaml").write_text(
+        "population:\n  reference_age_years: 20.0\n  axes:\n" + axes + "  variables:\n" + pops, encoding="utf-8")
 
 
 def run_probe(root: Path, seed: int) -> str:
