@@ -296,7 +296,7 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
     try:
         res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
                          "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
-                         "unassessed": [label(k) for k in search.unassessed],
+                         "unassessed": [label(k) for k in search.unassessed], "late": [label(k) for k in search.late],
                          "rows": [record_row(r) for r in search.records.values()]}
         steps.done(row)
 

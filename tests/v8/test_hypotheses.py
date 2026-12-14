@@ -367,5 +367,53 @@ class SuperpositionDomain(unittest.TestCase):
         self.assertTrue(any("取回边上" in w and "c0" in w for w in r.why), r.why)
 
 
+class Unranked(unittest.TestCase):
+    """裁定 2: a pair whose superposition gives no finite estimate is fitted in full with its number unchanged, after
+    the pairs the estimates put in the band, and the whole set is handed out at once."""
+
+    LATE = (("d0", "d1"), ("d1", "d3"))
+
+    def run_search(self, runner=None):
+        toy = LinearToy(seed=8, truth=("d1",))
+        real = hy.superposition
+
+        def failing(problem, cand, r, base, members, tol):
+            real(problem, cand, r, base, members, tol)
+            if cand.key in self.LATE:                    # as if every expansion point left no finite likelihood
+                r.approx, r.approx_peaks = None, []
+        with mock.patch.object(hy, "superposition", failing):
+            return toy, hy.search(toy, toy.names, tol=1e-4, runner=runner(toy) if runner else None)
+
+    def test_a_pair_with_no_estimate_is_fitted_in_full_after_the_band(self):
+        toy, res = self.run_search()
+        self.assertEqual(res.order[-len(self.LATE):], list(self.LATE))   # after every refinement the stop asked for
+        self.assertEqual(res.late, list(self.LATE))
+        for k in self.LATE:
+            r = res.records[k]
+            self.assertEqual(r.level, "full")
+            self.assertAlmostEqual(r.log_evidence, toy.analytic(k)[0], places=7)   # the number is the full fit's
+            self.assertTrue(any("排不了" in w for w in r.why), r.why)
+        self.assertIn("容差", res.stop)
+        self.assertLess(res.omitted, res.tol)
+
+    def test_with_a_runner_the_unranked_pairs_go_out_at_once(self):
+        asked = []
+
+        class Here:
+            def __init__(self, toy):
+                self.toy = toy
+
+            def first_passes(self, keys, tol):
+                return {k: hy.first_pass(self.toy, self.toy.candidate(k), tol) for k in keys}
+
+            def refine(self, key, rec, ahead, tol):
+                asked.append((key, list(ahead)))
+                members = [rec[(m,)] for m in key] if len(key) > 1 else []
+                return hy.refined(self.toy, self.toy.candidate(key), rec[key], rec[()], members, tol)
+        toy, res = self.run_search(Here)
+        late = [(k, a) for k, a in asked if k in self.LATE and res.records[k].level == "full"]
+        self.assertEqual(late[-2:], [(self.LATE[0], [self.LATE[1]]), (self.LATE[1], [])])
+
+
 if __name__ == "__main__":
     unittest.main()

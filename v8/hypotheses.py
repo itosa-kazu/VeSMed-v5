@@ -19,14 +19,17 @@ difference is 0 before X's onset; course_∅ is the background from the pair's o
 The sum is linear, so it can leave the domain a cell's own category states (约定 1.2: ≥ 0, or 0 to 1, for a linear
 cell; the walk itself never does, ``background.outside``): such a value is taken back onto that edge (its
 sensitivity there is 0, the clamp's own), only for the estimate; which cells and how far are kept in
-``Record.clamped``.
+``Record.clamped``.  A pair whose superposition still gives no finite estimate is fitted in full after the stop
+(below), not ranked.
 
 Pass 2: the hypothesis with the largest outstanding estimate (approximate evidence + the largest
 full − approximate offset seen so far; or a pair's bound) is refined: a bound becomes a superposition estimate, an
 estimate becomes a full Laplace over (v, events) from several starts.  Stop when the outstanding estimates add up to
 less than ``tol`` of the total (DESIGN §10: the probability mass left unexamined).  A hypothesis no pass could rank
-(pass 1 had no finite peak, or an unbounded direction) is fitted in full regardless; one that still gets no evidence
-is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).  An onset time that the
+(pass 1 had no finite peak, or an unbounded direction) is fitted in full regardless: before the loop those pass 1
+left so, after the stop the pairs whose superposition gave no finite estimate (``Search.late``; they are not ranked,
+so they come after the ones the estimates put in the band), each set handed out at once (``runner``); one that still
+gets no evidence is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).  An onset time that the
 fit pushes onto the walk's start does not make a hypothesis unassessed (约定 7.1): the fit holds it there and gives the
 truncated boundary evidence (``laplace``); the record names it (``Record.boundary``, onset_boundary_hit in ``why``).
 
@@ -129,6 +132,7 @@ class Search:
     tol: float
     walks: int = 0
     seconds: float = 0.0
+    late: list[Key] = field(default_factory=list)   # pairs with no finite superposition, fitted in full after the stop
 
     def full(self) -> dict[Key, float]:
         return {k: r.log_evidence for k, r in self.records.items() if r.level == "full"}
@@ -419,17 +423,17 @@ def logsumexp(xs: Sequence[float]) -> float:
 
 def refined(problem: Problem, cand: Candidate, r: Record, base: Record, members: Sequence[Record],
             tol: float) -> tuple[Record, bool]:
-    """One refinement of a hypothesis: a bound pair by superposition, else (or when that gives no finite
-    approximation) the full Laplace pass.  Reads only r, the background's and the members' first-pass records and
-    the candidate, so it gives the same record wherever it runs.  (r, whether pass 2 ran)."""
+    """One refinement of a hypothesis: a bound pair by superposition, else the full Laplace pass.  A superposition
+    that gives no finite approximation leaves the pair unranked (level approx, no estimate): the search fits it in
+    full after the stop.  Reads only r, the background's and the members' first-pass records and the candidate, so
+    it gives the same record wherever it runs.  (r, whether pass 2 ran)."""
     if r.level == "bound":
         if base.courses and all(m.approx is not None and m.courses for m in members):
             superposition(problem, cand, r, base, members, tol)
-            if r.approx is not None:
-                return r, False
-            r.why.append("叠加没有有限的近似证据，直接做完整 Laplace")
-        else:
-            r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
+            if r.approx is None:
+                r.why.append("叠加没有有限的近似证据：排不了，停下以后做完整 Laplace")
+            return r, False
+        r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
     second_pass(problem, cand, r, tol, pair_starts(members, cand.starts, cand.key) if members else None)
     return r, True
 
@@ -506,10 +510,7 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
             refine(key, keys[i + 1:] if runner is not None else ())
 
     # those no pass could rank are fitted in full regardless
-    for key in list(rec):
-        r = rec[key]
-        if r.level == "approx" and r.approx is None:
-            refine(key)
+    fit_all(unranked())
 
     def estimate(r: Record) -> float | None:
         if r.level == "bound":
@@ -534,9 +535,20 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
         key = max(sorted(open_), key=open_.get)
         refine(key, sorted(sorted(open_), key=lambda k: -open_[k]) if runner is not None else ())
 
+    # pairs the superposition could not rank: fitted in full regardless, after the ones in the band
+    late = unranked()
+    if late:
+        fit_all(late)
+        open_ = [v for v in (estimate(r) for r in rec.values() if r.level in ("bound", "approx")) if v is not None]
+        done = [r.log_evidence for r in rec.values() if r.level == "full"]
+        total = logsumexp(done + open_)
+        omitted = sum(math.exp(v - total) for v in open_ if np.isfinite(v)) if np.isfinite(total) else omitted
+        stop += f"；之后做完整 Laplace 的排不了的对 {len(late)} 个，未细算的估计质量 / 总 = {omitted:.3g}"
+
     unassessed = [k for k, r in rec.items() if r.level == "failed"]
     walks = sum(r.total_walks for r in rec.values())
-    return Search(rec, order, omitted, unassessed, stop, log_sat, offset, tol, walks, time.perf_counter() - t_start)
+    return Search(rec, order, omitted, unassessed, stop, log_sat, offset, tol, walks, time.perf_counter() - t_start,
+                  late)
 
 
 # ------------------------------------------------------------------ a Problem on the real walk ---
