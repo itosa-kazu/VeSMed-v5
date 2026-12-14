@@ -267,6 +267,9 @@ class EarlierStart(unittest.TestCase):
         d = SimpleNamespace(lag=SimpleNamespace(median_h=30.0, log_sd=0.8))
         t = hy.lag_reach(d, presented_at=5.0)
         self.assertAlmostEqual(stats.lognorm(s=0.8, scale=30.0).sf(5.0 - t) / hy.TOL, 1.0, places=9)
+        # not before birth (q4 第 4 条)
+        self.assertEqual(hy.lag_reach(d, presented_at=5.0, age_years=0.01), 5.0 - 0.01 * 8766.0)
+        self.assertEqual(hy.lag_reach(d, presented_at=5.0, age_years=80.0), t)
 
 
 if __name__ == "__main__":

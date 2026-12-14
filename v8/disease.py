@@ -650,6 +650,33 @@ def trajectory_of(course: Course, sch: background.Schedule, hz: Hazard) -> Traje
     return Trajectory(course.t, course.y, course.present, inputs)
 
 
+def on_line(hz: Hazard, tr: Trajectory, s: float) -> tuple[int, float, float]:
+    """(segment i, ln λ per year at s, its derivative in s) with the state and inputs on the samples' straight lines."""
+    i = min(int(np.searchsorted(tr.t, s, side="right")) - 1, len(tr.t) - 2)
+    h = tr.t[i + 1] - tr.t[i]
+    w = (s - tr.t[i]) / h
+    both = tr.present[i] & tr.present[i + 1]
+    on_end = tr.present[i] if w == 0 else tr.present[i + 1] if w == 1 else both
+    y = np.nan_to_num((1 - w) * tr.y[i] + w * tr.y[i + 1]) if 0 < w < 1 else np.nan_to_num(tr.y[i if w == 0 else i + 1])
+    dy = np.where(both, np.nan_to_num((tr.y[i + 1] - tr.y[i]) / h), 0.0)
+    names = sorted(tr.inputs[i])
+    x = {n: (1 - w) * tr.inputs[i][n] + w * tr.inputs[i + 1][n] for n in names}
+    v, gy, gin = hz.log_rate(y, on_end, x)
+    dlog = float(gy @ dy) + sum(d * (tr.inputs[i + 1][n] - tr.inputs[i][n]) / h for n, d in gin.items())
+    return i, v, dlog
+
+
+def onset_log_rate(hz: Hazard, tr: Trajectory, t: float) -> tuple[float, float]:
+    """(ln λ_h(t), its derivative in t), per hour (λ_h = λ / 8766): the onset time's rate term as 写法约定 7.1 now
+    has it (q4 12-14: 「不减 −∫_{t_from}^{t_onset} λ_{d,h}(s) ds 生存项」), on the samples' lines as
+    ``onset_log_density``; t must lie within the samples."""
+    lo, hi = float(tr.t[0]), float(tr.t[-1])
+    if not lo <= t <= hi:
+        raise ValueError(f"t = {t!r} must lie in the samples [{lo!r}, {hi!r}]")
+    _, v, dlog = on_line(hz, tr, t)
+    return v - math.log(HOURS_PER_YEAR), dlog
+
+
 def onset_log_density(hz: Hazard, tr: Trajectory, t: float, t_from: float | None = None) -> tuple[float, float]:
     """(ln p(onset at t | person), its derivative in t), t in hours, density per hour.
 
@@ -671,17 +698,7 @@ def onset_log_density(hz: Hazard, tr: Trajectory, t: float, t_from: float | None
 
     def at(s: float) -> tuple[float, float, float, float]:
         """(ln λ_h(s), d ln λ_h / ds, Λ(s), dΛ/ds) on the samples' lines."""
-        i = min(int(np.searchsorted(tr.t, s, side="right")) - 1, len(tr.t) - 2)
-        h = tr.t[i + 1] - tr.t[i]
-        w = (s - tr.t[i]) / h
-        both = tr.present[i] & tr.present[i + 1]
-        on_end = tr.present[i] if w == 0 else tr.present[i + 1] if w == 1 else both
-        y = np.nan_to_num((1 - w) * tr.y[i] + w * tr.y[i + 1]) if 0 < w < 1 else np.nan_to_num(tr.y[i if w == 0 else i + 1])
-        dy = np.where(both, np.nan_to_num((tr.y[i + 1] - tr.y[i]) / h), 0.0)
-        names = sorted(tr.inputs[i])
-        x = {n: (1 - w) * tr.inputs[i][n] + w * tr.inputs[i + 1][n] for n in names}
-        v, gy, gin = hz.log_rate(y, on_end, x)
-        dlog = float(gy @ dy) + sum(d * (tr.inputs[i + 1][n] - tr.inputs[i][n]) / h for n, d in gin.items())
+        i, v, dlog = on_line(hz, tr, s)
         lam_s = math.exp(v) / HOURS_PER_YEAR
         part = (s - tr.t[i]) * (lam[i] + lam_s) / 2.0
         dpart = (lam[i] + lam_s) / 2.0 + (s - tr.t[i]) * lam_s * dlog / 2.0

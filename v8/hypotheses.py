@@ -586,12 +586,18 @@ def onsets_for(dm, c, time_prior_for: Callable[[str], Callable], presented_at: f
     return build
 
 
-def lag_reach(d, presented_at: float = 0.0, tol: float = TOL) -> float:
+def lag_reach(d, presented_at: float = 0.0, tol: float = TOL, age_years: float | None = None) -> float:
     """The earliest onset worth walking from, by the disease's own onset_lag_h (7.1, lognormal(median_h, log_sd)):
     presented_at minus the lag's 1 - ``tol`` quantile, median_h · exp(log_sd · Φ⁻¹(1 - tol)), so at most ``tol`` of
-    the lag's mass lies earlier (the search's own tolerance, DESIGN §10).  For ``WalkProblem(earliest_for=...)``."""
+    the lag's mass lies earlier (the search's own tolerance, DESIGN §10); not before birth when the age at
+    presentation is given (7.1, q4 第 4 条: 「Δt_max,d = min(median_h·exp(log_sd·Φ⁻¹(1 − 1e-4)), age_t0·8766)」).
+    For ``WalkProblem(earliest_for=...)``."""
     from scipy.special import ndtri
-    return float(presented_at) - d.lag.median_h * math.exp(-d.lag.log_sd * float(ndtri(tol)))
+    reach = d.lag.median_h * math.exp(-d.lag.log_sd * float(ndtri(tol)))
+    if age_years is not None:
+        from .disease import HOURS_PER_YEAR
+        reach = min(reach, float(age_years) * HOURS_PER_YEAR)
+    return float(presented_at) - reach
 
 
 def lag_starts(d) -> list[tuple[float, float]]:

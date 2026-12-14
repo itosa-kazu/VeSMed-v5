@@ -14,13 +14,14 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
   with fluxes joins the system at its onset (b6 第 13 条): each onset carries ``disease.compiled_for`` of the
   instances with fluxes active once it has acted (instances at one time act by name), and ``integrate_sens`` swaps
   to it there.  A disease with neural blocks is refused by name (b6 第 8 条: not compiled yet).
-  The prior per onset: ln p(t | person) from ``disease.onset_log_density`` (its own derivative; the second by a
+  The prior per onset: ln λ_h(P_pre(t)) from ``disease.onset_log_rate`` (its own derivative; the second by a
   central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form), plus
   ln p_lag(Δt = presented_at - t) of the disease's onset_lag_h (lognormal, closed form): 写法约定 t5e 7.1 puts the
   lag into the onset time's prior ("起病与就诊呈现的联合先验密度为瞬时发生率 λ_h(P_pre(t_onset)) 与滞后先验密度
   p_lag(t0 - t_onset) 之积", Gemini 12-14 16:27), so ``lag`` is on by default (``lag=False`` leaves it out, for
-  tests).  The rate's term is ``disease.onset_log_density`` as it was: ln λ_h(t) - ∫_{t_from}^{t} λ_h, i.e. the rate
-  times the probability of no onset before t (the convention's text names the rate alone; asked, not changed).
+  tests).  The rate's term is the rate alone (q4 12-14, 7.1 now: 「不减 −∫_{t_from}^{t_onset} λ_{d,h}(s) ds
+  生存项」); ``disease.onset_log_density`` (b6, with the survival term) is no longer used here.  Diseases not in a
+  hypothesis get no factor (7.1, q4 第 2 条: 「不乘其余未列之病的 ∏_{d∉H} exp(−∫λ_{d,h} ds)」).
 - Background and treatment: ``laplace.walk(c, ..., inputs0=treatment.after_presentation(c_all, sch, plan, t0),
   changes=plan.changes(c_all, t0, t_end))`` with ``c = hypothesis.c`` (the system before any onset) and
   ``c_all = hypothesis.system_all()`` (every instance's fluxes in): inputs only a disease's fluxes read are held until
@@ -134,19 +135,24 @@ class Findings:
         return Findings(self.c, [self.readings[i] for i in keep], self.inputs_at, self.times)
 
 
-def onset_time_prior(hz: D.Hazard, tr: D.Trajectory, t_from: float | None = None, offset: float = 0.0
+def onset_time_prior(hz: D.Hazard, tr: D.Trajectory, offset: float = 0.0
                      ) -> Callable[[float], tuple[float, float, float]]:
-    """t (fit clock) -> (ln p(onset at t | person), d/dt, -d²/dt²); the trajectory's clock is t + offset.
-    Outside the trajectory's samples: -inf (the fit counts the trial as failed)."""
+    """t (fit clock) -> (ln λ_h(P_pre(t)), d/dt, -d²/dt²): the onset time's rate term (写法约定 7.1, q4 12-14: no
+    survival term, so no t_from); the trajectory's clock is t + offset.  Before the trajectory's first sample P_pre is
+    held at that sample (7.1, q4 第 4 条: 「在 [t_start,d, t_traj_start) 段保持 P_pre(t_traj_start) 不变，不报错」):
+    the value there, slopes 0.  After its last sample: -inf (the fit counts the trial as failed)."""
+    lo, hi = float(tr.t[0]), float(tr.t[-1])
+
     def prior(t: float) -> tuple[float, float, float]:
         s = t + offset
-        lo, hi = float(tr.t[0]), float(tr.t[-1])
-        if not lo <= s <= hi:
+        if s < lo:
+            return D.onset_log_rate(hz, tr, lo)[0], 0.0, 0.0
+        if not s <= hi:
             return -math.inf, 0.0, 0.0
-        value, d = D.onset_log_density(hz, tr, s, t_from)
+        value, d = D.onset_log_rate(hz, tr, s)
         h = DIFF * max(1.0, abs(s))
         a, b = max(lo, s - h), min(hi, s + h)
-        d2 = (D.onset_log_density(hz, tr, b, t_from)[1] - D.onset_log_density(hz, tr, a, t_from)[1]) / (b - a)
+        d2 = (D.onset_log_rate(hz, tr, b)[1] - D.onset_log_rate(hz, tr, a)[1]) / (b - a)
         return value, d, -d2
     return prior
 

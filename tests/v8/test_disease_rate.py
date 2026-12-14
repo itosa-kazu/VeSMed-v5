@@ -112,6 +112,21 @@ class Rate(unittest.TestCase):
         value, slope = D.onset_log_density(hz, tr, 0.5 * H)
         lam = math.exp(0.1 * 40.5) / H
         self.assertAlmostEqual(slope, 0.1 / H - lam, places=12)
+        # the rate alone (7.1 now, no survival term): ln λ_h = 0.1 * age - ln 8766, slope 0.1 / 8766
+        value, slope = D.onset_log_rate(hz, tr, 0.5 * H)
+        self.assertAlmostEqual(value, 0.1 * 40.5 - math.log(H), places=12)
+        self.assertAlmostEqual(slope, 0.1 / H, places=15)
+        # through the glue, before the trajectory's first sample P_pre is held there (q4 第 4 条): value there, slope 0
+        from v8 import laplace_glue as G
+        prior = G.onset_time_prior(hz, tr, offset=0.0)
+        self.assertEqual(prior(-5.0 * H), (D.onset_log_rate(hz, tr, 0.0)[0], 0.0, 0.0))
+        self.assertEqual(prior(0.5 * H)[:2], D.onset_log_rate(hz, tr, 0.5 * H))
+        self.assertEqual(prior(2.0 * H)[0], -math.inf)
+
+    def test_the_rate_is_the_density_without_its_survival_term(self):
+        hz = hazard("toy_l")
+        for t in (300.0, 1234.5, 1999.0):
+            self.assertEqual(D.onset_log_rate(hz, TR, t)[0], D.onset_log_density(hz, TR, t, t_from=t)[0])
 
     def test_outside_the_samples_is_refused(self):
         with self.assertRaises(ValueError):
