@@ -1,0 +1,218 @@
+"""Walking forward, checked against closed-form solutions; stops by name; absent switching; same bytes twice."""
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+from scipy.linalg import expm
+
+from _model import Model, problems
+from v8 import absent, integrate
+from v8.integrate import Change
+
+TIGHT = dict(rtol=1e-10, atol=1e-12)
+REPO = Path(__file__).resolve().parents[2]
+
+
+def compiled(m: Model, inputs=None):
+    loaded = m.load(inputs)
+    assert problems(loaded) == [], problems(loaded)
+    return loaded.compiled
+
+
+def start(c, values):
+    y, present, found = absent.initial_state(c, values)
+    assert found == [], found
+    return y, present
+
+
+def linear_system():
+    a = np.array([[-1.0, 0.5, 0.0, 0.0], [0.2, -30.0, 4.0, 0.0], [0.0, 1.0, -0.01, 0.3], [0.1, 0.0, -2.0, -0.5]])
+    m = Model()
+    for i in range(4):
+        m.cell(f"d.s{i}", scale="signed", category="balance", mean=float(i + 1))
+    rows = "".join(f"  - {{target: d.s{i}, role: signed_rate, source: d.s{j}, kernel: linear, weight: {float(a[i, j])!r}}}\n"
+                   for i in range(4) for j in range(4) if a[i, j] != 0)
+    return a, m.mech(rows, [f"d.s{i}" for i in range(4)])
+
+
+class ClosedForm(unittest.TestCase):
+    def test_linear_system_matches_the_matrix_exponential(self):
+        a, m = linear_system()
+        c = compiled(m)
+        x0 = np.array([1.0, 2.0, 3.0, 4.0])
+        y, present = start(c, {f"d.s{i}": x0[i] for i in range(4)})
+        for solver in ("lu", "gmres"):
+            r = integrate.run(c, y, present, 0.0, 10.0, t_out=[3.0, 10.0], solver=solver, **TIGHT)
+            self.assertEqual(r.stopped, [])
+            for k, t in enumerate((3.0, 10.0)):
+                np.testing.assert_allclose(r.y[k], expm(a * t) @ x0, rtol=1e-7, atol=1e-9)
+
+    def test_first_order_clearance_half_life(self):
+        k = 0.35
+        c = compiled(Model().cell("d.x", mean=8.0).cell("d.p", scale="log", category="concentration", mean=1.0)
+                     .mech(f"  - {{target: d.x, role: clearance, source: d.x, kernel: linear, weight: {k!r}}}\n"
+                           f"  - {{target: d.p, role: clearance, weight: {k!r}}}\n", ["d.x", "d.p"]))
+        y, present = start(c, {"d.x": 8.0, "d.p": 1.0})
+        half = math.log(2.0) / k
+        r = integrate.run(c, y, present, 0.0, 4 * half, t_out=[half, 2 * half, 4 * half], **TIGHT)
+        np.testing.assert_allclose(r.y[:, c.cells.index("d.x")], [4.0, 2.0, 0.5], rtol=1e-8)
+        np.testing.assert_allclose(r.y[:, c.cells.index("d.p")], [1.0 - math.log(2.0), 1.0 - 2 * math.log(2.0),
+                                                                  1.0 - 4 * math.log(2.0)], rtol=1e-9)
+
+    def test_physical_production_on_a_log_cell(self):
+        c = compiled(Model().cell("d.p", scale="log", category="concentration", mean=0.0)
+                     .mech("  - {target: d.p, role: production, weight: 3.0, space: physical, rate_unit: per_year}\n",
+                           ["d.p"]))
+        y, present = start(c, {"d.p": math.log(2.0)})
+        r = integrate.run(c, y, present, 0.0, 8766.0 * 5, t_out=[8766.0 * 5], **TIGHT)
+        self.assertAlmostEqual(r.y[0, 0], math.log(2.0 + 3.0 * 5), places=8)   # C = C0 + P t, P per year
+
+    def test_transfer_conserves(self):
+        c = compiled(Model().cell("d.a", mean=5.0).cell("d.b", mean=0.0).mech(
+            "  - {role: transfer, from: d.a, to: d.b, kernel: linear, weight: 0.4, stoichiometry: 2.5}\n",
+            ["d.a", "d.b"]))
+        y, present = start(c, {"d.a": 5.0, "d.b": 0.0})
+        r = integrate.run(c, y, present, 0.0, 20.0, t_out=np.linspace(0.0, 20.0, 9), **TIGHT)
+        np.testing.assert_allclose(r.y[:, 1] + 2.5 * r.y[:, 0], 12.5, rtol=1e-9)
+        np.testing.assert_allclose(r.y[:, 0], 5.0 * np.exp(-0.4 * r.t), rtol=1e-7)
+
+    def test_breakpoints_change_inputs(self):
+        c = compiled(Model().cell("d.s", scale="signed", category="balance", mean=0.0).mech(
+            "  - {target: d.s, role: signed_rate, source: bg.dose, kernel: linear, weight: 1.0}\n", ["d.s"]),
+            ["bg.dose"])
+        y, present = start(c, {"d.s": 0.0})
+        r = integrate.run(c, y, present, 0.0, 10.0, inputs0={"bg.dose": 2.0},
+                          changes=(Change(4.0, inputs={"bg.dose": (1.0, 0.5)}),), t_out=[4.0, 10.0], **TIGHT)
+        self.assertAlmostEqual(r.y[0, 0], 8.0, places=8)                     # before the change at t = 4
+        self.assertAlmostEqual(r.y[1, 0], 8.0 + 6.0 + 0.5 * 36.0 / 2, places=7)
+
+
+class Stops(unittest.TestCase):
+    def test_below_zero_stops_by_name(self):
+        c = compiled(Model().cell("d.x", mean=2.0).mech("  - {target: d.x, role: signed_rate, weight: -1.0}\n",
+                                                        ["d.x"]))
+        y, present = start(c, {"d.x": 2.0})
+        r = integrate.run(c, y, present, 0.0, 10.0)
+        self.assertEqual(len(r.stopped), 3, r.stopped)   # last good time, crossing time, the state seen
+        text = r.stopped[2].text()
+        self.assertTrue(text.startswith("model/patient_schema/cells.yaml:3: d.x: t = "), text)
+        self.assertIn("出了不为负的范围；往那边推它的通路：model/mechanisms/m.yaml:5 fluxes[0]（signed_rate，-1/h）", text)
+        self.assertLess(r.y_end[0], 0.0)                                        # reported as it is, not clipped
+        crossing = [p for p in r.stopped if p.message.startswith("约在 t = ")]
+        self.assertEqual(len(crossing), 1)
+        self.assertAlmostEqual(float(crossing[0].message.split("t = ")[1].split(" h")[0]), 2.0, places=6)
+
+    def test_fraction_above_one_and_curve_domain(self):
+        c = compiled(Model().cell("d.f", category="fraction", mean=0.5)
+                     .mech("  - {target: d.f, role: signed_rate, weight: 0.1}\n", ["d.f"]))
+        y, present = start(c, {"d.f": 0.5})
+        r = integrate.run(c, y, present, 0.0, 100.0)
+        self.assertIn("出了 0 到 1 的范围", r.stopped[2].message)
+        self.assertEqual(r.stopped[1].message, "约在 t = 5 h 越过 1")
+        c = compiled(Model().cell("d.s", scale="signed", category="balance", mean=1.0)
+                     .cell("d.y", scale="signed", category="balance", mean=0.0)
+                     .mech("  - {target: d.s, role: signed_rate, weight: -1.0}\n"
+                           "  - {target: d.y, role: signed_rate, weight: 1.0, gates: [{var: d.s, transform: ln}]}\n",
+                           ["d.s", "d.y"]))
+        y, present = start(c, {"d.s": 1.0, "d.y": 0.0})
+        r = integrate.run(c, y, present, 0.0, 5.0, t_out=[0.5])
+        text = "\n".join(p.text() for p in r.stopped)
+        self.assertIn("d.y: t = ", text)                                         # the cell, by name
+        self.assertIn("model/mechanisms/m.yaml:7 fluxes[1]（signed_rate", text)  # and the flux pushing it
+        self.assertAlmostEqual(r.t_end, 1.0, places=6)                           # where ln(d.s) runs out
+        self.assertEqual(r.t.tolist(), [0.5])                                    # outputs before the stop are kept
+
+    def test_reversed_production_stops_at_once(self):
+        c = compiled(Model().cell("d.s", scale="signed", category="balance", mean=1.0).cell("d.x", mean=1.0)
+                     .mech("  - {target: d.s, role: signed_rate, weight: -1.0}\n"
+                           "  - {target: d.x, role: production, weight: 1.0, gates: [{var: d.s, transform: ln}]}\n"
+                           "  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 1.0}\n",
+                           ["d.s", "d.x"]))
+        y, present = start(c, {"d.s": 1.0, "d.x": 1.0})
+        r = integrate.run(c, y, present, 0.0, 5.0)
+        self.assertTrue(any("方向反转了" in p.message for p in r.stopped), [p.text() for p in r.stopped])
+        self.assertEqual(r.stats["rejected"], 1)
+
+    def test_decay_to_zero_is_not_a_violation(self):
+        c = compiled(Model().cell("d.x", mean=50.0).cell("d.y", mean=0.0).mech("""\
+  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 1.0}
+  - {target: d.y, role: target_equilibrium, base: 1.0, tau_h: 2.0,
+     gates: [{var: d.x, transform: hill, K: 1.0, n: 1.5}]}
+""", ["d.x", "d.y"]))
+        y, present = start(c, {"d.x": 50.0, "d.y": 0.0})
+        r = integrate.run(c, y, present, 0.0, 8766.0 * 50)
+        self.assertEqual(r.stopped, [])
+        self.assertEqual(r.t_end, 8766.0 * 50)
+
+
+class Absent(unittest.TestCase):
+    def test_seed_and_extinction(self):
+        c = compiled(Model().cell("d.b", scale="log", category="load", absent=True, extinction=-5.0)
+                     .cell("d.g", scale="signed", category="balance", mean=0.0).mech("""\
+  - {target: d.b, role: clearance, weight: 1.0}
+  - target: d.g
+    role: production
+    weight: 2.0
+    gates: [{vars: [{var: d.b, transform: exp}], transform: hill, K: 1.0, n: 2.0}]
+  - {target: d.g, role: target_equilibrium, tau_h: 3.0, base: 0.0}
+""", ["d.b", "d.g"]))
+        y, present = start(c, {"d.g": 0.0})
+        r = integrate.run(c, y, present, 0.0, 20.0, changes=(Change(2.0, seeds={"d.b": 2.0}),),
+                          t_out=[1.0, 3.0, 8.0, 10.0, 20.0], **TIGHT)
+        self.assertEqual(r.stopped, [])
+        self.assertEqual([(s[1], s[2]) for s in r.switches], [("d.b", "seeded"), ("d.b", "absent")])
+        self.assertEqual(r.switches[0][0], 2.0)
+        self.assertAlmostEqual(r.switches[1][0], 9.0, places=8)               # 2 - (t - 2) = -5
+        b = c.cells.index("d.b")
+        self.assertEqual(r.present[:, b].tolist(), [False, True, True, False, False])
+        self.assertTrue(np.isnan(r.y[0, b]) and np.isnan(r.y[3, b]))
+        self.assertAlmostEqual(r.y[1, b], 1.0, places=8)
+        g = c.cells.index("d.g")
+        self.assertEqual(r.y[0, g], 0.0)                                       # gate reads absent -> 0
+        decay = r.y[4, g] / r.y[3, g]
+        self.assertAlmostEqual(decay, math.exp(-10.0 / 3.0), places=6)        # no push once absent again
+
+    def test_seed_problems_stop_the_run(self):
+        c = compiled(Model().cell("d.x", mean=1.0).mech(
+            "  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 1.0}\n", ["d.x"]))
+        y, present = start(c, {"d.x": 1.0})
+        r = integrate.run(c, y, present, 0.0, 5.0, changes=(Change(1.0, seeds={"d.x": 0.0}),))
+        self.assertIn("只有 log + absent_by_default 的格能播入", r.stopped[0].message)
+        self.assertEqual(r.t_end, 1.0)
+
+
+class SameBytes(unittest.TestCase):
+    def test_twice_and_under_every_hash_seed(self):
+        digests = {run_digest() for _ in range(2)}
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO), str(REPO / "tests" / "v8")]))
+        code = "import test_integrate as t; print(t.run_digest())"
+        for seed in range(12):
+            out = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=dict(env, PYTHONHASHSEED=str(seed)),
+                                 capture_output=True, text=True, check=True)
+            digests.add(out.stdout.strip())
+        self.assertEqual(len(digests), 1, digests)
+
+
+def run_digest() -> str:
+    _, m = linear_system()
+    m.cell("d.l", scale="log", category="load", absent=True, extinction=-3.0)
+    m.mech("  - {target: d.l, role: signed_rate, source: d.s1, kernel: linear, weight: -0.5}\n", ["d.l"],
+           file="mechanisms/load.yaml")
+    c = compiled(m)
+    y, present = start(c, {f"d.s{i}": float(i + 1) for i in range(4)})
+    r = integrate.run(c, y, present, 0.0, 50.0, changes=(Change(1.0, seeds={"d.l": 0.5}),), t_out=[25.0, 50.0])
+    assert r.stopped == [], r.stopped
+    h = hashlib.sha256(c.digest().encode())
+    h.update(r.y_end.tobytes() + r.y.tobytes() + repr(r.switches).encode())
+    return h.hexdigest()
+
+
+if __name__ == "__main__":
+    unittest.main()
