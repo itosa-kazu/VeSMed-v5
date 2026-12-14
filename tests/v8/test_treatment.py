@@ -1,0 +1,143 @@
+"""A case's treatments -> input.* over time (写法约定 t5c §8 第 1–3 条, §6.3 第 4 条): open, stop, change of dose, two
+treatments overlapping, the breakpoints the integrator restarts at, and treatments already on before presentation."""
+from __future__ import annotations
+
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from test_treatment_schema import model
+from v8 import background, ensemble, integrate
+from v8 import treatment as T
+
+M = model().load_all()
+C, TX = M.compiled, M.treatments
+INF = math.inf
+COURSE = [
+    {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 24.0, "dose": 40.0},          # standard dose: 1.0
+    {"treatment_id": "drug_a", "start_h": 24.0, "stop_h": 48.0, "dose": 60.0, "route": "po"},   # changed: 1.5
+    {"treatment_id": "proc_c", "start_h": 12.0, "stop_h": None},                       # no dose concept: 1.0
+    {"treatment_id": "proc_b", "start_h": 6.0, "stop_h": None},                        # pulse [6, 8]
+]
+
+
+def plan(entries=COURSE):
+    p, found = T.read(TX, entries)
+    return p, [q.text() for q in found]
+
+
+class Timetable(unittest.TestCase):
+    def test_open_stop_change_and_overlap(self):
+        p, found = plan()
+        self.assertEqual(found, [])
+        self.assertEqual(p.windows, {"input.drug_a": [(0.0, 24.0, 1.0), (24.0, 48.0, 1.5)],
+                                     "input.proc_b": [(6.0, 8.0, 1.0)], "input.proc_c": [(12.0, INF, 1.0)]})
+        self.assertEqual([g.route for g in p.given], ["iv", "po", "procedure", "procedure"])   # default_route
+        at = lambda t: p.inputs_at(C, t)   # noqa: E731
+        self.assertEqual(at(-1.0), {"input.drug_a": 0.0, "input.proc_b": 0.0, "input.proc_c": 0.0})
+        self.assertEqual(at(0.0)["input.drug_a"], 1.0)
+        self.assertEqual(at(24.0)["input.drug_a"], 1.5)                    # a switch at t has happened at t
+        self.assertEqual(at(48.0)["input.drug_a"], 0.0)
+        self.assertEqual((at(7.0)["input.proc_b"], at(8.0)["input.proc_b"]), (1.0, 0.0))
+        self.assertEqual(at(30.0), {"input.drug_a": 1.5, "input.proc_b": 0.0, "input.proc_c": 1.0})   # overlapping
+        self.assertEqual(at(1e6)["input.proc_c"], 1.0)                     # still on
+        self.assertEqual([(ch.t, dict(ch.inputs)) for ch in p.changes(C, -10.0, 100.0)],
+                         [(0.0, {"input.drug_a": 1.0}), (6.0, {"input.proc_b": 1.0}), (8.0, {"input.proc_b": 0.0}),
+                          (12.0, {"input.proc_c": 1.0}), (24.0, {"input.drug_a": 1.5}), (48.0, {"input.drug_a": 0.0})])
+        self.assertEqual([ch.t for ch in p.changes(C, 6.0, 24.0)], [8.0, 12.0])   # strictly inside
+        self.assertEqual(plan([])[0].inputs_at(C, 0.0),
+                         {"input.drug_a": 0.0, "input.proc_b": 0.0, "input.proc_c": 0.0})   # nothing declared: 0.0
+
+    def test_problems_by_name(self):
+        _, found = plan([{"treatment_id": "drug_x", "start_h": 0.0, "stop_h": None},
+                         {"treatment_id": "drug_a", "start_h": 0.0},
+                         {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 5.0, "interval_h": 8.0},
+                         {"treatment_id": "proc_c", "start_h": 0.0, "stop_h": 5.0, "dose": 2.0},
+                         {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 5.0, "dose": 1.0, "dose_unit": "g"},
+                         {"treatment_id": "drug_a", "start_h": 5.0, "stop_h": 5.0},
+                         {"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 5.0, "dose": -1.0, "route": "oral"}])
+        text = "\n".join(found)
+        self.assertIn("treatments[0].treatment_id: 没有这种治疗 'drug_x'（最像：drug_a）", text)
+        self.assertIn("treatments[1]: 缺 stop_h（约定 8 第 1 条；stop_h 写 null 表示持续中）", text)
+        self.assertIn("treatments[2].interval_h: 认不出的字段 'interval_h'", text)
+        self.assertIn("treatments[3].dose: proc_c 没有剂量概念", text)
+        self.assertIn("treatments[4].dose_unit: 给的剂量单位是 'g'，drug_a 的 dose_unit 是 'mg'：约定没写这两个单位之间的换算", text)
+        self.assertIn("treatments[5].stop_h: stop_h = 5.0 不在 start_h = 5.0 之后", text)
+        self.assertIn("treatments[6].dose: dose 要一个不为负的有限数", text)
+        self.assertIn("treatments[6].route: route 要写 iv / po / im / inhaled / sc / procedure 之一，给的是 'oral'", text)
+        _, found = plan([{"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 10.0},
+                         {"treatment_id": "drug_a", "start_h": 5.0, "stop_h": 20.0}])
+        self.assertEqual(found, ["(治疗): input.drug_a: 同一种治疗两段重叠（5 h 起）：约定 8 没说重叠时 input 取什么"])
+        p, found = plan([{"treatment_id": "proc_b", "start_h": 1.0, "stop_h": 30.0, "dose_unit": None}])
+        self.assertEqual((found, p.windows), ([], {"input.proc_b": [(1.0, 3.0, 1.0)]}))
+        self.assertIn("pulse_and_hold 的开窗是 [start_h, start_h + pulse_duration_h] = [1, 3] h", p.notes[0])
+
+    def test_walk_restarts_at_every_switch(self):
+        """rx.a = 0.5 u - 0.25 (0.7 d.g / 100 + 0.8 rx.c + 0.3) rx.a with u = 1.0 on [0, 24), 1.5 on [24, 48): by hand."""
+        p, _ = plan(COURSE[:2])
+        i = C.index()
+        y = np.zeros(C.n)
+        y[[i["d.x"], i["d.g"], i["d.l"]]] = [2.0, 90.0, 0.5]
+        changes = p.changes(C, 0.0, 60.0)
+        r = integrate.run(C, y, np.ones(C.n, dtype=bool), 0.0, 60.0, inputs0=p.inputs_at(C, 0.0), changes=changes,
+                          t_out=(24.0, 48.0, 60.0), rtol=1e-10, atol=1e-13, jacobian="analytic")
+        self.assertEqual(r.stopped, [])
+        self.assertGreaterEqual(r.stats["solver_starts"], 1 + len(changes))
+        k = 0.25 * (0.7 * 0.9 + 0.3)
+        a24 = 0.5 / k * (1 - math.exp(-k * 24))
+        a48 = 0.75 / k + (a24 - 0.75 / k) * math.exp(-k * 24)
+        for row, want in zip(r.y[:, i["rx.a"]], (a24, a48, a48 * math.exp(-k * 12))):
+            self.assertAlmostEqual(row, want, delta=1e-8 * want)
+
+
+class BeforePresentation(unittest.TestCase):
+    def schedule(self, age):
+        items, _ = background.draw(M.background, 20.0, age, {}, 0, 0)
+        sch, found = background.schedule(M.background, items, 20.0, age)
+        self.assertEqual(found, [])
+        return sch
+
+    def test_windows_on_the_walk(self):
+        age = 30.0
+        sch = self.schedule(age)
+        t0 = 10 * 8766.0
+        p, _ = plan([{"treatment_id": "drug_a", "start_h": -5 * 8766.0, "stop_h": None, "dose": 20.0},   # chronic, on
+                     {"treatment_id": "proc_c", "start_h": -20 * 8766.0, "stop_h": -100.0},              # began before 20
+                     {"treatment_id": "proc_b", "start_h": 3.0, "stop_h": None}])                       # after t0
+        T.into_schedule(sch, p)
+        self.assertEqual(sch.windows["input.drug_a"], [(t0 - 5 * 8766.0, t0, 0.5)])
+        self.assertEqual(sch.windows["input.proc_c"], [(0.0, t0 - 100.0, 1.0)])
+        self.assertNotIn("input.proc_b", sch.windows)
+        self.assertIn("input.proc_c 从就诊前 175320 h 起开；前推从就诊前 87660 h 起，之前那段不在前推里", sch.skipped)
+        self.assertEqual(sch.inputs_at(C, t0)["input.drug_a"], 0.5)          # still on at presentation
+        self.assertEqual([ch.t for ch in sch.changes(C, 0.0, t0)], [t0 - 5 * 8766.0, t0 - 100.0])
+        bare = self.schedule(age)                                           # 6.3 第 4 条: nothing declared
+        self.assertEqual({n: v for n, v in bare.inputs_at(C, t0).items() if n.startswith("input.")},
+                         {"input.drug_a": 0.0, "input.proc_b": 0.0, "input.proc_c": 0.0})
+        after = T.after_presentation(C, sch, p, 4.0)
+        self.assertEqual((after["input.proc_b"], after["input.drug_a"]), (1.0, 0.5))
+
+    def test_group_walk_with_a_treatment_on_before_presentation(self):
+        """proc_c on 100 h before presentation, still on: rx.c = 6 / 6.6 (1 - e^(-6.6 * 100)) at presentation."""
+        age = 20.0 + 200.0 / 8766.0
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            model().write(root)
+            g, found = ensemble.walk(root, age, {}, 2, 0, rtol=1e-9,
+                                     treatments=[{"treatment_id": "proc_c", "start_h": -100.0, "stop_h": None}])
+            bare, _ = ensemble.walk(root, age, {}, 2, 0, rtol=1e-9)
+            _, bad = ensemble.walk(root, age, {}, 2, 0, treatments=[{"treatment_id": "proc_x", "start_h": 0.0,
+                                                                       "stop_h": None}])
+        self.assertEqual((found, g.stopped, bare.stopped), ([], {}, {}))
+        i = {name: k for k, name in enumerate(g.cells)}
+        np.testing.assert_allclose(g.end[:, i["rx.c"]], 6.0 / 6.6 * (1 - math.exp(-660.0)), rtol=1e-7)
+        np.testing.assert_array_equal(bare.end[:, i["rx.c"]], 0.0)
+        self.assertNotEqual(g.key, bare.key)
+        self.assertIn("没有这种治疗 'proc_x'", bad[0].text())
+
+
+if __name__ == "__main__":
+    unittest.main()

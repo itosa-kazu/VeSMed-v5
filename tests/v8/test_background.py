@@ -76,11 +76,50 @@ class Timetable(unittest.TestCase):
         self.assertIn("bg.smok: 没有这个背景输入（最像：bg.smoke）", text)
         self.assertIn("bg.ckd: 报告了的背景要写 present", text)
         self.assertIn("bg.old_mi.hours_before_presentation: past_event 的背景没有这一项", text)
-        found = person({"bg.allergen": {"present": True, "hours_before_presentation": 5.0}}, age=20.0001)[2]
-        self.assertIn("早于 reference_age_years", "\n".join(p.text() for p in found))
-        self.assertIn("小于 reference_age_years", person(age=19.0)[2][0].text())
         found = person({"bg.ckd": {"present": True, "duration_years": -1.0}})[2]
         self.assertIn("duration_years = -1.0：时长 / 距今不能为负", "\n".join(p.text() for p in found))
+        for age in (60.0, 15.0):   # t5c 6.2: a negative duration / time ago still stops, below the reference age too
+            found = person({"bg.preg": {"present": True, "duration_h": -2.0},
+                            "bg.allergen": {"present": True, "hours_before_presentation": -1.0}}, age=age)[2]
+            text = "\n".join(p.text() for p in found)
+            self.assertIn("bg.preg: duration_h = -2.0：时长 / 距今不能为负", text)
+            self.assertIn("bg.allergen: hours_before_presentation = -1.0：时长 / 距今不能为负", text)
+
+
+class BelowReferenceAge(unittest.TestCase):
+    """t5c 6.2: the two cases that no longer stop."""
+
+    def test_presentation_below_the_reference_age(self):
+        age = 15.0
+        t0 = (age - REF) * H
+        items, sch, found = person(age=age)
+        self.assertEqual(found, [])
+        self.assertTrue(sch.young)
+        self.assertEqual(sch.skipped, ["bg.ckd", "bg.old_mi", "bg.smoke"])     # not applied: the adult walk
+        self.assertEqual(sch.t_start, t0 - 3000.0)                              # [min(t_ev), t0]
+        w = sch.windows
+        self.assertEqual(w["bg.preg"], [(t0 - 3000.0, t0, 1.0)])               # no 20.0 floor below 20
+        self.assertEqual(w["bg.allergen"], [(t0 - 5.0, t0, math.exp(-0.2))])
+        self.assertEqual(w["bg.sex_female"], [(t0 - 3000.0, t0, 1.0)])         # binary: 全程
+        self.assertEqual((w["bg.ckd"], w["bg.old_mi"], w["bg.smoke"]), ([], [], []))
+        self.assertEqual([(j.t, j.trigger) for j in sch.jumps], [(t0 - 5.0, "bg.allergen")])
+        self.assertEqual((sch.at_reference("bg.sex_female"), sch.at_reference("bg.preg"),
+                          sch.at_reference("bg.age_years")), (1.0, 0.0, REF))   # 6.3 第 3 条: source at 20
+        self.assertEqual([(ch.t, dict(ch.inputs)) for ch in sch.changes(C, sch.t_start, t0)], [])   # no smoking read
+        alone, sch, found = person({"bg.sex_female": {"present": True}, "bg.preg": {"present": False},
+                                    "bg.allergen": {"present": False}}, age=age)
+        self.assertEqual(found, [])
+        self.assertEqual((sch.t_start, sch.jumps), (t0, []))                     # nothing short: no walk
+
+    def test_recent_exposure_before_the_reference_age_moves_to_it(self):
+        age = 20.0001
+        t0 = (age - REF) * H                                                     # 0.8766 h after the reference age
+        items, sch, found = person({"bg.allergen": {"present": True, "hours_before_presentation": 5.0}}, age=age)
+        self.assertEqual(found, [])
+        self.assertEqual(sch.windows["bg.allergen"][0][:2], (0.0, t0))          # max(reference age, t_ev)
+        self.assertEqual([(j.t, j.trigger) for j in sch.jumps if j.trigger == "bg.allergen"], [(0.0, "bg.allergen")])
+        self.assertFalse(sch.young)
+        self.assertEqual(sch.t_start, 0.0)
 
 
 class Jumps(unittest.TestCase):

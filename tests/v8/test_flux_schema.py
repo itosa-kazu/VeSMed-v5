@@ -89,10 +89,10 @@ class Clean(unittest.TestCase):
         self.assertEqual([p.when_absent for p in parts], [0.25, None])
         self.assertEqual(sorted(loaded.compiled.p_absent.tolist()), [0.0, 0.25])
 
-    def test_treatment_and_observation_files_are_recognised_not_compiled(self):
-        # 约定 8 (t5b): a treatments file declares module_id, treatments, variables_written and fluxes only;
-        # 9: observations.  Treatments: recognised and listed as not checked; observations are checked by
-        # observe.py (batch 4) and no longer listed.
+    def test_treatment_files_compiled_observation_files_recognised(self):
+        # 约定 8 (t5c): a treatments file declares module_id, treatments, variables_written and fluxes only; its
+        # fluxes are checked and compiled like a mechanism file's (batch 5).  9: observations, recognised here and
+        # checked by observe.py (batch 4), so neither is listed as not checked.
         m = base()
         m.files["treatments/t.yaml"] = ("module_id: tx\ntreatments:\n  - {treatment_id: drug_a}\n"
                                         "variables_written: [d.x]\n"
@@ -102,11 +102,12 @@ class Clean(unittest.TestCase):
         loaded, found = check("  - {target: d.s, role: signed_rate, source: input.drug_a, kernel: linear, weight: 1.0}\n",
                               ["d.s"], model=m)
         self.assertEqual(found, [])
-        self.assertEqual(len(loaded.fluxes.fluxes), 1)                 # the mechanism's; the treatment's not compiled
+        self.assertEqual(sorted(x.place.file for x in loaded.fluxes.fluxes),
+                         ["model/mechanisms/m.yaml", "model/treatments/t.yaml"])   # both compiled
         self.assertEqual(loaded.compiled.inputs, ("input.drug_a",))
         text = "\n".join(loaded.not_checked)
-        self.assertIn("model/treatments/t.yaml: treatments, variables_written, fluxes", text)
-        self.assertNotIn("model/observations/o.yaml", text)
+        self.assertNotIn("model/treatments/t.yaml", text)              # treatments: treatment_schema reads it
+        self.assertNotIn("model/observations/o.yaml", text)            # observations: observe.py reads it
         m.files["treatments/t.yaml"] += "variables:\n  - {name: rx.a}\n"
         m.files["observations/o.yaml"] += "observation: []\n"
         _, found = check("  - {target: d.s, role: signed_rate, weight: 1.0}\n", ["d.s"], model=m)

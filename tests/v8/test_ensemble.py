@@ -13,7 +13,7 @@ import numpy as np
 
 from test_background import REPORTED
 from test_background_schema import model
-from v8 import ensemble
+from v8 import ensemble, integrate
 
 REPO = Path(__file__).resolve().parents[2]
 CLOCK_FLUX = "  - {target: d.s, role: signed_rate, rate_unit: per_year, source: bg.age_years, kernel: linear, weight: 1.0}\n"
@@ -48,6 +48,36 @@ class ClosedForm(unittest.TestCase):
         self.assertTrue(g.present[:, i["d.germ"]].all())
         np.testing.assert_allclose(g.start[:, i["d.hb"]], 14.0 * math.exp(-0.1), rtol=1e-15)
         self.assertEqual(g.backgrounds[0]["bg.ckd"], {"reported": True, "when": 8.0, "xi": 0.3, "segments": []})
+
+    def test_below_the_reference_age_only_the_short_window(self):
+        """t5c 6.2: no adult walk; baseline_shifts, then subacute_state / recent_exposure in [min(t_ev), t0]."""
+        age, short = 15.0, 3000.0 / 8766.0
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            toy().write(root)
+            g, found = ensemble.walk(root, age, REPORTED, 2, 0, rtol=1e-9)
+            alone, more = ensemble.walk(root, age, {"bg.sex_female": {"present": True}, "bg.preg": {"present": False},
+                                                    "bg.allergen": {"present": False}}, 2, 0)
+        self.assertEqual((found, more, g.stopped, alone.stopped), ([], [], {}, {}))
+        i = {name: k for k, name in enumerate(g.cells)}
+        want = {"d.s": (age ** 2 - (age - short) ** 2) / 2,     # the clock over the short window only (ages 15 - 3000 h .. 15)
+                "d.cap": 0.2,                                    # the shift; smoking is part of the adult walk
+                "d.hb": 14.0 * math.exp(-0.1),                  # no old-MI event
+                "d.scar": 0.0, "d.load": 1.0 - 0.2, "d.germ": 2.0 - 0.5 * 0.2}
+        for name, value in want.items():
+            np.testing.assert_allclose(g.end[:, i[name]], value, rtol=1e-6, atol=1e-12, err_msg=name)
+        np.testing.assert_array_equal(alone.end, alone.start)   # nothing short: the state after the shifts
+
+    def test_analytic_jacobian_walk_and_key(self):
+        fp = {"model_combined": "m", "code_combined": "c"}
+        same = ensemble.group_key(fp, 60.0, {}, 2, 0, 1e-5, "lu")
+        # b23n: the key always carries the Jacobian (default integrate.JACOBIAN); b5: treatments only when given
+        self.assertEqual(same, ensemble.group_key(fp, 60.0, {}, 2, 0, 1e-5, "lu", integrate.JACOBIAN, ()))
+        self.assertNotEqual(same, ensemble.group_key(fp, 60.0, {}, 2, 0, 1e-5, "lu", "difference"))
+        with tempfile.TemporaryDirectory() as tmp:
+            a, _ = walk(toy(), Path(tmp) / "model", rtol=1e-9, jacobian="analytic")
+            b, _ = walk(toy(), Path(tmp) / "model", rtol=1e-9, jacobian="difference")
+        np.testing.assert_allclose(a.end, b.end, rtol=1e-6)
 
     def test_a_person_leaving_a_domain_stops_by_name(self):
         hb_down = "  - {target: d.hb, role: signed_rate, rate_unit: per_year, weight: -1.0}\n"

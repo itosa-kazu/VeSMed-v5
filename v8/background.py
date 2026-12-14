@@ -26,6 +26,20 @@ or recent_exposure fires its ``events`` once when it comes on (6.3.2);
 ``baseline_shifts`` act once at the reference age (6.3.1).  Nothing is clipped:
 a value pushed out of its cell's domain, a probability outside 0..1, an
 exposure intensity not > 0 are reported by name and the person stops.
+
+t5c 6.2, the two cases that do not stop (literally):
+
+- presentation age below the reference age: no adult walk; only the
+  baseline_shifts, then every subacute_state / recent_exposure comes on in the
+  short window [min(t_ev), t0] and the walk runs there (hours before
+  presentation; the window starts are t0 - duration_h and t0 -
+  hours_before_presentation, the 20.0 floor of the table cannot apply below 20).
+  With no such item the person stays at the state after the baseline_shifts.
+  binary items are on over the whole walk (the table: 全程); time_course,
+  chronic_condition and past_event items are not applied (they belong to the
+  adult walk) and are listed in ``Schedule.skipped``.
+- a recent_exposure whose t_ev is before the reference age: it comes on (and
+  its events fire) at max(reference age, t_ev).
 """
 from __future__ import annotations
 
@@ -49,6 +63,7 @@ WHEN = {"chronic_condition": "duration_years", "subacute_state": "duration_h", "
 XI = {"chronic_condition": "severity", "subacute_state": "severity", "past_event": "severity",
       "recent_exposure": "intensity"}
 SEGMENT_FIELDS = ("start_age_years", "end_age_years", "intensity")
+SHORT = ("subacute_state", "recent_exposure")   # t5c 6.2: what still comes on below the reference age
 STREAM = 1   # labels the background's random streams apart from the population draw's (a seed label, not a model number)
 
 
@@ -84,6 +99,25 @@ class Schedule:
     t_end: float                                    # hours from the reference age to presentation
     windows: dict[str, list[tuple[float, float, float]]] = field(default_factory=dict)  # name -> (on, off, value)
     jumps: list[Jump] = field(default_factory=list)
+    t_start: float = 0.0                            # where the walk starts (below the reference age: the short window)
+    skipped: list[str] = field(default_factory=list)   # below the reference age: present items not applied (6.2)
+    binary: frozenset = frozenset()                 # present binary items
+
+    @property
+    def young(self) -> bool:
+        """Presentation below the reference age (t5c 6.2): no adult walk."""
+        return self.age_t0 < self.ref_age
+
+    def at_reference(self, name: str) -> float:
+        """A baseline_shifts source: its value at the reference age (6.3 第 3 条: source 取 20 岁时刻值).
+
+        Below the reference age only binary items are on there (全程); the clock reads the reference age.
+        """
+        if name == CLOCK:
+            return self.ref_age
+        if not self.young:
+            return self.value(name, 0.0)
+        return 1.0 if name in self.binary else 0.0
 
     def value(self, name: str, t: float) -> float:
         """The input's value at time t (a switch at t has already happened; a window open to
@@ -92,7 +126,7 @@ class Schedule:
 
     def times(self) -> list[float]:
         return sorted({x for w in self.windows.values() for on, off, _ in w for x in (on, off)
-                       if 0.0 < x < self.t_end})
+                       if self.t_start < x < self.t_end})
 
     def inputs_at(self, c: Compiled, t: float) -> dict[str, float | tuple[float, float]]:
         """Every input the compiled fluxes read, at time t, as ``integrate.run`` takes them."""
@@ -164,13 +198,17 @@ def item_value(item: Item, age: float, ref: float, age_t0: float) -> float:
 
 
 def on_age(item: Item, ref: float, age_t0: float) -> float:
+    """The 6.2 start age.  recent_exposure: max(ref, t_ev) (t5c 6.2: an exposure before the reference age is
+    moved to it).  Below the reference age subacute_state and recent_exposure start at t0 minus their hours."""
+    if age_t0 < ref and item.kind in SHORT:
+        return age_t0 - item.when / HOURS_PER_YEAR
     if item.kind == "chronic_condition":
         return max(ref, age_t0 - item.when)
     if item.kind == "subacute_state":
         return max(ref, age_t0 - item.when / HOURS_PER_YEAR)
     if item.kind == "past_event":
         return max(ref, age_t0 - item.when)
-    return age_t0 - item.when / HOURS_PER_YEAR   # recent_exposure: no max(ref, ...) in 6.2
+    return max(ref, age_t0 - item.when / HOURS_PER_YEAR)   # recent_exposure
 
 
 def draw(bg: BackgroundSchema, ref: float, age_t0: float, reported: Mapping[str, Mapping[str, Any]],
@@ -274,13 +312,17 @@ def schedule(bg: BackgroundSchema, items: Mapping[str, Item], ref: float, age_t0
     t_end = (age_t0 - ref) * HOURS_PER_YEAR
     sch = Schedule(ref, age_t0, t_end, {name: [] for name in sorted(items)})
     problems: list[Problem] = []
-    if age_t0 < ref:
-        return sch, [Problem("(背景)", None, "age", f"就诊年龄 {age_t0!r} 小于 reference_age_years {ref!r}：约定 6.3 第 3 条"
-                             "说这时不执行成人老化积分，可程序分不出哪些通路是「成人老化」，这一批不走，等约定说清")]
+    young = age_t0 < ref
     hour = lambda age: (age - ref) * HOURS_PER_YEAR   # noqa: E731
     for name in sorted(items):
         it = items[name]
         if not it.present:
+            continue
+        if it.kind in WHEN and not it.when >= 0:
+            problems.append(Problem("(背景)", None, name, f"{WHEN[it.kind]} = {it.when!r}：时长 / 距今不能为负"))
+            continue
+        if young and it.kind not in SHORT + ("binary",):
+            sch.skipped.append(name)
             continue
         if it.kind == "time_course":
             spans = [(max(0.0, hour(s)), min(t_end, t_end if e is None else hour(e)), i) for s, e, i in it.segments]
@@ -291,19 +333,19 @@ def schedule(bg: BackgroundSchema, items: Mapping[str, Item], ref: float, age_t0
                                             "，约定 6.4 第 2 条没说重叠时读什么"))
             sch.windows[name] = spans
             continue
-        if it.kind != "binary" and not it.when >= 0:
-            problems.append(Problem("(背景)", None, name, f"{WHEN[it.kind]} = {it.when!r}：时长 / 距今不能为负"))
+        if it.kind == "binary":
+            sch.binary = sch.binary | {name}
             continue
-        on = 0.0 if it.kind == "binary" else hour(on_age(it, ref, age_t0))
-        if on < 0.0:
-            problems.append(Problem("(背景)", None, name, f"{it.kind} 的开始时刻（{ref + on / HOURS_PER_YEAR:.6g} 岁）"
-                                    f"早于 reference_age_years {ref!r}；约定 6.2 这一行没有 max(20.0, …)"))
-            continue
-        level = 1.0 if it.kind == "binary" else it.level()
-        sch.windows[name] = [(on, t_end, level)]
+        on = hour(on_age(it, ref, age_t0)) if it.kind not in SHORT else (   # hours kinds: counted back in hours
+            t_end - it.when if young else max(0.0, t_end - it.when))
+        sch.windows[name] = [(on, t_end, it.level())]
         if it.kind in ("past_event", "recent_exposure"):
             xi = 0.0 if it.xi is None else it.xi
             sch.jumps += [Jump(on, name, xi, e.actions) for e in bg.events if e.trigger == name]
+    if young:   # the short window [min(t_ev), t0]; no item there: the walk does not run
+        sch.t_start = min([w[0][0] for n, w in sch.windows.items() if w and n not in sch.binary], default=t_end)
+    for name in sch.binary:   # 全程: on over the whole walk
+        sch.windows[name] = [(sch.t_start, t_end, 1.0)]
     sch.jumps.sort(key=lambda j: (j.t, j.trigger))
     return sch, problems
 

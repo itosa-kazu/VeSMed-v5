@@ -44,11 +44,12 @@ def first_checks(w: Walker, people, k: int, tally: dict | None = None) -> list[P
     (y, present, sch), _, found = w.prepare(people, k)
     if found:
         return found
-    for jump in (j for j in sch.jumps if j.t == 0.0):
+    t = sch.t_start
+    for jump in (j for j in sch.jumps if j.t == t):
         found = background.apply_jump(w.c, y, present, jump)
         if found:
             return found
-    r = integrate.run(w.c, y, present, 0.0, 0.0, inputs0=sch.inputs_at(w.c, 0.0), changes=sch.changes(w.c, 0.0, 0.0),
+    r = integrate.run(w.c, y, present, t, t, inputs0=sch.inputs_at(w.c, t), changes=sch.changes(w.c, t, t),
                       solver=w.solver, jacobian=w.jacobian)
     if tally is not None:
         rounding.merge(tally, r.snapped)
