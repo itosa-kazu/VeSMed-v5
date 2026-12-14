@@ -32,6 +32,9 @@ import numpy as np
 from . import curves
 
 MATH = ("abs", "log10", "sqrt")                 # §4 functions that are not §2.3 curves
+# Where a §4 built-in is defined (the plain functions; ``abs`` everywhere).  Outside it the walk stops by name;
+# nothing is clipped.  ``exp`` and ``ln`` are the §2.3 curves and use their table entries.
+MATH_DOMAIN_WORDS = {"log10": "log10 要求 x > 0", "sqrt": "sqrt 要求 x ≥ 0"}
 FUNCTIONS = tuple(sorted(set(MATH) | set(curves.CURVES)))
 
 _TOKEN = re.compile(r"""
@@ -238,6 +241,20 @@ def _one(fn, x, row=None):
 
 def _math(fname: str, x: float) -> float:
     return _one({"abs": np.abs, "log10": np.log10, "sqrt": np.sqrt}[fname], x)
+
+
+def math_domain_bad(fname: str, x: float) -> bool:
+    """True where a §4 built-in is outside its domain (log10: x > 0, sqrt: x >= 0)."""
+    if fname == "log10":
+        return not x > 0
+    if fname == "sqrt":
+        return not x >= 0
+    return False
+
+
+def math_inputs(tape: Tape, values: list) -> list[tuple[str, float]]:
+    """(function, input) of every built-in step, for the domain checks of §4."""
+    return [(s[1], float(values[s[2]])) for s in tape.steps if s[0] == "math"]
 
 
 def _forward(steps, reg_values: list, read) -> None:

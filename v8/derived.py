@@ -91,6 +91,12 @@ def read_product(r: Reader, m: YMap, where: str) -> tuple[tuple[Factor, ...] | N
             ok = False
             continue
         r.unknown_fields(item, w, PRODUCT_FIELDS, "transform")
+        written = item.get("vars") if isinstance(item.get("vars"), YSeq) else ()
+        for j, part in enumerate(written):
+            if isinstance(part, YMap) and "when_absent" in part:
+                r.report(part.key_lines["when_absent"], where_join(where_join(where_join(w, "vars"), j), "when_absent"),
+                         "product 的项不接受 when_absent（约定 4：代数量输入读到 absent 的 log 格时停下报错）")
+                ok = False
         parts = r.parts(item, "var", "vars", w, required=True)
         curve, params = r.curve(item, "transform", w, required=True)
         if parts is None or curve is None:
