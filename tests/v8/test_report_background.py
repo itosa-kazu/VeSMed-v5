@@ -1,5 +1,6 @@
 """The two background reports on a toy model: 「背景的人」 (each group beside its same-age control, every cell with
-(median with − median without) ÷ tolerance, sorted, no threshold); run numbers go to the .log, not into the report; a model with problems is refused."""
+(median with − median without) ÷ tolerance, sorted, no threshold) and 「无病漂移」 (from presentation on, no disease and
+no treatment, the cells that moved); run numbers go to the .log, not into the report; a model with problems is refused."""
 from __future__ import annotations
 
 import json
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from test_background_schema import BLOCKS, model
 from test_ensemble import toy
-from v8 import report_background
+from v8 import report_background, report_drift
 
 SCENARIOS = [{"title": "女性、喫煙", "source": "(test)", "age_years": 40.0,
               "with": {"bg.sex_female": {"present": True}, "bg.smoke": {"present": True}},
@@ -73,6 +74,21 @@ class People(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("问题所在的段", text)
         self.assertIn("approach_one 专用于 0 到 1 的比例 / 占有率格", text)
+
+
+class Drift(unittest.TestCase):
+    def test_the_clock_cell_moves_and_a_cell_without_fluxes_does_not(self):
+        code, text, log = run(toy(), "--days", "1,2", which=report_drift)
+        self.assertEqual(code, 0)
+        self.assertNotIn("秒", text)
+        self.assertIn("秒", log)
+        for piece in ("### 带（报告的", "### 对照（报告的", "#### 带：往后 1 天（24 h）", "#### 对照：往后 2 天（48 h）",
+                      "从就诊往后走：3 人里 3 人走完", "## 舍入贴边（往后走）"):
+            self.assertIn(piece, text)
+        s = rows(text, "d.s")                                           # d/dt = age: the clock keeps going
+        self.assertEqual(len(s), 4)                                     # two sides x two horizons
+        self.assertTrue(all(float(r[-2].replace("+", "")) > 1.0 for r in s), s)
+        self.assertEqual(rows(text, "d.hb"), [])                        # only events and shifts: no drift
 
 
 if __name__ == "__main__":
