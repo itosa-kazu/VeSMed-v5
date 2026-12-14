@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -218,6 +219,54 @@ class CountedPassesTheWalkOn(unittest.TestCase):
         self.assertIn(lp.PEAK_AT_WALK_START, " ".join(r.why))
         self.assertEqual(res.unassessed, [(toy.name,)])
         self.assertLess(r.total_walks, 10, r.walks)        # was 152 + 156: the fit never saw the start
+
+
+class EarlierStart(unittest.TestCase):
+    """Each hypothesis walks from where its own diseases' earliest_for puts it (inv2b ask 1)."""
+
+    def test_an_earlier_start_gives_what_starting_there_gives(self):
+        toy = EarlyToy()
+        k = (toy.name,)
+        p = toy.problem(0.0, earliest_for=lambda d: -2.5, start_at=toy.state_at)
+        moved = hy.search(p, [toy.name], pairs=False)
+        there = hy.search(toy.problem(-2.5), [toy.name], pairs=False)
+        a, b = moved.records[k], there.records[k]
+        self.assertEqual((a.level, moved.unassessed), ("full", []))
+        self.assertEqual(a.log_evidence, b.log_evidence)
+        np.testing.assert_array_equal(a.peaks[0].theta, b.peaks[0].theta)
+        np.testing.assert_allclose(a.peaks[0].theta[1:], [-1.0, 0.3], atol=0.1)
+        self.assertEqual(a.why[0], "走的起点 -2.5 h（ta 的 earliest_for；给定的起点 0 h）")
+        self.assertEqual(toy.calls, [-2.5])                       # asked once for the time, however often built
+        # the posterior's walks start there too
+        hyp = p.candidate(k).hypothesis
+        np.testing.assert_array_equal(p.forward_at(hyp, toy.times)(a.peaks[0].theta).ys,
+                                      toy.problem(-2.5).forward_at(toy.hyp(k), toy.times)(a.peaks[0].theta).ys)
+        # the background alone walks from the given start
+        self.assertEqual(p.origin(p.candidate(()).hypothesis)[0], 0.0)
+
+    def test_a_start_with_no_state_leaves_the_hypothesis_unbuilt_by_name(self):
+        toy = EarlyToy()
+        res = hy.search(toy.problem(0.0, earliest_for=lambda d: -4.0, start_at=toy.state_at), [toy.name], pairs=False)
+        r = res.records[(toy.name,)]
+        self.assertEqual(r.level, "failed")
+        self.assertIn("建不起来：起点 -4 h 上没有状态：早于这团人的起点 -3 h", r.why)
+        self.assertEqual(res.unassessed, [(toy.name,)])
+
+    def test_a_start_no_earlier_than_the_given_one_is_the_given_one(self):
+        toy = EarlyToy()
+        c = toy.problem(-2.5, earliest_for=lambda d: -1.5, start_at=toy.state_at).candidate((toy.name,))
+        self.assertEqual(c.notes, ["走的起点 -2.5 h（给定的；ta 的 earliest_for -1.5 h 不更早）"])
+        self.assertEqual(toy.calls, [])
+
+    def test_both_or_neither(self):
+        with self.assertRaises(ValueError):
+            EarlyToy().problem(0.0, earliest_for=lambda d: -1.0)
+
+    def test_lag_reach_leaves_tol_of_the_lag_earlier(self):
+        from scipy import stats
+        d = SimpleNamespace(lag=SimpleNamespace(median_h=30.0, log_sd=0.8))
+        t = hy.lag_reach(d, presented_at=5.0)
+        self.assertAlmostEqual(stats.lognorm(s=0.8, scale=30.0).sf(5.0 - t) / hy.TOL, 1.0, places=9)
 
 
 if __name__ == "__main__":

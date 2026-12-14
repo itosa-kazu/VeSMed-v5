@@ -55,6 +55,7 @@ class Candidate:
     log_mass: float = 0.0                          # log P(onsets fall where the findings can see them) ≤ 0; 0 = unknown
     catchall: bool = False                         # is_unlisted_catchall among its diseases (7.3)
     problems: list[str] = field(default_factory=list)   # why it cannot be fitted at all (by name)
+    notes: list[str] = field(default_factory=list)      # how it was built (e.g. the walk's start), into Record.why
 
 
 class Problem(Protocol):
@@ -242,9 +243,10 @@ def look(forward, likelihood, theta) -> tuple[Course, laplace.Reading | None]:
 # ------------------------------------------------------------------ the passes ---
 
 def first_pass(problem: Problem, cand: Candidate, tol: float) -> Record:
-    r = Record(cand.key, cand.catchall, cand.log_mass, approx_how="第一遍")
+    r = Record(cand.key, cand.catchall, cand.log_mass, approx_how="第一遍", why=list(cand.notes))
     if cand.problems:
-        r.level, r.why = "failed", ["建不起来：" + "；".join(cand.problems)]
+        r.level = "failed"
+        r.why.append("建不起来：" + "；".join(cand.problems))
         return r
     t0 = time.perf_counter()
     fwd = Counted(problem.forward(cand.hypothesis, np.asarray(problem.v_mean, dtype=float)))
@@ -377,9 +379,10 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
         for a, b in itertools.combinations_with_replacement(sorted(diseases), 2):
             key = (a, b)
             cands[key] = c = problem.candidate(key)
-            r = rec[key] = Record(key, c.catchall, c.log_mass)
+            r = rec[key] = Record(key, c.catchall, c.log_mass, why=list(c.notes))
             if c.problems:
-                r.level, r.why = "failed", ["建不起来：" + "；".join(c.problems)]
+                r.level = "failed"
+                r.why.append("建不起来：" + "；".join(c.problems))
             elif log_sat is not None:
                 r.level, r.bound = "bound", log_sat + c.log_mass
                 r.why.append(f"上界：log p_sat {log_sat:.6g} + log m {c.log_mass:.6g}")
@@ -444,21 +447,58 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
 
 # ------------------------------------------------------------------ a Problem on the real walk ---
 
+@dataclass
+class Start:
+    """What the caller gives for a walk start earlier than the problem's own (``WalkProblem(start_at=...)``): the state
+    there in the problem's own v coordinates, y(t) = centre + basis v for the same v ~ N(v_mean, v_cov) (the same
+    people walked to t, e.g. the background group's walk stopped at t with its sensitivities to v), the inputs at t
+    and the input changes from t on; ``problems`` = why there is no state at t (by name; the hypothesis is then not
+    built)."""
+    centre: np.ndarray | None = None
+    basis: np.ndarray | None = None
+    present: np.ndarray | None = None
+    inputs0: Mapping | None = None
+    changes: tuple = ()
+    problems: Sequence[str] = ()
+
+
+class Started:
+    """A hypothesis with the walk start it is walked from (``WalkProblem.candidate``); everything else is the
+    hypothesis' own."""
+
+    def __init__(self, hypothesis, t: float, start: Start):
+        self.hypothesis, self.walk_t0, self.walk_start = hypothesis, float(t), start
+
+    def __getattr__(self, name):
+        if name == "hypothesis":
+            raise AttributeError(name)
+        return getattr(self.hypothesis, name)
+
+
 class WalkProblem:
     """``Problem`` on ``laplace.walk``: y0 = centre + basis v, v ~ N(v_mean, v_cov).
 
     ``hypothesis_for(key) -> (laplace.Hypothesis, problems)`` builds the onsets of a tuple of disease ids (e.g.
     ``onsets_for`` below); ``starts_for(disease_id) -> [(t, ξ), ...]`` numerical seeds; ``log_mass_for(disease_id)``
     log P(onset in the window) or None (= 0, no pruning).  Instances are independent, so a pair's seeds are the
-    product of its members' and its log mass the sum."""
+    product of its members' and its log mass the sum.
+
+    The walk's start per hypothesis (inv2b ask 1): ``t0`` with ``centre`` / ``basis`` / ``present`` / ``inputs0`` /
+    ``changes`` is the start given (the background-only hypothesis walks from it).  With ``earliest_for(disease_id) ->
+    t`` (case clock, e.g. ``lag_reach``) and ``start_at(t) -> Start``, a hypothesis walks from the earliest of t0 and
+    its diseases' ``earliest_for``; the state there comes from ``start_at`` (asked once per time), the start and which
+    disease set it go into the record's ``why``, a ``Start`` with problems leaves the hypothesis unbuilt by name."""
 
     def __init__(self, c, centre, basis, present, t0: float, likelihood: laplace.Likelihood, v_mean, v_cov,
                  hypothesis_for: Callable[[Key], tuple[laplace.Hypothesis, list[str]]],
                  starts_for: Callable[[str], Sequence[tuple[float, float]]],
                  log_mass_for: Callable[[str], float] | None = None, catchall: Sequence[str] = (),
                  v_starts: Sequence[np.ndarray] = (), inputs0: Mapping | None = None, changes: tuple = (),
-                 rtol: float = laplace.RTOL, atol=laplace.ATOL, linear: str = "gmres"):
-        self.c, self.centre, self.present, self.t0 = c, np.asarray(centre, dtype=float), present, t0
+                 rtol: float = laplace.RTOL, atol=laplace.ATOL, linear: str = "gmres",
+                 earliest_for: Callable[[str], float] | None = None, start_at: Callable[[float], Start] | None = None):
+        if (earliest_for is None) != (start_at is None):
+            raise ValueError("earliest_for 和 start_at 要么都给，要么都不给")
+        self.c, self.centre, self.present, self.t0 = c, np.asarray(centre, dtype=float), present, float(t0)
         self.basis = np.asarray(basis, dtype=float).reshape(c.n, -1)
         self.d = self.basis.shape[1]
         self.likelihood = likelihood
@@ -467,28 +507,66 @@ class WalkProblem:
         self.v_starts = tuple(v_starts)
         self.hypothesis_for, self.starts_for, self.log_mass_for = hypothesis_for, starts_for, log_mass_for
         self.catchall = set(catchall)
-        self.walk_args = dict(inputs0=inputs0, changes=changes, rtol=rtol, atol=atol, linear=linear)
+        self.earliest_for, self.start_at = earliest_for, start_at
+        self.starts: dict[float, Start] = {}
+        self.solver = dict(rtol=rtol, atol=atol, linear=linear)
+        self.walk_args = dict(inputs0=inputs0, changes=changes, **self.solver)
+
+    def origin(self, hypothesis):
+        """(t0, centre, basis, present, walk arguments) the hypothesis is walked from."""
+        s = getattr(hypothesis, "walk_start", None) if hypothesis is not None else None
+        if s is None:
+            return self.t0, self.centre, self.basis, self.present, self.walk_args
+        return (hypothesis.walk_t0, np.asarray(s.centre, dtype=float), np.asarray(s.basis, dtype=float).reshape(self.c.n, -1),
+                s.present, dict(inputs0=s.inputs0, changes=tuple(s.changes), **self.solver))
 
     def forward(self, hypothesis, v_fixed):
+        t0, centre, basis, present, args = self.origin(hypothesis)
         times = self.likelihood.times
         if v_fixed is not None:
-            return laplace.walk(self.c, self.centre + self.basis @ v_fixed, np.zeros((self.c.n, 0)), self.present,
-                                self.t0, times, hypothesis, **self.walk_args)
-        return laplace.walk(self.c, self.centre, self.basis, self.present, self.t0, times, hypothesis, **self.walk_args)
+            return laplace.walk(self.c, centre + basis @ v_fixed, np.zeros((self.c.n, 0)), present, t0, times,
+                                hypothesis, **args)
+        return laplace.walk(self.c, centre, basis, present, t0, times, hypothesis, **args)
 
-    def forward_at(self, hypothesis, times):
-        """θ = (v, events) walked to the given times (posterior: now, the days ahead, a probe's time)."""
-        return laplace.walk(self.c, self.centre, self.basis, self.present, self.t0, tuple(times), hypothesis,
-                            **self.walk_args)
+    def forward_at(self, hypothesis, times, sens: bool = True):
+        """θ = (v, events) walked to the given times (posterior: now, the days ahead, a probe's time); ``sens=False``
+        values only."""
+        t0, centre, basis, present, args = self.origin(hypothesis)
+        return laplace.walk(self.c, centre, basis, present, t0, tuple(times), hypothesis, sens=sens, **args)
+
+    def start_for(self, key: Key) -> tuple[float, Start | None, list[str], list[str]]:
+        """(start time, the state there or None = the given one, notes, problems) for a hypothesis."""
+        if not key or self.earliest_for is None:
+            return self.t0, None, [], []
+        reach = {did: float(self.earliest_for(did)) for did in dict.fromkeys(key)}
+        did = min(reach, key=reach.get)
+        t = reach[did]
+        if not t < self.t0:
+            return self.t0, None, [f"走的起点 {self.t0:.10g} h（给定的；{did} 的 earliest_for {t:.10g} h 不更早）"], []
+        if t not in self.starts:
+            self.starts[t] = self.start_at(t)
+        s = self.starts[t]
+        note = f"走的起点 {t:.10g} h（{did} 的 earliest_for；给定的起点 {self.t0:.10g} h）"
+        problems = [f"起点 {t:.10g} h 上没有状态：{p}" for p in s.problems]
+        if not problems:
+            if s.centre is None or s.basis is None or s.present is None:
+                problems.append(f"起点 {t:.10g} h：start_at 没给 centre、basis、present")
+            elif np.asarray(s.basis).size != self.c.n * self.d:
+                problems.append(f"起点 {t:.10g} h：basis 的列数不是 {self.d}（要和 v_mean、v_cov 同一套 v）")
+        return t, (None if problems else s), [note], problems
 
     def candidate(self, key: Key) -> Candidate:
         if not key:
             return Candidate((), None)
         hyp, problems = self.hypothesis_for(key)
-        seeds = [[np.asarray(s, dtype=float) for s in self.starts_for(d)] for d in key]
+        t, s, notes, more = self.start_for(key)
+        if s is not None:
+            hyp = Started(hyp, t, s)
+        seeds = [[np.asarray(e, dtype=float) for e in self.starts_for(d)] for d in key]
         starts = tuple(np.concatenate(c) for c in itertools.product(*seeds))
         mass = sum((self.log_mass_for(d) or 0.0) if self.log_mass_for else 0.0 for d in key)
-        return Candidate(key, hyp, starts, min(mass, 0.0), any(d in self.catchall for d in key), list(problems))
+        return Candidate(key, hyp, starts, min(mass, 0.0), any(d in self.catchall for d in key),
+                         list(problems) + more, notes)
 
 
 def onsets_for(dm, c, time_prior_for: Callable[[str], Callable], presented_at: float = 0.0
@@ -506,6 +584,14 @@ def onsets_for(dm, c, time_prior_for: Callable[[str], Callable], presented_at: f
         h = laplace_glue.Onsets(dm, c, instances, [time_prior_for(did) for did in key], presented_at=presented_at)
         return h, list(h.problems)
     return build
+
+
+def lag_reach(d, presented_at: float = 0.0, tol: float = TOL) -> float:
+    """The earliest onset worth walking from, by the disease's own onset_lag_h (7.1, lognormal(median_h, log_sd)):
+    presented_at minus the lag's 1 - ``tol`` quantile, median_h · exp(log_sd · Φ⁻¹(1 - tol)), so at most ``tol`` of
+    the lag's mass lies earlier (the search's own tolerance, DESIGN §10).  For ``WalkProblem(earliest_for=...)``."""
+    from scipy.special import ndtri
+    return float(presented_at) - d.lag.median_h * math.exp(-d.lag.log_sd * float(ndtri(tol)))
 
 
 def lag_starts(d) -> list[tuple[float, float]]:
