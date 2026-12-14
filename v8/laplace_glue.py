@@ -93,9 +93,10 @@ class Findings:
                     self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
                     continue
                 value, d = lk.loglik(o, pred, r)
+                slope = np.asarray(pred.slope, dtype=float)[:n]   # a derived reading's row runs on over the inputs
                 logp += value
-                grad[k] += d * pred.slope
-                rows[k].append(math.sqrt(fisher(o, pred, r)) * pred.slope)
+                grad[k] += d * slope
+                rows[k].append(math.sqrt(fisher(o, pred, r)) * slope)
         if self.problems:
             logp = -math.inf
         return laplace.Reading(logp, grad, [np.array(r, dtype=float).reshape(-1, n) for r in rows])
