@@ -146,6 +146,49 @@ class BeforeTheTrajectory(unittest.TestCase):
         self.assertEqual([r for r in rows if r["level"] == "failed" or any("建不起来" in w for w in r["why"])], [])
 
 
+class UnevenTrajectoryStarts(unittest.TestCase):
+    """t6e 6.2 「多人团的轨迹起点不齐」 (工头 12-15 08:10 第 3 处): below the reference age the people's short windows
+    start at different hours (here made so: person k's walk starts 2 (k + 1) h before presentation); the case does
+    not stop: each person is held at their own start, the group's common start is the earliest of them (-8 h), and a
+    finding before it reads the state and inputs held there (before: step 4/6 stopped on the uneven starts)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from unittest import mock
+        from v8 import ensemble
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = toy_root(cls.tmp.name)
+        out = Path(cls.tmp.name) / "out"
+        findings = [{"observation_id": "crea", "time": {"day": d}, "value": v, "unit": "mg/dL", "source": "s"}
+                    for d, v in ((-1, 90.0), (0, 92.0), (1, 95.0))]
+        real = ensemble.Walker.prepare
+
+        def uneven(self, people, k):
+            plan, items, found = real(self, people, k)
+            plan[2].t_start = plan[2].t_end - 2.0 * (k + 1)
+            return plan, items, found
+        with mock.patch.object(ensemble.Walker, "prepare", uneven):
+            cls.rc = ask.main([str(case_file(cls.tmp.name, age_years=15, age_source="15 歳", findings=findings)),
+                               str(root), "--out", str(out), "--people", "4", "--audit-budget", "4", "--ahead-h", "6"])
+        cls.res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_no_stop_and_the_group_starts_at_the_earliest(self):
+        self.assertEqual(self.rc, 0, self.res.get("traceback"))
+        self.assertEqual([r["stops"] for r in self.res["steps"]], [[] for _ in self.res["steps"]])
+        notes = [n for r in self.res["steps"] for n in r["notes"]]
+        self.assertTrue(any("有 1 个所见时刻早于病前轨迹起点 -8 h（最早 -24 h）" in n for n in notes), notes)
+        self.assertTrue(any("起点不齐" in n and "-8 h" in n for n in notes), notes)
+
+    def test_every_hypothesis_is_built(self):
+        rows = self.res["search"]["rows"]
+        self.assertTrue(any(r["key"] == "toy_a" for r in rows))
+        self.assertEqual([r for r in rows if r["level"] == "failed" or any("建不起来" in w for w in r["why"])], [])
+
+
 class Stops(unittest.TestCase):
     def test_no_age_stops_by_name_and_the_words_reach_the_explanation(self):
         with tempfile.TemporaryDirectory() as tmp:

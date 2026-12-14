@@ -36,10 +36,10 @@ from .population import draw as draw_people
 
 
 def traj_start(schedules: Sequence) -> float | None:
-    """The pre-onset trajectory's start on the case clock (t6d 6.2 t_traj_start: where the people's walk starts),
-    None when the people's differ or there are none."""
-    ts = {sch.t_start - sch.t_end for sch in schedules}
-    return ts.pop() if len(ts) == 1 else None
+    """The pre-onset trajectory's start on the case clock (t6d 6.2 t_traj_start: where the people's walk starts); when
+    the people's differ, the earliest of them (t6e 6.2 「多人团的轨迹起点不齐」: the group's common start); None when
+    there are none."""
+    return min((sch.t_start - sch.t_end for sch in schedules), default=None)
 
 
 def held_state(w: ensemble.Walker, plan) -> tuple[tuple[np.ndarray, np.ndarray] | None, list[str]]:
@@ -168,7 +168,8 @@ class Starts:
             for t in self.times:
                 tg = sch.t_end + t
                 if t < birth:
-                    why[t].append(f"早于出生（就诊前 {-birth:.10g} h）：约定 6.2 的保持只到出生，早于出生约定没写")
+                    why[t].append(f"早于出生（就诊前 {-birth:.10g} h）：约定 6.2 细则「早于出生的所见」：属物理不可能的病例"
+                                  "时间输入，停下报错")
                 elif tg < sch.t_start:       # t6d 6.2: held at the person's walk start
                     held = held or held_state(w, plan)
                     if held[0] is None:
@@ -182,11 +183,16 @@ class Starts:
                 else:
                     why[t].append(f"第 {k} 人没走到这里：" + "；".join(stops))
         self.states = {}
+        # t6e 6.2 「多人团的轨迹起点不齐」: each person held at their own start (got[t] above), the group's common start
+        # the earliest of them; before it every person is held and the group's mean stays as it is there (hold =
+        # that start); from it on the mean at t is the people's mix of held and walked states, walked from t
+        cohort = traj_start(schedules)
+        own = sorted({sch.t_start - sch.t_end for sch in schedules})
+        if len(own) > 1:
+            self.input_notes.append("人与人的病前轨迹起点不齐（" + "、".join(f"{x:.10g} h" for x in own) + "）：照约定 6.2 "
+                                    f"细则各人保持在自己的起点，整团的共同起点取最早的 {cohort:.10g} h")
         for t in self.times:
-            hold = next(iter(holds[t])) if len(holds[t]) == 1 else None
-            if len(holds[t]) > 1:
-                why[t].append("人与人的病前轨迹起点不同（" + "、".join(f"{x:.10g} h" for x in sorted(
-                    x for x in holds[t] if x is not None)) + "），约定 6.2 的保持要一次走保持到同一个时刻")
+            hold = cohort if (holds[t] and None not in holds[t]) else None
             if why[t] or len(got[t]) != len(self.co.people):
                 self.states[t] = hypotheses.Start(problems=tuple(dict.fromkeys(why[t])) or ("没有状态",))
                 continue
