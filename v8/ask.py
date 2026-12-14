@@ -80,7 +80,7 @@ def jsonable(x: Any):
 def record_row(r: hypotheses.Record) -> dict:
     return {"key": label(r.key), "level": r.level, "catchall": r.catchall, "log_evidence": r.log_evidence,
             "approx": r.approx, "bound": r.bound, "why": list(r.why), "walks": dict(r.walks),
-            "seconds": dict(r.seconds), "peaks": len(r.peaks)}
+            "seconds": dict(r.seconds), "peaks": len(r.peaks), "clamped": dict(r.clamped)}
 
 
 def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),
@@ -229,6 +229,17 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
     def time_prior_for(did):
         return laplace_glue.onset_time_prior(disease.Hazard(dm.diseases[did], c.cells), traj, offset=offset)
 
+    onsets = hypotheses.onsets_for(dm, c, time_prior_for, presented_at=0.0)
+    masses: dict[str, float] = {}
+
+    def log_mass_for(did):
+        """m of the pairs' bound (DESIGN §6): the mass of the disease's own onset prior (the evidence's, 7.1) over the
+        window its walk starts from; 0 (= not known, no pruning) when it cannot be built."""
+        if did not in masses:
+            h, problems = onsets((did,))
+            masses[did] = 0.0 if problems else h.log_mass(0, min(t0, reach[did]))
+        return masses[did]
+
     if t0 < 0.0:
         s0 = starts(t0)
         if s0.problems:
@@ -244,8 +255,8 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
     row = steps("7 搜索")
     problem = hypotheses.WalkProblem(
         c, centre, basis, present, t0=t0, likelihood=lik, v_mean=co.v_mean, v_cov=co.v_cov,
-        hypothesis_for=hypotheses.onsets_for(dm, c, time_prior_for, presented_at=0.0),
-        starts_for=lambda did: hypotheses.lag_starts(dm.diseases[did]), log_mass_for=None,
+        hypothesis_for=onsets,
+        starts_for=lambda did: hypotheses.lag_starts(dm.diseases[did]), log_mass_for=log_mass_for,
         catchall=[did for did, d in dm.diseases.items() if d.catchall], v_starts=(),
         inputs0=inputs0, changes=changes, earliest_for=lambda did: reach[did], start_at=starts)
     if hold is not None:
@@ -285,7 +296,7 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
     try:
         res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
                          "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
-                         "unassessed": [label(k) for k in search.unassessed],
+                         "unassessed": [label(k) for k in search.unassessed], "late": [label(k) for k in search.late],
                          "rows": [record_row(r) for r in search.records.values()]}
         steps.done(row)
 

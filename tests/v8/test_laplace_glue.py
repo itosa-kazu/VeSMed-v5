@@ -76,6 +76,18 @@ class Glue(unittest.TestCase):
         self.assertEqual(on.inputs, {D.local(D.LOCAL_INTENSITY, "toy_a"): 0.3})
         self.assertEqual(on.name, "toy_a")
 
+    def test_the_onset_mass_is_the_time_prior_times_the_lag_over_the_window(self):
+        """丙1: m of the pairs' bound = ∫ over the window of the very onset prior log_prior adds (here a constant time
+        prior c and the toy's lognormal lag, median 10 h, log_sd 0.5): c · Φ((ln Δt_max − ln 10) / 0.5)."""
+        from scipy.stats import norm
+        h = G.Onsets(DM, C, [("toy_a", "")], [lambda t: (-9.0, 0.0, 0.0)], presented_at=0.0)
+        for lo in (-3.0, -20.0, -400.0):
+            want = -9.0 + math.log(norm.cdf((math.log(-lo) - math.log(10.0)) / 0.5))
+            self.assertAlmostEqual(h.log_mass(0, lo), want, delta=2e-4)
+        t = -7.0
+        self.assertEqual(h.onset_log_prior(0, t)[0] + G.intensity_prior(DM.diseases["toy_a"], 0.3)[0],
+                         h.log_prior(np.array([t, 0.3]))[0])
+
     def test_toy_disease_and_checks_give_a_finite_evidence(self):
         c, d = C, DM.diseases["toy_a"]
         y0, present, found = absent.initial_state(c, {"a.x": 1.5, "a.y": 0.8})

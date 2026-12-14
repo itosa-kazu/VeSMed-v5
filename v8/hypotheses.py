@@ -12,15 +12,24 @@ Pairs, without any walk: each pair's evidence is bounded by  log p_sat + log m_H
 perfectly, log p_sat ≈ loglik + D at a pass-1 fit, D = ½ Σ_t g_tᵀ (R_tᵀR_t)⁺ g_t what the likelihood's own quadratic
 model could still gain by moving the state freely; m_H the prior probability that the onsets fall in the window, from
 the hypothesis builder, 0 = not known = no pruning).  A pair whose bound matters is refined by superposition at v̄:
-course ≈ course_A + course_B − course_∅ around the pass-1 maxima, with their sensitivities (exact for linear systems),
-then Laplace over the 4 event unknowns → an approximate evidence, again without a walk.
+course ≈ course_∅ + (course_A − course_∅,A) + (course_B − course_∅,B) around the pass-1 maxima, with their sensitivities
+(exact for linear systems), then Laplace over the 4 event unknowns → an approximate evidence, again without a walk.
+course_∅,X is the background alone walked from the start X was walked from (pass 1 walks it once, at v̄), so X's
+difference is 0 before X's onset; course_∅ is the background from the pair's own start (its earliest member's).
+The sum is linear, so it can leave the domain a cell's own category states (约定 1.2: ≥ 0, or 0 to 1, for a linear
+cell; the walk itself never does, ``background.outside``): such a value is taken back onto that edge (its
+sensitivity there is 0, the clamp's own), only for the estimate; which cells and how far are kept in
+``Record.clamped``.  A pair whose superposition still gives no finite estimate is fitted in full after the stop
+(below), not ranked.
 
 Pass 2: the hypothesis with the largest outstanding estimate (approximate evidence + the largest
 full − approximate offset seen so far; or a pair's bound) is refined: a bound becomes a superposition estimate, an
 estimate becomes a full Laplace over (v, events) from several starts.  Stop when the outstanding estimates add up to
 less than ``tol`` of the total (DESIGN §10: the probability mass left unexamined).  A hypothesis no pass could rank
-(pass 1 had no finite peak, or an unbounded direction) is fitted in full regardless; one that still gets no evidence
-is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).  An onset time that the
+(pass 1 had no finite peak, or an unbounded direction) is fitted in full regardless: before the loop those pass 1
+left so, after the stop the pairs whose superposition gave no finite estimate (``Search.late``; they are not ranked,
+so they come after the ones the estimates put in the band), each set handed out at once (``runner``); one that still
+gets no evidence is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).  An onset time that the
 fit pushes onto the walk's start does not make a hypothesis unassessed (约定 7.1): the fit holds it there and gives the
 truncated boundary evidence (``laplace``); the record names it (``Record.boundary``, onset_boundary_hit in ``why``).
 
@@ -86,9 +95,14 @@ class Record:
     approx_how: str = ""
     approx_peaks: list[Peak] = field(default_factory=list)
     courses: list[Course] = field(default_factory=list)    # at each distinct approx peak (pass 1 only), v̄
+    start_t: float | None = None           # where pass 1 walked from (None: not known)
+    start_course: Course | None = None     # pass 1: the background alone from that start at v̄ (None: the problem's own
+                                           # start, i.e. the background record's course)
     loglik: float | None = None            # at the best approx peak
     deficit: float | None = None           # D there (nats the quadratic model could still gain)
     bound: float | None = None
+    clamped: dict[str, float] = field(default_factory=dict)   # superposition: cell -> how far its summed value left
+                                           # the cell's own domain (largest seen in the fit), taken back to the edge
     log_evidence: float | None = None      # full Laplace (pass 2)
     peaks: list[Peak] = field(default_factory=list)
     walks: dict[str, int] = field(default_factory=dict)
@@ -118,6 +132,7 @@ class Search:
     tol: float
     walks: int = 0
     seconds: float = 0.0
+    late: list[Key] = field(default_factory=list)   # pairs with no finite superposition, fitted in full after the stop
 
     def full(self) -> dict[Key, float]:
         return {k: r.log_evidence for k, r in self.records.items() if r.level == "full"}
@@ -271,21 +286,46 @@ def first_pass(problem: Problem, cand: Candidate, tol: float) -> Record:
             r.loglik, r.deficit = float(reading.logp), deficit(reading)
     r.approx = z if (z is not None and distinct) else None
     r.walks["第一遍"] = fwd.n
+    r.start_t = getattr(fwd, "t0", None)
+    own = getattr(problem, "forward_background", None)
+    bg = own(cand.hypothesis, np.asarray(problem.v_mean, dtype=float)) if (own is not None and cand.key) else None
+    if bg is not None:          # the background alone from this start, for the pairs' superposition
+        r.start_course = bg(np.zeros(0))
+        r.walks["同起点背景"] = 1
     r.seconds["第一遍"] = time.perf_counter() - t0
     return r
 
 
-def superpose(base: Course, parts: Sequence[tuple[Course, np.ndarray]]) -> laplace.Forward:
-    """events -> course_∅ + Σ (course_X − course_∅ + S_X (e_X − e_X*)): the pair's walk without walking."""
+def superpose(base: Course, parts: Sequence[tuple[Course, np.ndarray]],
+              owns: Sequence[Course | None] | None = None,
+              bounds: tuple[np.ndarray, np.ndarray] | None = None,
+              over: dict[int, float] | None = None) -> laplace.Forward:
+    """events -> course_∅ + Σ (course_X − course_∅,X + S_X (e_X − e_X*)): the pair's walk without walking.  ``base``
+    is the background from the pair's start; ``owns[k]`` the background from the start part k was walked from (None
+    or not given: base's start), so each difference is 0 before its own onset.  ``bounds`` (lo, hi) per cell: the
+    domain each cell's own category states; a present value outside is taken back onto the edge and its sensitivity
+    set to 0 (what the clamp gives), and ``over[cell]`` keeps the largest distance it was outside."""
     def forward(e: np.ndarray) -> Course:
         ys, present, S, off = base.ys.copy(), base.present.copy(), [], 0
-        for course, star in parts:
+        for j, (course, star) in enumerate(parts):
+            own = base if owns is None or owns[j] is None else owns[j]
             k = len(star)
-            ys += course.ys - base.ys + np.einsum("tnp,p->tn", course.S, e[off:off + k] - star)
+            ys += course.ys - own.ys + np.einsum("tnp,p->tn", course.S, e[off:off + k] - star)
             present |= course.present
             S.append(course.S)
             off += k
-        return Course(ys, np.concatenate(S, axis=2), present, [])
+        S = np.concatenate(S, axis=2)
+        if bounds is not None:
+            lo, hi = bounds
+            below, above = present & (ys < lo), present & (ys > hi)
+            if below.any() or above.any():
+                dist = np.where(below, lo - ys, 0.0) + np.where(above, ys - hi, 0.0)
+                if over is not None:
+                    for i in np.flatnonzero((below | above).any(axis=0)).tolist():
+                        over[i] = max(over.get(i, 0.0), float(dist[:, i].max()))
+                ys = np.where(below, lo, np.where(above, hi, ys))
+                S = np.where((below | above)[:, :, None], 0.0, S)
+        return Course(ys, S, present, [])
     return forward
 
 
@@ -320,12 +360,18 @@ def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, me
                   tol: float) -> None:
     t0 = time.perf_counter()
     parts_for = [list(zip(m.courses, [pk.theta for pk in m.approx_peaks])) for m in members]
+    owns = [m.start_course for m in members]
+    # the pair walks from its earliest member's start (WalkProblem.start_for): its background is that member's own
+    first = min(range(len(members)), key=lambda k: (math.inf if members[k].start_t is None else members[k].start_t, k))
+    pair_base = base.courses[0] if owns[first] is None else owns[first]
+    bounds = getattr(problem, "bounds", None)      # (lo, hi) per cell: each cell's own stated domain
+    over: dict[int, float] = {}
     starts, fwds = [], []
     for combo in itertools.product(*parts_for):
-        if any(c.stopped for c, _ in combo):
+        if any(c.stopped for c, _ in combo) or any(o is not None and o.stopped for o in owns):
             continue
         star = np.concatenate([s for _, s in combo])
-        fwds.append((star, superpose(base.courses[0], combo)))
+        fwds.append((star, superpose(pair_base, combo, owns, bounds, over)))
     prior = laplace.joint(no_prior, 0, cand.hypothesis)
     names = laplace.names_of(0, cand.hypothesis)
     perms = exchangeable(cand.key)
@@ -336,7 +382,11 @@ def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, me
     z, distinct, notes = laplace.combine(peaks + [mirror(q, p, 0) for q in peaks for p in perms]) if peaks else (None, [], [])
     r.approx, r.approx_peaks, r.approx_how = z, distinct, "叠加"
     r.level = "approx"
+    cells = getattr(problem, "cell_names", None)
+    r.clamped = {(cells[i] if cells is not None else str(i)): x for i, x in sorted(over.items())}
     r.why.append(f"叠加：{len(fwds)} 个展开点" + ("；" + "；".join(notes) if notes else "")
+                 + ("；叠出来出了格自己的定义域、取回边上：" + "，".join(f"{k} 最多越 {x:.3g}" for k, x in r.clamped.items())
+                    if r.clamped else "")
                  + ("" if z is not None else "；没有有限的近似证据"))
     r.walks["叠加"] = 0
     r.seconds["叠加"] = time.perf_counter() - t0
@@ -373,17 +423,17 @@ def logsumexp(xs: Sequence[float]) -> float:
 
 def refined(problem: Problem, cand: Candidate, r: Record, base: Record, members: Sequence[Record],
             tol: float) -> tuple[Record, bool]:
-    """One refinement of a hypothesis: a bound pair by superposition, else (or when that gives no finite
-    approximation) the full Laplace pass.  Reads only r, the background's and the members' first-pass records and
-    the candidate, so it gives the same record wherever it runs.  (r, whether pass 2 ran)."""
+    """One refinement of a hypothesis: a bound pair by superposition, else the full Laplace pass.  A superposition
+    that gives no finite approximation leaves the pair unranked (level approx, no estimate): the search fits it in
+    full after the stop.  Reads only r, the background's and the members' first-pass records and the candidate, so
+    it gives the same record wherever it runs.  (r, whether pass 2 ran)."""
     if r.level == "bound":
         if base.courses and all(m.approx is not None and m.courses for m in members):
             superposition(problem, cand, r, base, members, tol)
-            if r.approx is not None:
-                return r, False
-            r.why.append("叠加没有有限的近似证据，直接做完整 Laplace")
-        else:
-            r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
+            if r.approx is None:
+                r.why.append("叠加没有有限的近似证据：排不了，停下以后做完整 Laplace")
+            return r, False
+        r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
     second_pass(problem, cand, r, tol, pair_starts(members, cand.starts, cand.key) if members else None)
     return r, True
 
@@ -451,11 +501,16 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
             gap = r.log_evidence - r.approx
             offset = gap if offset is None else max(offset, gap)
 
+    def unranked() -> list[Key]:
+        return [k for k, r in rec.items() if r.level == "approx" and r.approx is None]
+
+    def fit_all(keys: list[Key]) -> None:
+        """Each in full; independent of one another, so with a runner the rest go to idle workers at once."""
+        for i, key in enumerate(keys):
+            refine(key, keys[i + 1:] if runner is not None else ())
+
     # those no pass could rank are fitted in full regardless
-    for key in list(rec):
-        r = rec[key]
-        if r.level == "approx" and r.approx is None:
-            refine(key)
+    fit_all(unranked())
 
     def estimate(r: Record) -> float | None:
         if r.level == "bound":
@@ -480,9 +535,20 @@ def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: f
         key = max(sorted(open_), key=open_.get)
         refine(key, sorted(sorted(open_), key=lambda k: -open_[k]) if runner is not None else ())
 
+    # pairs the superposition could not rank: fitted in full regardless, after the ones in the band
+    late = unranked()
+    if late:
+        fit_all(late)
+        open_ = [v for v in (estimate(r) for r in rec.values() if r.level in ("bound", "approx")) if v is not None]
+        done = [r.log_evidence for r in rec.values() if r.level == "full"]
+        total = logsumexp(done + open_)
+        omitted = sum(math.exp(v - total) for v in open_ if np.isfinite(v)) if np.isfinite(total) else omitted
+        stop += f"；之后做完整 Laplace 的排不了的对 {len(late)} 个，未细算的估计质量 / 总 = {omitted:.3g}"
+
     unassessed = [k for k, r in rec.items() if r.level == "failed"]
     walks = sum(r.total_walks for r in rec.values())
-    return Search(rec, order, omitted, unassessed, stop, log_sat, offset, tol, walks, time.perf_counter() - t_start)
+    return Search(rec, order, omitted, unassessed, stop, log_sat, offset, tol, walks, time.perf_counter() - t_start,
+                  late)
 
 
 # ------------------------------------------------------------------ a Problem on the real walk ---
@@ -549,6 +615,12 @@ class WalkProblem:
         self.catchall = set(catchall)
         self.earliest_for, self.start_at = earliest_for, start_at
         self.starts: dict[float, Start] = {}
+        # each cell's own stated domain (约定 1.2; the rule the walk checks, background.outside): the superposition
+        # takes a summed value outside it back onto the edge
+        lin = np.asarray(c.scale) == 0
+        dom = np.asarray(c.domain)
+        self.bounds = (np.where(lin & (dom >= 1), 0.0, -np.inf), np.where(lin & (dom == 2), 1.0, np.inf))
+        self.cell_names = tuple(c.cells)
         self.solver = dict(rtol=rtol, atol=atol, linear=linear)
         self.walk_args = dict(inputs0=inputs0, changes=changes, **self.solver)
 
@@ -567,6 +639,16 @@ class WalkProblem:
             return laplace.walk(self.c, centre + basis @ v_fixed, np.zeros((self.c.n, 0)), present, t0, times,
                                 hypothesis, **args)
         return laplace.walk(self.c, centre, basis, present, t0, times, hypothesis, **args)
+
+    def forward_background(self, hypothesis, v_fixed):
+        """θ = () -> the background alone (no onset), v held at ``v_fixed``, walked from the start ``hypothesis`` is
+        walked from, at the likelihood's times; None when that start is the problem's own (the background hypothesis'
+        own walk).  For the pairs' superposition (``superpose``)."""
+        if getattr(hypothesis, "walk_start", None) is None:
+            return None
+        t0, centre, basis, present, args = self.origin(hypothesis)
+        return laplace.walk(self.c, centre + basis @ np.asarray(v_fixed, dtype=float), np.zeros((self.c.n, 0)), present,
+                            t0, self.likelihood.times, None, **args)
 
     def forward_at(self, hypothesis, times, sens: bool = True):
         """θ = (v, events) walked to the given times (posterior: now, the days ahead, a probe's time); ``sens=False``
@@ -649,9 +731,20 @@ def lag_starts(d) -> list[tuple[float, float]]:
                                        if s > 0 else [])
 
 
-def onset_log_mass(time_prior: Callable[[float], tuple[float, float, float]], lo: float, hi: float,
-                   tol: float = TOL) -> float:
-    """log ∫_lo^hi p(onset at t) dt by adaptive quadrature (relative error ``tol``; the stop rule's own budget)."""
+def onset_log_mass(log_density: Callable[[float], float], lo: float, hi: float, tol: float = TOL) -> float:
+    """log ∫_lo^hi exp(log_density(t)) dt by adaptive quadrature (relative error ``tol``, the stop rule's own budget)
+    in u = ln(hi − t), so a density piled up within minutes of ``hi`` and one spread over years in a window of
+    either length are resolved alike; u runs down to where hi − t is the window's width times the double's epsilon
+    (what is closer to ``hi`` than that is not told apart from it at the window's scale)."""
     from scipy.integrate import quad
-    val = quad(lambda t: math.exp(time_prior(t)[0]), lo, hi, epsabs=0.0, epsrel=tol)[0]
-    return math.log(val) if val > 0 else -math.inf
+    if not lo < hi:
+        return -math.inf
+    top = math.log(hi - lo)
+    bottom = top + math.log(np.finfo(float).eps)
+    us = np.linspace(bottom, top, int(math.ceil(top - bottom)) + 1)
+    ref = max(log_density(hi - math.exp(u)) + u for u in us)      # the scale only: exp below neither under- nor overflows
+    if not math.isfinite(ref):
+        return -math.inf
+    val = quad(lambda u: math.exp(log_density(hi - math.exp(u)) + u - ref), bottom, top, epsabs=0.0, epsrel=tol,
+               limit=200)[0]
+    return math.log(val) + ref if val > 0 else -math.inf

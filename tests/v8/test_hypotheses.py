@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 import numpy as np
@@ -260,6 +261,32 @@ class EarlierStart(unittest.TestCase):
         self.assertIn("建不起来：起点 -4 h 上没有状态：早于这团人的起点 -3 h", r.why)
         self.assertEqual(res.unassessed, [(toy.name,)])
 
+    def test_a_pair_is_superposed_on_the_background_of_its_members_start(self):
+        """乙1: the members walk from an earlier start than the given one, and the given state there is not what walking
+        from the earlier start gives (a group's mean at t0 is not its mean person walked there): each member's
+        difference is taken against the background walked from its own start, so at the expansion point the
+        superposition is the pair's own walk (effects add in this linear system)."""
+        toy = EarlyToy()
+        toy.mu["tb"], toy.cov["tb"], toy.log_mass["tb"] = np.array([-1.0, 0.0]), np.eye(2), math.log(0.05)
+        centre, basis, present = toy.walked(0.0)
+        p = hy.WalkProblem(toy.c, centre + np.array([0.0, 0.0, 1.0, 0.5]), basis, present, 0.0, toy.likelihood,
+                           np.zeros(1), np.eye(1), hypothesis_for=lambda key: (toy.hyp(key), []),
+                           starts_for=lambda d: [(-1.0, 0.3)], log_mass_for=toy.log_mass.get, rtol=1e-5, atol=1e-7,
+                           linear="lu", earliest_for=lambda d: -2.5, start_at=toy.state_at)
+        base = hy.first_pass(p, p.candidate(()), hy.TOL)
+        members = [hy.first_pass(p, p.candidate((k,)), hy.TOL) for k in ("ta", "tb")]
+        key = ("ta", "tb")
+        cand = p.candidate(key)
+        made, real = [], hy.superpose
+        with mock.patch.object(hy, "superpose", lambda *a, **k: made.append(real(*a, **k)) or made[-1]):
+            hy.superposition(p, cand, hy.Record(key, False, 0.0), base, members, hy.TOL)
+        star = np.concatenate([m.approx_peaks[0].theta for m in members])
+        walked = p.forward(cand.hypothesis, np.zeros(1))(star)
+        self.assertEqual(walked.stopped, [])
+        np.testing.assert_allclose(made[0](star).ys, walked.ys, rtol=0.0, atol=1e-4)
+        self.assertEqual([(m.start_t, m.walks["同起点背景"]) for m in members], [(-2.5, 1), (-2.5, 1)])
+        self.assertIsNone(base.start_course)               # the background alone needs none
+
     def test_a_start_no_earlier_than_the_given_one_is_the_given_one(self):
         toy = EarlyToy()
         c = toy.problem(-2.5, earliest_for=lambda d: -1.5, start_at=toy.state_at).candidate((toy.name,))
@@ -278,6 +305,114 @@ class EarlierStart(unittest.TestCase):
         # not before birth (q4 第 4 条)
         self.assertEqual(hy.lag_reach(d, presented_at=5.0, age_years=0.01), 5.0 - 0.01 * 8766.0)
         self.assertEqual(hy.lag_reach(d, presented_at=5.0, age_years=80.0), t)
+
+
+class SuperpositionDomain(unittest.TestCase):
+    """裁定 1: the sum of two downward differences can cross a cell's stated edge; the estimate takes it back."""
+
+    @staticmethod
+    def toy():
+        from _hyp_toy import ToyHyp
+        T, n = 2, 2
+        S = lambda: np.zeros((T, n, 2))
+        base = lp.Course(np.tile([1.0, 0.0], (T, 1)), np.zeros((T, n, 0)), np.ones((T, n), bool))
+
+        def member(drop, gain):
+            Sk = S()
+            Sk[:, 1, 0] = gain                   # cell 1 moves with the onset time; cell 0 does not
+            return lp.Course(np.tile([1.0 - drop, 0.5], (T, 1)), Sk, np.ones((T, n), bool))
+
+        def likelihood(ys, present):              # cell 0 read through a curve defined for x >= 0 only
+            if np.any(ys[:, 0] < 0):
+                return lp.Reading(-math.inf, np.zeros_like(ys), [np.zeros((0, n))] * T)
+            r = (np.array([1.2, 1.4]) - ys[:, 1]) / 0.3
+            g = np.zeros_like(ys)
+            g[:, 1] = r / 0.3
+            rows = np.zeros((1, n))
+            rows[0, 1] = 1 / 0.3
+            return lp.Reading(float(-0.5 * r @ r), g, [rows] * T)
+        likelihood.times = (0.0, 1.0)
+        rec = lambda c: SimpleNamespace(courses=[c], approx=0.0, approx_peaks=[SimpleNamespace(theta=np.zeros(2))],
+                                        start_course=None, start_t=None)
+        mus = {"a": np.zeros(2), "b": np.zeros(2)}
+        covs = {"a": np.eye(2), "b": np.eye(2)}
+        hyp = ToyHyp(("a", "b"), mus, covs, {"a": 0.0, "b": 0.0})
+        problem = SimpleNamespace(likelihood=likelihood, bounds=(np.array([0.0, -np.inf]), np.array([np.inf, np.inf])),
+                                  cell_names=("c0", "c1"))
+        return problem, hy.Candidate(("a", "b"), hyp), SimpleNamespace(courses=[base]), [rec(member(0.7, 1.0)),
+                                                                                       rec(member(0.6, 0.5))]
+
+    def test_a_summed_value_outside_its_cells_domain_is_taken_back_to_the_edge(self):
+        problem, cand, base, members = self.toy()
+        parts = [(m.courses[0], m.approx_peaks[0].theta) for m in members]
+        e = np.array([0.4, 0.0, -0.2, 0.0])
+        raw = hy.superpose(base.courses[0], parts)(e)           # unchanged without bounds: 1 − 0.7 − 0.6
+        np.testing.assert_allclose(raw.ys[:, 0], 1.0 - 0.7 - 0.6)
+        over = {}
+        got = hy.superpose(base.courses[0], parts, None, problem.bounds, over)(e)
+        self.assertTrue(np.all(got.ys[:, 0] == 0.0))            # onto the edge, the clamp's sensitivity 0
+        self.assertTrue(np.all(got.S[:, 0, :] == 0.0))
+        np.testing.assert_array_equal(got.ys[:, 1], raw.ys[:, 1])
+        np.testing.assert_array_equal(got.S[:, 1, :], raw.S[:, 1, :])
+        self.assertAlmostEqual(over[0], 0.3, places=12)
+        # the pair now has an estimate, and its record names the cell and how far
+        key = ("a", "b")
+        r = hy.Record(key, False, 0.0, level="bound")
+        r, second = hy.refined(problem, cand, r, base, members, hy.TOL)
+        self.assertFalse(second)
+        self.assertIsNotNone(r.approx)
+        self.assertTrue(math.isfinite(r.approx))
+        self.assertEqual(list(r.clamped), ["c0"])
+        self.assertAlmostEqual(r.clamped["c0"], 0.3, places=12)
+        self.assertTrue(any("取回边上" in w and "c0" in w for w in r.why), r.why)
+
+
+class Unranked(unittest.TestCase):
+    """裁定 2: a pair whose superposition gives no finite estimate is fitted in full with its number unchanged, after
+    the pairs the estimates put in the band, and the whole set is handed out at once."""
+
+    LATE = (("d0", "d1"), ("d1", "d3"))
+
+    def run_search(self, runner=None):
+        toy = LinearToy(seed=8, truth=("d1",))
+        real = hy.superposition
+
+        def failing(problem, cand, r, base, members, tol):
+            real(problem, cand, r, base, members, tol)
+            if cand.key in self.LATE:                    # as if every expansion point left no finite likelihood
+                r.approx, r.approx_peaks = None, []
+        with mock.patch.object(hy, "superposition", failing):
+            return toy, hy.search(toy, toy.names, tol=1e-4, runner=runner(toy) if runner else None)
+
+    def test_a_pair_with_no_estimate_is_fitted_in_full_after_the_band(self):
+        toy, res = self.run_search()
+        self.assertEqual(res.order[-len(self.LATE):], list(self.LATE))   # after every refinement the stop asked for
+        self.assertEqual(res.late, list(self.LATE))
+        for k in self.LATE:
+            r = res.records[k]
+            self.assertEqual(r.level, "full")
+            self.assertAlmostEqual(r.log_evidence, toy.analytic(k)[0], places=7)   # the number is the full fit's
+            self.assertTrue(any("排不了" in w for w in r.why), r.why)
+        self.assertIn("容差", res.stop)
+        self.assertLess(res.omitted, res.tol)
+
+    def test_with_a_runner_the_unranked_pairs_go_out_at_once(self):
+        asked = []
+
+        class Here:
+            def __init__(self, toy):
+                self.toy = toy
+
+            def first_passes(self, keys, tol):
+                return {k: hy.first_pass(self.toy, self.toy.candidate(k), tol) for k in keys}
+
+            def refine(self, key, rec, ahead, tol):
+                asked.append((key, list(ahead)))
+                members = [rec[(m,)] for m in key] if len(key) > 1 else []
+                return hy.refined(self.toy, self.toy.candidate(key), rec[key], rec[()], members, tol)
+        toy, res = self.run_search(Here)
+        late = [(k, a) for k, a in asked if k in self.LATE and res.records[k].level == "full"]
+        self.assertEqual(late[-2:], [(self.LATE[0], [self.LATE[1]]), (self.LATE[1], [])])
 
 
 if __name__ == "__main__":
