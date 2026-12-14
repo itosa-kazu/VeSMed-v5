@@ -6,7 +6,7 @@ The structured result is one JSON object:
      "age_years": number or null, "age_source": the sentence,
      "findings":   [{"observation_id", "time": TIME, "value", "unit", "unit_text", "source"}],
      "background": [{"name", "present": true / false, <the kind's WHEN field>: SPAN, "segments": [...],
-                     "pack_years": number, "source"}],
+                     "pack_years": number, <the kind's ξ field>: number, "source"}],
      "treatments": [{"treatment_id", "start": TIME or null, "stop": TIME or null, "dose", "dose_unit",
                      "relative_dose", "raw_dose_note", "stop_unreported", "route", "source"}],
      "unmatched":  [{"what", "text", "reason"}]}
@@ -22,6 +22,11 @@ Reading (written here, applied literally, nothing else):
   time_course's ``pack_years`` (``background.CARRIED``, t6c 6.4 第 2 条) are passed as written
   (``background.check_reported`` checks them; ``background.one_item`` folds pack_years alone into the intensity;
   beside segments it is kept, not read: ``background.not_used``).
+- a chronic_condition / past_event / subacute_state / recent_exposure entry may fix its ξ with a real number under
+  the kind's own name (``background.XI``: severity, or intensity for recent_exposure; t6c 6.2); the other of the two
+  names stops by name with the kind's own (which name for which kind is read from the prior's fields, see 6.1).
+  Omitted, the prior draws it.  A disease's intensity is never read from a case (t6c 7.1): a name starting with
+  ``disease`` (top-level key, background name, observation_id) stops by name.
 - finding value by the observation's kind (§9): continuous a number, or "<x" / ">x" / "<" / ">" (§9 rule 2);
   binary true / false (false = the original says it is not there: a negative finding); ordinal one of the
   level names.  ``unit``: continuous only, the file's main unit, one of its ``alt_units``, or null when the
@@ -61,6 +66,9 @@ UNMATCHED = ("what", "text", "reason")
 TIME_KEYS = ("day", "hour")
 SPAN_KEYS = ("value", "unit")
 CENSORED = ("<", ">")
+XI_NAMES = ("severity", "intensity")   # t6c 6.2: 「severity（或 intensity）」
+DISEASE = "disease"                    # t6c 7.1: disease.intensity is not read from a case
+DISEASE_WHY = "病的量不从病例读：disease.intensity 始终作为未观测潜变量沿先验推断（约定 t6c 7.1）"
 
 
 @dataclass(frozen=True)
@@ -191,7 +199,9 @@ def one_finding(k: int, e: Any, names: Names, out: CaseInput) -> None:
     oid = e.get("observation_id")
     why = unknown_keys(e, FINDING)
     o = names.observations.entries.get(oid) if isinstance(oid, str) else None
-    if o is None:
+    if o is None and isinstance(oid, str) and oid.startswith(DISEASE):
+        why.append(DISEASE_WHY)
+    elif o is None:
         why.append(f"检查表里没有 observation_id {oid!r}")
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
@@ -241,10 +251,16 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
     inp = names.model.background.inputs.get(name) if isinstance(name, str) else None
     when = background.WHEN.get(inp.kind) if inp is not None else None
     carried = background.CARRIED.get(inp.kind, ()) if inp is not None else ()
+    xi = background.XI.get(inp.kind) if inp is not None else None
     allowed = BACKGROUND + ((when,) if when else ()) + ((SEGMENTS,) if inp is not None and inp.kind == "time_course" else ()) \
-        + carried
+        + carried + ((xi,) if xi else ())
     why = unknown_keys(e, allowed) if inp is not None else []
-    if inp is None:
+    if xi:
+        why = [f"{inp.kind} 的 ξ 写在 {xi}（约定 t6c 6.2 写「severity（或 intensity）」，这一类先验里叫 {xi}），写的是 {k}"
+               if k in XI_NAMES else w for k, w in zip(sorted((k for k in e if k not in allowed), key=str), why)]
+    if inp is None and isinstance(name, str) and name.startswith(DISEASE):
+        why.append(DISEASE_WHY)
+    elif inp is None:
         why.append(f"背景表里没有 name {name!r}")
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
@@ -259,7 +275,7 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
         reported[when] = value
     if SEGMENTS in e and inp is not None and inp.kind == "time_course":
         reported[SEGMENTS] = e[SEGMENTS]
-    for key in carried:                  # pack_years: passed as written; background.check_reported checks it
+    for key in carried + ((xi,) if xi else ()):   # pack_years, ξ: passed as written; background.check_reported checks
         if key in e:
             reported[key] = e[key]
     if inp is not None and not why:
@@ -328,7 +344,8 @@ def read(raw: Any, names: Names) -> CaseInput:
         out.refused.append(Refused("top", None, "?", ("整个结果要是一个 JSON 对象",), raw))
         return out
     for key in sorted((k for k in raw if k not in TOP), key=str):
-        out.refused.append(Refused("top", None, str(key), (f"认不出的字段（能写：{', '.join(TOP)}）",), raw[key]))
+        out.refused.append(Refused("top", None, str(key), (DISEASE_WHY if str(key).startswith(DISEASE) else
+                                                           f"认不出的字段（能写：{', '.join(TOP)}）",), raw[key]))
     for key in SECTIONS:
         if not isinstance(raw.get(key, []), list):
             out.refused.append(Refused("top", None, key, ("要是一个列表",), raw[key]))

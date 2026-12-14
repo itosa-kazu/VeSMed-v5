@@ -178,6 +178,24 @@ class Background(unittest.TestCase):
         ci = case(bg=[{"name": "bg.smoke", "present": True, "segments": seg, "source": "s"}])
         self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "segments": seg}})
 
+    def test_xi_fixed_by_the_case_and_disease_intensity_never_read(self):
+        """t6c 6.2: severity (intensity for recent_exposure) fixes the background's ξ; t6c 7.1: a disease's
+        intensity is not read from a case."""
+        ci = case(bg=[{"name": "bg.ckd", "present": True, "severity": 0.7, "source": "a"},
+                      {"name": "bg.allergen", "present": True, "intensity": -0.2, "source": "b"},
+                      {"name": "bg.old_mi", "present": True, "intensity": 1.0, "source": "c"},
+                      {"name": "disease.intensity", "present": True, "source": "d"}],
+                  findings=[finding("disease.intensity", value=1.0, unit=None)], **{"disease.intensity": 2.0})
+        self.assertEqual(ci.reported(), {"bg.ckd": {"present": True, "severity": 0.7},
+                                         "bg.allergen": {"present": True, "intensity": -0.2}})
+        items, found = background.draw(N.model.background, 20.0, 64.0, ci.reported(), 0, 0)
+        self.assertEqual((found, items["bg.ckd"].xi, items["bg.allergen"].xi), ([], 0.7, -0.2))
+        d = "病的量不从病例读：disease.intensity 始终作为未观测潜变量沿先验推断（约定 t6c 7.1）"
+        self.assertEqual(why(ci), [
+            f"top[None] disease.intensity: {d}", f"findings[0] disease.intensity: {d}",
+            "background[2] bg.old_mi: past_event 的 ξ 写在 severity（约定 t6c 6.2 写「severity（或 intensity）」，"
+            "这一类先验里叫 severity），写的是 intensity", f"background[3] disease.intensity: {d}"])
+
     def test_pack_years_passed_as_written(self):
         """t6c 6.4 第 2 条: alone it is read (folded into the intensity); beside segments it is named as not read."""
         ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "source": "20 pack-years"}])
@@ -193,12 +211,12 @@ class Background(unittest.TestCase):
         self.assertEqual(bad.background, [])
         self.assertEqual(why(bad), [
             "background[0] bg.smoke: bg.smoke.pack_years: 要一个有限的数，给的是 'x'",
-            "background[1] bg.ckd: 认不出的字段 'pack_years'（能写：name, present, source, duration_years）"])
+            "background[1] bg.ckd: 认不出的字段 'pack_years'（能写：name, present, source, duration_years, severity）"])
 
     def test_refused_by_name(self):
         ci = case(bg=[{"name": "bg.ckd", "present": False, "duration_years": {"value": 1, "unit": "year"}, "source": "s"},
                       {"name": "bg.old_mi", "present": True, "years_ago": {"value": 6, "unit": "month"}, "source": "s"},
-                      {"name": "bg.preg", "present": True, "severity": 1.0, "source": "s"},
+                      {"name": "bg.preg", "present": True, "severity": "high", "source": "s"},
                       {"name": "bg.nothing", "present": True, "source": "s"},
                       {"name": "bg.sex_female", "present": "no", "source": "s"},
                       {"name": "bg.smoke", "present": True, "segments": [{"start_age_years": 20}], "source": "s"}])
@@ -206,7 +224,7 @@ class Background(unittest.TestCase):
         self.assertEqual(why(ci), [
             "background[0] bg.ckd: 写了没有（present: false），又给了它的数",
             "background[1] bg.old_mi: years_ago.unit 要是 hour / day / week / year 之一，写的是 'month'（别的单位约定没写换算）",
-            "background[2] bg.preg: 认不出的字段 'severity'（能写：name, present, source, duration_h）",
+            "background[2] bg.preg: bg.preg.severity: 要一个有限的数，给的是 'high'",
             "background[3] bg.nothing: 背景表里没有 name 'bg.nothing'",
             "background[4] bg.sex_female: present 要 true / false，写的是 'no'",
             "background[5] bg.smoke: bg.smoke.segments[0]: 每段要写 start_age_years、end_age_years（至今写 null）、intensity 三个数"])
