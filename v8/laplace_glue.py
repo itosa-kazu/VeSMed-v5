@@ -160,8 +160,6 @@ class Onsets:
             d = dm.diseases.get(did)
             if d is None:
                 self.problems.append(f"没有病 {did}")
-            elif d.has_blocks:
-                self.problems.append(f"{did}（{d.place.text()}）：病写了 neural_blocks，这一批不编译（b6 第 8 条），不走")
             elif d.intensity.sd == 0:
                 self.problems.append(f"{did}：强度分布 sd = 0，没有密度")
             elif lag and d.lag.log_sd == 0:

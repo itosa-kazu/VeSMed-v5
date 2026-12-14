@@ -9,8 +9,8 @@ as the background ``events``), ``fluxes`` (section 2 grammar; they may read the 
 local names ``disease.time_since_onset_h`` and ``disease.intensity``),
 ``variables_written`` (2.4: required once the file has ``fluxes`` / ``neural_blocks``;
 compared with what the fluxes and ``on_onset`` write), ``is_unlisted_catchall`` (7.3),
-``module_id`` (1 注: documentation only).  ``neural_blocks`` are recognised and listed
-as not checked; a disease that has them is not walked in this batch.  A propensity
+``module_id`` (1 注: documentation only).  ``neural_blocks`` in a disease file stop by
+name (7.1, t6: 病文件内现阶段暂不支持 neural_blocks，写出即报错).  A propensity
 term is {var, kernel (+ the curve's parameters), weight, gates (optional)} and reads
 only the patient's weights (7.1 comment): a cell; a ``bg.*`` name is the 6.4.5
 warning (``background_schema.disease_reads``) and is then read like any input.
@@ -109,7 +109,6 @@ class Disease:
     on_onset: tuple[Action, ...]
     fluxes: tuple[Flux, ...]
     catchall: bool
-    has_blocks: bool                 # neural_blocks written (not compiled in this batch)
 
 
 @dataclass
@@ -267,7 +266,7 @@ def read_disease(s, fs: FluxSchema, display: str, doc: YMap, ds: DiseaseSchema) 
     compare_written(r, doc, read_written_list(r, doc), written)
     catchall = catchall_flag(r, doc, display)
     if "neural_blocks" in doc:
-        ds.not_checked.append(f"{display}: neural_blocks（病文件里的小网络这一批不核、不编译；这个病不走）")
+        r.report(doc.key_lines["neural_blocks"], "neural_blocks", "病文件内现阶段暂不支持 neural_blocks，写出即报错（约定 7.1）")
     if did and NAME.match(did):
         other = ds.diseases.get(did) or s.names.entry(did)
         if other is not None:
@@ -278,7 +277,7 @@ def read_disease(s, fs: FluxSchema, display: str, doc: YMap, ds: DiseaseSchema) 
         return None
     return Disease(did, name_ja, name_en, Place(display, doc.key_lines["disease_id"], "disease_id"), intercept, terms,
                    Lag(lag["median_h"], lag["log_sd"]), Intensity(xi["family"], xi["mean"], xi["sd"], xi.get("df")),
-                   tuple(actions), tuple(fluxes), catchall, "neural_blocks" in doc)
+                   tuple(actions), tuple(fluxes), catchall)
 
 
 def catchall_flag(r: DReader, doc: YMap, display: str) -> bool:
@@ -449,8 +448,6 @@ def problems_of(dm: DiseaseModel, onsets: tuple[Onset, ...], t0: float) -> list[
         d = dm.diseases.get(o.disease)
         if d is None:
             out.append(Problem("(病)", None, o.disease, "没有这个病（或它的文件有问题，没读进来）"))
-        elif d.has_blocks:
-            out.append(Problem(d.place.file, d.place.line, o.disease, "这个病写了 neural_blocks，这一批不编译，不走"))
         elif not math.isfinite(o.t) or not math.isfinite(o.xi):
             out.append(Problem("(病)", None, o.name, f"起病时刻 {o.t!r}、强度 {o.xi!r} 要是有限数"))
     names = [o.name for o in onsets]
@@ -711,8 +708,7 @@ def check_report(dm: DiseaseModel, tag: str) -> str:
         d = ds.diseases[did]
         terms = ", ".join(p.name for f in d.terms for p in f.parts) or "（无）"
         out.append(f"- {did}（{d.name_ja} / {d.name_en}）{d.place.text()}：propensity 读 {terms}；on_onset {len(d.on_onset)} 条；"
-                   f"fluxes {len(d.fluxes)} 条" + ("；名单外兜底" if d.catchall else "")
-                   + ("；有 neural_blocks（这一批不走）" if d.has_blocks else ""))
+                   f"fluxes {len(d.fluxes)} 条" + ("；名单外兜底" if d.catchall else ""))
     if not ds.diseases:
         out.append("（无）")
     out += ["", "这一批没核的段：", ""] + ([f"- {line}" for line in ds.not_checked] or ["（无）"])

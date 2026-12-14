@@ -182,7 +182,7 @@ class Problems(unittest.TestCase):
         self.assertEqual(texts(dm), [])
         self.assertTrue(dm.diseases["toy_a"].catchall)
 
-    def test_bg_read_is_a_warning_and_neural_blocks_are_listed(self):
+    def test_bg_read_is_a_warning_and_neural_blocks_stop(self):
         m = toy_model()
         m.bg("background_inputs:\n  - {name: bg.toy_flag, name_ja: 旗, name_en: Flag, unit: '1', kind: binary, "
              "prior: {link: constant, probability: 0.5}}\n")
@@ -191,9 +191,12 @@ class Problems(unittest.TestCase):
         self.assertEqual(texts(dm), [])
         self.assertEqual([w.where for w in dm.ds.warnings], ["propensity.terms[0].var"])
         self.assertEqual(dm.diseases["toy_a"].terms[0].parts[0].kind, "input")
+        # 约定 7.1 (t6): 病文件内现阶段暂不支持 neural_blocks，写出即报错
         dm = with_files(diseases__a_yaml=TOY_A + "neural_blocks: []\n")
-        self.assertTrue(dm.diseases["toy_a"].has_blocks)
-        self.assertTrue(any("neural_blocks" in line for line in dm.ds.not_checked), dm.ds.not_checked)
+        self.assertNotIn("toy_a", dm.diseases)
+        self.assertEqual(texts(dm), ["model/diseases/a.yaml:16: [toy_a] neural_blocks: 病文件内现阶段暂不支持 neural_blocks，"
+                                     "写出即报错（约定 7.1）"])
+        self.assertFalse(any("neural_blocks" in line for line in dm.ds.not_checked), dm.ds.not_checked)
 
 
 if __name__ == "__main__":
