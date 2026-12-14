@@ -31,7 +31,7 @@ from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
-from . import algebra, curves
+from . import algebra, curves, native
 from .flux_compile import KIND_ADD, ROLE_CODE, Compiled
 
 EQ = ROLE_CODE["target_equilibrium"]
@@ -94,6 +94,7 @@ class Rhs:
         self.calls = 0
         self.memo: dict = {}            # the last few evaluations by their exact inputs (state_key); same values, not recomputed
         self.algebra = None if getattr(c, "algebra", None) is None else algebra.Evaluator(c)   # batch 3
+        self.native = native.attach(c)   # native.py: machine code when VESMED_V8_NATIVE=1, else None (Python)
 
     def __call__(self, t: float, y: np.ndarray) -> np.ndarray:
         self.calls += 1
@@ -111,7 +112,7 @@ class Rhs:
         key = self.state_key(t, y)
         ev = self.memo.get(key)
         if ev is None:
-            ev = self.compute(t, y)
+            ev = self.compute(t, y) if self.native is None else self.native.compute(self, t, y)   # native.py
             if len(self.memo) >= MEMO:
                 self.memo.pop(next(iter(self.memo)))
             self.memo[key] = ev
