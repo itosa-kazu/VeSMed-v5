@@ -38,6 +38,12 @@ class Workers(unittest.TestCase):
             self.assertEqual(strip(got["1"]), strip(got["2"]))
             note = [n for r in got["2"]["steps"] if r["step"].startswith("7") for n in r["notes"]]
             self.assertTrue(any("2 个进程" in n for n in note), note)
+            # steps 8-11's walks went to the same two workers, and those steps ran to the end
+            note = [n for r in got["2"]["steps"] if r["step"].startswith("11") for n in r["notes"]]
+            self.assertTrue(any("8 到 11 步的" in n and "分给 2 个进程" in n for n in note), note)
+            self.assertNotIn("8 到 11 步", " ".join(n for r in got["1"]["steps"] for n in r["notes"]))
+            self.assertGreater(got["2"]["audit"]["n"], 0)
+            self.assertTrue(got["2"]["now"] and got["2"]["ahead"], got["2"].keys())
 
 
 if __name__ == "__main__":
