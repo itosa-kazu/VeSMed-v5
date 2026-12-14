@@ -27,7 +27,8 @@ full − approximate offset seen so far; or a pair's bound) is refined: a bound 
 estimate becomes a full Laplace over (v, events) from several starts.  Stop when the outstanding estimates add up to
 less than ``tol`` of the total (DESIGN §10: the probability mass left unexamined).  A hypothesis no pass could rank
 (pass 1 had no finite peak, or an unbounded direction) is fitted in full regardless: before the loop those pass 1
-left so, after the stop the pairs whose superposition gave no finite estimate (``Search.late``; they are not ranked,
+left so, after the stop the pairs whose superposition gave no finite estimate or could not be made (a member's pass 1
+left no estimate) (``Search.late``; they are not ranked,
 so they come after the ones the estimates put in the band), each set handed out at once (``runner``); one that still
 gets no evidence is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).  An onset time that the
 fit pushes onto the walk's start does not make a hypothesis unassessed (约定 7.1): the fit holds it there and gives the
@@ -424,8 +425,9 @@ def logsumexp(xs: Sequence[float]) -> float:
 def refined(problem: Problem, cand: Candidate, r: Record, base: Record, members: Sequence[Record],
             tol: float) -> tuple[Record, bool]:
     """One refinement of a hypothesis: a bound pair by superposition, else the full Laplace pass.  A superposition
-    that gives no finite approximation leaves the pair unranked (level approx, no estimate): the search fits it in
-    full after the stop.  Reads only r, the background's and the members' first-pass records and the candidate, so
+    that gives no finite approximation, or one that cannot be made (a member's or the background's pass 1 left no
+    estimate or no course), leaves the pair unranked (level approx, no estimate): the search fits it in full after the
+    stop.  Reads only r, the background's and the members' first-pass records and the candidate, so
     it gives the same record wherever it runs.  (r, whether pass 2 ran)."""
     if r.level == "bound":
         if base.courses and all(m.approx is not None and m.courses for m in members):
@@ -433,7 +435,10 @@ def refined(problem: Problem, cand: Candidate, r: Record, base: Record, members:
             if r.approx is None:
                 r.why.append("叠加没有有限的近似证据：排不了，停下以后做完整 Laplace")
             return r, False
-        r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
+        # the same kind as above (工头 12-15 08:10 第 1 处): no estimate to rank it by, so it waits for the stop
+        r.level, r.approx, r.approx_peaks = "approx", None, []
+        r.why.append("叠加做不了（成员或背景第一遍没有估计或曲线）：排不了，停下以后做完整 Laplace")
+        return r, False
     second_pass(problem, cand, r, tol, pair_starts(members, cand.starts, cand.key) if members else None)
     return r, True
 

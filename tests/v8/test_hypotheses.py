@@ -415,5 +415,62 @@ class Unranked(unittest.TestCase):
         self.assertEqual(late[-2:], [(self.LATE[0], [self.LATE[1]]), (self.LATE[1], [])])
 
 
+class MemberWithoutEstimate(unittest.TestCase):
+    """工头 12-15 08:10 第 1 处: a pair one of whose members got no estimate in pass 1 cannot be superposed; it is the
+    same kind as a pair the superposition leaves without a finite estimate: not ranked, fitted in full after the stop,
+    each handed out with the rest ahead.  Its number is the full fit's, unchanged."""
+
+    NO_EST = "d3"
+
+    def run_search(self, runner=None):
+        toy = LinearToy(seed=8, truth=("d1",))
+        real = hy.first_pass
+
+        def no_estimate(problem, cand, tol):
+            r = real(problem, cand, tol)
+            if cand.key == (self.NO_EST,):               # as if pass 1 found no finite peak for this single
+                r.approx, r.approx_peaks = None, []
+            return r
+        with mock.patch.object(hy, "first_pass", no_estimate):
+            res = hy.search(toy, toy.names, tol=1e-4, runner=runner(toy, no_estimate) if runner else None)
+        return toy, res
+
+    def with_member(self, res):
+        return [k for k in res.records if len(k) == 2 and self.NO_EST in k and res.records[k].level != "bound"]
+
+    def test_fitted_in_full_after_the_stop(self):
+        toy, res = self.run_search()
+        late = self.with_member(res)
+        self.assertTrue(late)
+        self.assertEqual(sorted(res.late), sorted(late))
+        self.assertEqual(sorted(res.order[-len(late):]), sorted(late))   # after every refinement the stop asked for
+        for k in late:
+            r = res.records[k]
+            self.assertEqual(r.level, "full")
+            self.assertAlmostEqual(r.log_evidence, toy.analytic(k)[0], places=7)
+            self.assertTrue(any("排不了" in w for w in r.why), r.why)
+        self.assertIn("容差", res.stop)
+
+    def test_with_a_runner_each_goes_out_with_the_rest_ahead(self):
+        asked = []
+
+        class Here:
+            def __init__(self, toy, fp):
+                self.toy, self.fp = toy, fp
+
+            def first_passes(self, keys, tol):
+                return {k: self.fp(self.toy, self.toy.candidate(k), tol) for k in keys}
+
+            def refine(self, key, rec, ahead, tol):
+                asked.append((key, list(ahead)))
+                members = [rec[(m,)] for m in key] if len(key) > 1 else []
+                return hy.refined(self.toy, self.toy.candidate(key), rec[key], rec[()], members, tol)
+        toy, res = self.run_search(Here)
+        late = list(res.late)
+        self.assertTrue(late)
+        full = [(k, a) for k, a in asked if k in late and res.records[k].level == "full"]
+        self.assertEqual(full[-len(late):], [(k, late[i + 1:]) for i, k in enumerate(late)])
+
+
 if __name__ == "__main__":
     unittest.main()
