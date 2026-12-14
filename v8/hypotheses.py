@@ -1,0 +1,516 @@
+"""Which hypotheses to fit, in what order, and when to stop (DESIGN §6, "搜索怎么不靠档位压住").
+
+A hypothesis is a tuple of disease ids (``()`` = background only, no acute disease; ``(a,)`` one disease;
+``(a, b)`` two at once, ``(a, a)`` the same disease twice).  Its evidence is laplace's
+log p(findings | H) = log ∫ p(findings | v, events) p(v) p(events | person) dv d(events); the onset priors carry
+how common each disease is, so a pair costs the product of both by itself (§6 step 4); no rule is added here.
+
+Pass 1 (cheap, every single and the background): v held at the group's mean v̄, Laplace over the events only
+(2 unknowns per disease) → an approximate evidence log p(findings | H, v̄).
+
+Pairs, without any walk: each pair's evidence is bounded by  log p_sat + log m_H  (the findings can at best be fitted
+perfectly, log p_sat ≈ loglik + D at a pass-1 fit, D = ½ Σ_t g_tᵀ (R_tᵀR_t)⁺ g_t what the likelihood's own quadratic
+model could still gain by moving the state freely; m_H the prior probability that the onsets fall in the window, from
+the hypothesis builder, 0 = not known = no pruning).  A pair whose bound matters is refined by superposition at v̄:
+course ≈ course_A + course_B − course_∅ around the pass-1 maxima, with their sensitivities (exact for linear systems),
+then Laplace over the 4 event unknowns → an approximate evidence, again without a walk.
+
+Pass 2: the hypothesis with the largest outstanding estimate (approximate evidence + the largest
+full − approximate offset seen so far; or a pair's bound) is refined: a bound becomes a superposition estimate, an
+estimate becomes a full Laplace over (v, events) from several starts.  Stop when the outstanding estimates add up to
+less than ``tol`` of the total (DESIGN §10: the probability mass left unexamined).  A hypothesis no pass could rank
+(pass 1 had no finite peak, or an unbounded direction) is fitted in full regardless; one that still gets no evidence
+is kept with its reason and named in ``Search.unassessed`` (its mass is unknown, never 0).
+
+Several starts (numerical, DESIGN §10 "多起点个数"): starts are fitted in order until one leaves the combined
+evidence and the number of distinct peaks unchanged (within ``tol`` of the mass); a start whose walk fails does not
+count as confirming.  Instances of the same disease are exchangeable: each peak's mirror image (instances swapped)
+is the same mass at another point and is added (laplace.combine merges it when it is the same peak).
+"""
+from __future__ import annotations
+
+import itertools
+import math
+import time
+from dataclasses import dataclass, field, replace
+from typing import Callable, Mapping, Protocol, Sequence
+
+import numpy as np
+
+from . import laplace
+from .laplace import Course, Peak
+
+TOL = 1e-4      # DESIGN §10 搜索停止容差: probability mass allowed to stay unexamined (also the multi-start test)
+
+Key = tuple[str, ...]
+
+
+# ------------------------------------------------------------------ what the caller gives ---
+
+@dataclass
+class Candidate:
+    key: Key
+    hypothesis: laplace.Hypothesis | None          # None for the background only
+    starts: tuple[np.ndarray, ...] = ()            # event vectors (t_0, ξ_0, t_1, ξ_1, ...), numerical seeds
+    log_mass: float = 0.0                          # log P(onsets fall where the findings can see them) ≤ 0; 0 = unknown
+    catchall: bool = False                         # is_unlisted_catchall among its diseases (7.3)
+    problems: list[str] = field(default_factory=list)   # why it cannot be fitted at all (by name)
+
+
+class Problem(Protocol):
+    """One case: the findings, the person's prior over v, and how to walk a hypothesis."""
+    d: int                                         # number of v directions
+    v_mean: np.ndarray                             # v̄, the group's mean in v
+    v_prior: laplace.Prior
+    v_starts: Sequence[np.ndarray]                 # further v starts for pass 2 (group sample people)
+    likelihood: laplace.Likelihood
+
+    def forward(self, hypothesis: laplace.Hypothesis | None, v_fixed: np.ndarray | None) -> laplace.Forward: ...
+    # v_fixed given: θ = events only (v held there); None: θ = (v, events)
+
+    def candidate(self, key: Key) -> Candidate: ...
+
+
+# ------------------------------------------------------------------ what comes back ---
+
+@dataclass
+class Record:
+    key: Key
+    catchall: bool
+    log_mass: float
+    level: str = "approx"                  # bound | approx | full | failed
+    approx: float | None = None            # approximate log evidence at v̄ (pass 1 or superposition)
+    approx_how: str = ""
+    approx_peaks: list[Peak] = field(default_factory=list)
+    courses: list[Course] = field(default_factory=list)    # at each distinct approx peak (pass 1 only), v̄
+    loglik: float | None = None            # at the best approx peak
+    deficit: float | None = None           # D there (nats the quadratic model could still gain)
+    bound: float | None = None
+    log_evidence: float | None = None      # full Laplace (pass 2)
+    peaks: list[Peak] = field(default_factory=list)
+    walks: dict[str, int] = field(default_factory=dict)
+    seconds: dict[str, float] = field(default_factory=dict)
+    why: list[str] = field(default_factory=list)            # per pass: why it stopped, problems by name
+
+    @property
+    def total_walks(self) -> int:
+        return sum(self.walks.values())
+
+
+@dataclass
+class Search:
+    records: dict[Key, Record]
+    order: list[Key]                       # refined in this order (pass 2)
+    omitted: float                         # outstanding estimated mass / total at the stop
+    unassessed: list[Key]                  # no evidence and no estimate: mass unknown
+    stop: str
+    log_sat: float | None
+    offset: float | None                   # largest full − approx seen
+    tol: float
+    walks: int = 0
+    seconds: float = 0.0
+
+    def full(self) -> dict[Key, float]:
+        return {k: r.log_evidence for k, r in self.records.items() if r.level == "full"}
+
+
+# ------------------------------------------------------------------ pieces ---
+
+class Counted:
+    """A forward that counts its walks."""
+    def __init__(self, f: laplace.Forward):
+        self.f, self.n = f, 0
+
+    def __call__(self, theta: np.ndarray) -> Course:
+        self.n += 1
+        return self.f(theta)
+
+
+def no_prior(theta: np.ndarray):
+    return 0.0, np.zeros(0), np.zeros((0, 0))
+
+
+def deficit(reading: laplace.Reading) -> float:
+    """½ Σ_t g_tᵀ (R_tᵀR_t)⁺ g_t: what the likelihood's quadratic model could still gain with the state free."""
+    total = 0.0
+    for g, R in zip(reading.grad, reading.info):
+        R = np.asarray(R, dtype=float).reshape(-1, len(g))
+        if R.shape[0] == 0:
+            continue
+        x = np.linalg.lstsq(R.T, g, rcond=None)[0]
+        total += 0.5 * float(x @ x)
+    return total
+
+
+def exchangeable(key: Key) -> list[tuple[int, ...]]:
+    """Permutations of the instances that swap only instances of the same disease (identity excluded)."""
+    groups: dict[str, list[int]] = {}
+    for k, did in enumerate(key):
+        groups.setdefault(did, []).append(k)
+    per = [[(g, p) for p in itertools.permutations(g)] for g in groups.values()]
+    out = []
+    for choice in itertools.product(*per):
+        perm = list(range(len(key)))
+        for g, p in choice:
+            for a, b in zip(g, p):
+                perm[a] = b
+        if perm != list(range(len(key))):
+            out.append(tuple(perm))
+    return out
+
+
+def mirror(pk: Peak, perm: Sequence[int], d: int) -> Peak:
+    """The same peak with the instances permuted (columns v.. unchanged, (t, ξ) pairs moved)."""
+    cols = list(range(d)) + [d + 2 * perm[k] + j for k in range(len(perm)) for j in (0, 1)]
+    P = pk.precision[np.ix_(cols, cols)]
+    cov = None if pk.cov is None else pk.cov[np.ix_(cols, cols)]
+    return replace(pk, theta=pk.theta[cols], precision=P, cov=cov, grad=pk.grad[cols])
+
+
+def same_mass(a: float | None, b: float | None, tol: float) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(a - b) < math.log1p(tol)
+
+
+def multistart(starts: Sequence[np.ndarray], forward, likelihood, prior, names, d: int, key: Key, tol: float
+               ) -> tuple[float | None, list[Peak], list[str], int, str]:
+    """Fit the starts in order until one changes nothing; (log evidence, distinct peaks, notes, starts used, why)."""
+    perms = exchangeable(key)
+    peaks: list[Peak] = []
+    last: tuple[float | None, int] | None = None
+    used, why, trace = 0, "", []
+    z, distinct, notes = None, [], []
+    for s in starts:
+        used += 1
+        s = np.asarray(s, dtype=float)
+        if len(s) == 0:
+            st = laplace.evaluate(s, forward, likelihood, prior)
+            pk = (laplace.peak(st, names, True, 1, "") if st is not None else
+                  Peak(s, -math.inf, -math.inf, -math.inf, s, np.zeros((0, 0)), None, None, [], False, 1,
+                       "前推走不下去（或似然、先验不是有限值）"))
+        else:
+            pk = laplace.fit(s, forward, likelihood, prior, names)
+        peaks.append(pk)
+        trace.append(f"起点 {used}：{'收敛' if pk.converged else '未收敛'}，{pk.iterations} 次试步"
+                     + (f"，{pk.message}" if pk.message else ""))
+        if not np.isfinite(pk.log_joint):
+            continue
+        use = usable(peaks)
+        z, distinct, notes = laplace.combine(use + [mirror(q, p, d) for q in use for p in perms])
+        now = (z, len(distinct))
+        if last is not None and now[1] == last[1] and same_mass(now[0], last[0], tol):
+            why = f"第 {used} 个起点没让证据和峰数变"
+            break
+        last = now
+        if len(s) == 0:
+            why = "没有未知数，算一次即是"
+            break
+    else:
+        why = f"起点用完（{used} 个）" if last is not None else f"{used} 个起点都没有有限的峰"
+    if peaks and not any(pk.converged for pk in peaks if np.isfinite(pk.log_joint)) and distinct:
+        why += "；没有一个起点收敛，证据取自未收敛的点"
+    return z, distinct, notes, used, why + "（" + "；".join(trace) + "）"
+
+
+def usable(peaks: Sequence[Peak]) -> list[Peak]:
+    """Converged finite peaks; only when none converged, the finite ones (said so in the record).  A fit stopped by
+    its trial cap is not a stationary point: its Laplace mass would be counted next to the peak it was heading to."""
+    finite = [pk for pk in peaks if np.isfinite(pk.log_joint)]
+    return [pk for pk in finite if pk.converged] or finite
+
+
+def peak_notes(peaks: Sequence[Peak]) -> list[str]:
+    return [f"峰 {k}：{'收敛' if pk.converged else '未收敛'}，{pk.iterations} 次试步" + (f"，{pk.message}" if pk.message else "")
+            for k, pk in enumerate(peaks)]
+
+
+def look(forward, likelihood, theta) -> tuple[Course, laplace.Reading | None]:
+    course = forward(theta)
+    if course.stopped:
+        return course, None
+    return course, likelihood(course.ys, course.present)
+
+
+# ------------------------------------------------------------------ the passes ---
+
+def first_pass(problem: Problem, cand: Candidate, tol: float) -> Record:
+    r = Record(cand.key, cand.catchall, cand.log_mass, approx_how="第一遍")
+    if cand.problems:
+        r.level, r.why = "failed", ["建不起来：" + "；".join(cand.problems)]
+        return r
+    t0 = time.perf_counter()
+    fwd = Counted(problem.forward(cand.hypothesis, np.asarray(problem.v_mean, dtype=float)))
+    prior = laplace.joint(no_prior, 0, cand.hypothesis)
+    names = laplace.names_of(0, cand.hypothesis)
+    starts = cand.starts if cand.key else (np.zeros(0),)
+    z, distinct, notes, used, why = multistart(starts, fwd, problem.likelihood, prior, names, 0, cand.key, tol)
+    r.approx_peaks = distinct
+    r.why.append(f"第一遍：{why}" + ("；" + "；".join(notes) if notes else ""))
+    for pk in distinct:
+        course, reading = look(fwd, problem.likelihood, pk.theta)
+        r.courses.append(course)
+        if reading is not None and r.loglik is None:
+            r.loglik, r.deficit = float(reading.logp), deficit(reading)
+    r.approx = z if (z is not None and distinct) else None
+    r.walks["第一遍"] = fwd.n
+    r.seconds["第一遍"] = time.perf_counter() - t0
+    return r
+
+
+def superpose(base: Course, parts: Sequence[tuple[Course, np.ndarray]]) -> laplace.Forward:
+    """events -> course_∅ + Σ (course_X − course_∅ + S_X (e_X − e_X*)): the pair's walk without walking."""
+    def forward(e: np.ndarray) -> Course:
+        ys, present, S, off = base.ys.copy(), base.present.copy(), [], 0
+        for course, star in parts:
+            k = len(star)
+            ys += course.ys - base.ys + np.einsum("tnp,p->tn", course.S, e[off:off + k] - star)
+            present |= course.present
+            S.append(course.S)
+            off += k
+        return Course(ys, np.concatenate(S, axis=2), present, [])
+    return forward
+
+
+def image(s: np.ndarray, perm: Sequence[int]) -> np.ndarray:
+    """Event vector with the instances permuted."""
+    return s[[2 * perm[k] + j for k in range(len(perm)) for j in (0, 1)]]
+
+
+def order_starts(starts: Sequence[np.ndarray], key: Key, precisions: Sequence[np.ndarray | None] = ()) -> list[np.ndarray]:
+    """Repeats and mirror images dropped; a start that is its own mirror (two instances of one disease at one point:
+    exactly, or within laplace.SAME_PEAK under the precision given with it) keeps a symmetric fit on the diagonal,
+    so those go last."""
+    perms = exchangeable(key)
+    out: list[tuple[np.ndarray, bool]] = []
+    for k, s in enumerate(starts):
+        s = np.asarray(s, dtype=float)
+        if any(np.array_equal(s, o) or any(np.array_equal(image(s, p), o) for p in perms) for o, _ in out):
+            continue
+        P = precisions[k] if k < len(precisions) else None
+        own = [image(s, p) - s for p in perms]
+        out.append((s, any(not np.any(x) or (P is not None and float(x @ P @ x) < laplace.SAME_PEAK) for x in own)))
+    return [s for s, y in out if not y] + [s for s, y in out if y]
+
+
+def pair_starts(members: Sequence[Record], raw: Sequence[np.ndarray], key: Key) -> list[np.ndarray]:
+    """Combinations of the members' approx maxima, then the raw starts (``order_starts``)."""
+    combos = [np.concatenate(c) for c in itertools.product(*[[pk.theta for pk in m.approx_peaks] for m in members])]
+    return order_starts(combos + [np.asarray(x, dtype=float) for x in raw], key)
+
+
+def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, members: Sequence[Record],
+                  tol: float) -> None:
+    t0 = time.perf_counter()
+    parts_for = [list(zip(m.courses, [pk.theta for pk in m.approx_peaks])) for m in members]
+    starts, fwds = [], []
+    for combo in itertools.product(*parts_for):
+        if any(c.stopped for c, _ in combo):
+            continue
+        star = np.concatenate([s for _, s in combo])
+        fwds.append((star, superpose(base.courses[0], combo)))
+    prior = laplace.joint(no_prior, 0, cand.hypothesis)
+    names = laplace.names_of(0, cand.hypothesis)
+    perms = exchangeable(cand.key)
+    peaks = []
+    for star, f in fwds:            # each expansion point is its own linear model; its maximum is one start
+        z, distinct, notes, used, why = multistart([star], f, problem.likelihood, prior, names, 0, cand.key, tol)
+        peaks += distinct
+    z, distinct, notes = laplace.combine(peaks + [mirror(q, p, 0) for q in peaks for p in perms]) if peaks else (None, [], [])
+    r.approx, r.approx_peaks, r.approx_how = z, distinct, "叠加"
+    r.level = "approx"
+    r.why.append(f"叠加：{len(fwds)} 个展开点" + ("；" + "；".join(notes) if notes else "")
+                 + ("" if z is not None else "；没有有限的近似证据"))
+    r.walks["叠加"] = 0
+    r.seconds["叠加"] = time.perf_counter() - t0
+
+
+def second_pass(problem: Problem, cand: Candidate, r: Record, tol: float,
+                event_starts: Sequence[np.ndarray] | None = None) -> None:
+    t0 = time.perf_counter()
+    fwd = Counted(problem.forward(cand.hypothesis, None))
+    prior = laplace.joint(problem.v_prior, problem.d, cand.hypothesis)
+    names = laplace.names_of(problem.d, cand.hypothesis)
+    raw = cand.starts if event_starts is None else event_starts
+    events = order_starts([pk.theta for pk in r.approx_peaks] + [np.asarray(s, dtype=float) for s in raw], cand.key,
+                          [pk.precision for pk in r.approx_peaks])
+    if not cand.key:
+        events = [np.zeros(0)]
+    vs = [np.asarray(problem.v_mean, dtype=float)] + [np.asarray(v, dtype=float) for v in problem.v_starts]
+    starts = [np.r_[vs[0], e] for e in events] + [np.r_[v, events[0]] for v in vs[1:]] if events else []
+    z, distinct, notes, used, why = multistart(starts, fwd, problem.likelihood, prior, names, problem.d, cand.key, tol)
+    r.peaks, r.log_evidence = distinct, z
+    r.level = "full" if z is not None else "failed"
+    r.why.append(f"第二遍：{why}" + ("；" + "；".join(notes) if notes else "") + "；" + "；".join(peak_notes(distinct)))
+    r.walks["第二遍"] = fwd.n
+    r.seconds["第二遍"] = time.perf_counter() - t0
+
+
+def logsumexp(xs: Sequence[float]) -> float:
+    xs = [x for x in xs if x is not None and np.isfinite(x)]
+    if not xs:
+        return -math.inf
+    top = max(xs)
+    return top + math.log(sum(math.exp(x - top) for x in xs))
+
+
+def search(problem: Problem, diseases: Sequence[str], pairs: bool = True, tol: float = TOL) -> Search:
+    """Pass 1 on the background and every single, pairs by bound / superposition, pass 2 until the outstanding mass
+    falls under ``tol``."""
+    t_start = time.perf_counter()
+    cands: dict[Key, Candidate] = {}
+    rec: dict[Key, Record] = {}
+    for key in [()] + [(d,) for d in diseases]:
+        cands[key] = problem.candidate(key)
+        rec[key] = first_pass(problem, cands[key], tol)
+
+    fitted = [r.loglik + r.deficit for r in rec.values() if r.loglik is not None and r.deficit is not None]
+    log_sat = max(fitted) if fitted else None
+    if pairs:
+        for a, b in itertools.combinations_with_replacement(sorted(diseases), 2):
+            key = (a, b)
+            cands[key] = c = problem.candidate(key)
+            r = rec[key] = Record(key, c.catchall, c.log_mass)
+            if c.problems:
+                r.level, r.why = "failed", ["建不起来：" + "；".join(c.problems)]
+            elif log_sat is not None:
+                r.level, r.bound = "bound", log_sat + c.log_mass
+                r.why.append(f"上界：log p_sat {log_sat:.6g} + log m {c.log_mass:.6g}")
+            else:
+                r.level = "approx"          # nothing to bound it with: it will be fitted in full
+                r.why.append("没有拟合得上的单病，无从定上界")
+
+    order: list[Key] = []
+    offset: float | None = None
+
+    def refine(key: Key) -> None:
+        nonlocal offset
+        r, c = rec[key], cands[key]
+        members = [rec[(m,)] for m in key] if len(key) > 1 else []
+        if r.level == "bound":
+            if rec[()].courses and all(m.approx is not None and m.courses for m in members):
+                superposition(problem, c, r, rec[()], members, tol)
+                if r.approx is not None:
+                    return
+                r.why.append("叠加没有有限的近似证据，直接做完整 Laplace")
+            else:
+                r.why.append("叠加做不了（成员或背景第一遍没有曲线），直接做完整 Laplace")
+        second_pass(problem, c, r, tol, pair_starts(members, c.starts, key) if members else None)
+        order.append(key)
+        if r.level == "full" and r.approx is not None and r.approx_how:
+            gap = r.log_evidence - r.approx
+            offset = gap if offset is None else max(offset, gap)
+
+    # those no pass could rank are fitted in full regardless
+    for key in list(rec):
+        r = rec[key]
+        if r.level == "approx" and r.approx is None:
+            refine(key)
+
+    def estimate(r: Record) -> float | None:
+        if r.level == "bound":
+            return r.bound
+        if r.level == "approx" and r.approx is not None:
+            return r.approx + (offset or 0.0)
+        return None
+
+    stop, omitted = "", 1.0
+    while True:
+        open_ = {k: estimate(r) for k, r in rec.items() if r.level in ("bound", "approx") and estimate(r) is not None}
+        done = [r.log_evidence for r in rec.values() if r.level == "full"]
+        if not open_:
+            stop, omitted = "全部做完", 0.0
+            break
+        if done:
+            total = logsumexp(done + list(open_.values()))
+            omitted = sum(math.exp(v - total) for v in open_.values() if np.isfinite(v))
+            if omitted < tol:
+                stop = f"未细算的估计质量 / 总 = {omitted:.3g} < 容差 {tol:g}"
+                break
+        key = max(sorted(open_), key=open_.get)
+        refine(key)
+
+    unassessed = [k for k, r in rec.items() if r.level == "failed"]
+    walks = sum(r.total_walks for r in rec.values())
+    return Search(rec, order, omitted, unassessed, stop, log_sat, offset, tol, walks, time.perf_counter() - t_start)
+
+
+# ------------------------------------------------------------------ a Problem on the real walk ---
+
+class WalkProblem:
+    """``Problem`` on ``laplace.walk``: y0 = centre + basis v, v ~ N(v_mean, v_cov).
+
+    ``hypothesis_for(key) -> (laplace.Hypothesis, problems)`` builds the onsets of a tuple of disease ids (e.g.
+    ``onsets_for`` below); ``starts_for(disease_id) -> [(t, ξ), ...]`` numerical seeds; ``log_mass_for(disease_id)``
+    log P(onset in the window) or None (= 0, no pruning).  Instances are independent, so a pair's seeds are the
+    product of its members' and its log mass the sum."""
+
+    def __init__(self, c, centre, basis, present, t0: float, likelihood: laplace.Likelihood, v_mean, v_cov,
+                 hypothesis_for: Callable[[Key], tuple[laplace.Hypothesis, list[str]]],
+                 starts_for: Callable[[str], Sequence[tuple[float, float]]],
+                 log_mass_for: Callable[[str], float] | None = None, catchall: Sequence[str] = (),
+                 v_starts: Sequence[np.ndarray] = (), inputs0: Mapping | None = None, changes: tuple = (),
+                 rtol: float = laplace.RTOL, atol=laplace.ATOL, linear: str = "gmres"):
+        self.c, self.centre, self.present, self.t0 = c, np.asarray(centre, dtype=float), present, t0
+        self.basis = np.asarray(basis, dtype=float).reshape(c.n, -1)
+        self.d = self.basis.shape[1]
+        self.likelihood = likelihood
+        self.v_mean = np.asarray(v_mean, dtype=float)
+        self.v_prior = laplace.gaussian(self.v_mean, np.asarray(v_cov, dtype=float))
+        self.v_starts = tuple(v_starts)
+        self.hypothesis_for, self.starts_for, self.log_mass_for = hypothesis_for, starts_for, log_mass_for
+        self.catchall = set(catchall)
+        self.walk_args = dict(inputs0=inputs0, changes=changes, rtol=rtol, atol=atol, linear=linear)
+
+    def forward(self, hypothesis, v_fixed):
+        times = self.likelihood.times
+        if v_fixed is not None:
+            return laplace.walk(self.c, self.centre + self.basis @ v_fixed, np.zeros((self.c.n, 0)), self.present,
+                                self.t0, times, hypothesis, **self.walk_args)
+        return laplace.walk(self.c, self.centre, self.basis, self.present, self.t0, times, hypothesis, **self.walk_args)
+
+    def forward_at(self, hypothesis, times):
+        """θ = (v, events) walked to the given times (posterior: now, the days ahead, a probe's time)."""
+        return laplace.walk(self.c, self.centre, self.basis, self.present, self.t0, tuple(times), hypothesis,
+                            **self.walk_args)
+
+    def candidate(self, key: Key) -> Candidate:
+        if not key:
+            return Candidate((), None)
+        hyp, problems = self.hypothesis_for(key)
+        seeds = [[np.asarray(s, dtype=float) for s in self.starts_for(d)] for d in key]
+        starts = tuple(np.concatenate(c) for c in itertools.product(*seeds))
+        mass = sum((self.log_mass_for(d) or 0.0) if self.log_mass_for else 0.0 for d in key)
+        return Candidate(key, hyp, starts, min(mass, 0.0), any(d in self.catchall for d in key), list(problems))
+
+
+def onsets_for(dm, c, time_prior_for: Callable[[str], Callable]) -> Callable[[Key], tuple[laplace.Hypothesis, list[str]]]:
+    """key -> laplace_glue.Onsets: a disease that appears more than once gets labels ``<id>#1``, ``<id>#2`` (b6 #12)."""
+    from . import laplace_glue
+
+    def build(key: Key):
+        count: dict[str, int] = {}
+        instances = []
+        for did in key:
+            count[did] = count.get(did, 0) + 1
+            instances.append((did, f"{did}#{count[did]}" if key.count(did) > 1 else ""))
+        h = laplace_glue.Onsets(dm, c, instances, [time_prior_for(did) for did in key])
+        return h, list(h.problems)
+    return build
+
+
+def lag_starts(d) -> list[tuple[float, float]]:
+    """Seeds from the disease file itself (case clock, presentation = 0): onset at minus the lag's median and its
+    median × e^(±log_sd), intensity at the distribution's centre.  Only where the fit starts; the onset prior is
+    the propensity's (laplace_glue), the lag does not enter the evidence."""
+    m, s = d.lag.median_h, d.lag.log_sd
+    return [(-m, d.intensity.mean)] + ([(-m * math.exp(-s), d.intensity.mean), (-m * math.exp(s), d.intensity.mean)]
+                                       if s > 0 else [])
+
+
+def onset_log_mass(time_prior: Callable[[float], tuple[float, float, float]], lo: float, hi: float,
+                   tol: float = TOL) -> float:
+    """log ∫_lo^hi p(onset at t) dt by adaptive quadrature (relative error ``tol``; the stop rule's own budget)."""
+    from scipy.integrate import quad
+    val = quad(lambda t: math.exp(time_prior(t)[0]), lo, hi, epsabs=0.0, epsrel=tol)[0]
+    return math.log(val) if val > 0 else -math.inf
