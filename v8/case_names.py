@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import observe
-from .background import CARRIED, SEGMENT_FIELDS, WHEN
+from .background import CARRIED, SEGMENT_FIELDS, TIME_COURSE_OWN, WHEN
 from .background_schema import Model, load as load_model
 from .flux_compile import HOURS_PER_YEAR
 from .observe import ObservationSchema
@@ -56,7 +56,7 @@ class BgRow:
     name_en: str
     kind: str
     unit: str | None
-    numbers: tuple[str, ...]          # the WHEN field of the kind, or "segments" + CARRIED (time_course); () for binary
+    numbers: tuple[str, ...]          # the WHEN field of the kind, or "segments" + CARRIED + TIME_COURSE_OWN (time_course); () for binary
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ def tables(os_: ObservationSchema, model: Model) -> Tables:
     for name in sorted(model.background.inputs):
         inp = model.background.inputs[name]
         numbers = ((WHEN[inp.kind],) if inp.kind in WHEN else (SEGMENTS,) if inp.kind == "time_course" else ()) \
-            + CARRIED.get(inp.kind, ())
+            + CARRIED.get(inp.kind, ()) + (TIME_COURSE_OWN if inp.kind == "time_course" else ())
         bg.append(BgRow(name, inp.name_ja or "", inp.name_en or "", inp.kind, inp.unit, numbers))
     tx = tuple(TxRow(t.treatment_id, t.name_ja, t.name_en, t.mode, t.dose_unit, t.default_route)
                for _, t in sorted(model.treatments.treatments.items()))
@@ -140,6 +140,11 @@ def _number(field: str, unit: str | None) -> str:
                 f"intensity 按 {_cell(unit) or '这一项的单位'}）")
     if any(field in keys for keys in CARRIED.values()):
         return f"{field}：一个数（原文的写法照抄，不换算）"
+    if field == "currently_active":     # t6d 6.4 第 2 条
+        return f"{field}：true（就诊时仍在暴露）/ false（已戒断）；只在没写 {SEGMENTS} 时写"
+    if field in TIME_COURSE_OWN:
+        return (f"{field}：一个数（岁 / 年；{'已戒断的年数，> 0，不和 currently_active: true 同写' if field == 'quit_duration_years' else '开始的年龄，>= 0 且不大于就诊年龄'}）"
+                f"；只在没写 {SEGMENTS} 时写")
     return f"{field}：一段时间 {{\"value\": 数, \"unit\": {' / '.join(TIME_UNITS)}}}"
 
 

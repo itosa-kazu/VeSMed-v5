@@ -196,6 +196,21 @@ class Background(unittest.TestCase):
             "background[2] bg.old_mi: past_event 的 ξ 写在 severity（约定 t6c 6.2 写「severity（或 intensity）」，"
             "这一类先验里叫 severity），写的是 intensity", f"background[3] disease.intensity: {d}"])
 
+    def test_time_course_own_fields_passed_as_written(self):
+        """t6d 6.4 第 2 条 (q6 第 4 条): start_age_years / currently_active / quit_duration_years reach the background as
+        written; with segments, or start_age_years above the presentation age, refused by name."""
+        e = {"name": "bg.smoke", "present": True, "pack_years": 20, "start_age_years": 18, "quit_duration_years": 5,
+             "source": "s"}
+        ci = case(bg=[e])
+        self.assertEqual(why(ci), [])
+        self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "pack_years": 20, "start_age_years": 18,
+                                                      "quit_duration_years": 5}})
+        seg = [{"start_age_years": 20, "end_age_years": None, "intensity": 1}]
+        bad = case(bg=[{"name": "bg.smoke", "present": True, "segments": seg, "currently_active": True, "source": "s"}])
+        self.assertIn("currently_active 和 segments 同写", "".join(why(bad)))
+        bad = case(bg=[dict(e, start_age_years=200)])
+        self.assertIn("bg.smoke.start_age_years: 给的是 200", "".join(why(bad)))
+
     def test_pack_years_passed_as_written(self):
         """t6c 6.4 第 2 条: alone it is read (folded into the intensity); beside segments it is named as not read."""
         ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "source": "20 pack-years"}])

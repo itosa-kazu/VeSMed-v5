@@ -75,8 +75,15 @@ SEGMENT_FIELDS = ("start_age_years", "end_age_years", "intensity")
 CARRIED = {"time_course": ("pack_years",)}
 NOT_USED = "给了 segments，以 segments 为准；pack_years 只作元信息、不重复叠加（约定 t6c 6.4 第 2 条）"
 # 写法约定 t6c 6.4 第 2 条, written there as a number: pack_years > 0 alone and a drawn span D <= 0 -> the span is
-# taken as this many years (the convention's other choice, drawing again, is not taken).
+# taken as this many years (t6d 6.4 第 2 条, q6 第 6 条: 「不重抽 … 令 start_age = max(0.0, end_age - 0.25)」).
 PACK_YEARS_MIN_SPAN_YEARS = 0.25
+# t6d 6.4 第 2 条 (q6 第 6 条), written there as a number: that span's end, when it is <= 0, is taken as
+# min(age_t0, this) years (「若 end_age <= 0 则取 end_age = min(age_t0, 0.25)」).
+PACK_YEARS_END_AGE_FLOOR_YEARS = 0.25
+# t6d 6.4 第 2 条 (q6 第 4 条): a time_course reported without segments may also give these (start_age_years >= 0
+# and <= age_t0; currently_active true / false; quit_duration_years > 0, not with currently_active: true); what is
+# given is taken, the rest drawn from the prior.
+TIME_COURSE_OWN = ("start_age_years", "currently_active", "quit_duration_years")
 SHORT = ("subacute_state", "recent_exposure")   # t5c 6.2: what still comes on below the reference age
 STREAM = 1   # labels the background's random streams apart from the population draw's (a seed label, not a model number)
 
@@ -230,7 +237,7 @@ def on_age(item: Item, ref: float, age_t0: float) -> float:
 def draw(bg: BackgroundSchema, ref: float, age_t0: float, reported: Mapping[str, Mapping[str, Any]],
          seed: int, person: int) -> tuple[dict[str, Item], list[Problem]]:
     """Every background input of one person: reported as given, the rest from the prior (6.1, 6.2)."""
-    problems = check_reported(bg, reported)
+    problems = check_reported(bg, reported, age_t0)
     items: dict[str, Item] = {}
     names = sorted(bg.inputs)
 
@@ -273,22 +280,40 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
     if inp.kind == "time_course":
         carried = tuple((k, given[k]) for k in CARRIED["time_course"] if k in given)
         notes: tuple[str, ...] = ()
+
+        def own(key: str):
+            """A given number of TIME_COURSE_OWN taken when finite (else already a problem by name), else the prior."""
+            return given[key] if finite(given.get(key)) else (
+                sample(inp.dist(key), z[key]) if inp.dist(key) is not None else None)
+
+        def quit_end() -> float | None:
+            """t6d 6.4 第 2 条: the case's currently_active / quit_duration_years first, the prior for the rest."""
+            if given.get("currently_active") is True:
+                quits = False
+            elif given.get("currently_active") is False or "quit_duration_years" in given:
+                quits = True
+            else:
+                quits = u_quit < probability(inp.quit, value)
+            return age_t0 - own("quit_duration_years") if quits else None
+
         if "segments" in given:
             segs = tuple((float(s["start_age_years"]), None if s["end_age_years"] is None else float(s["end_age_years"]),
                           float(s["intensity"])) for s in given["segments"])
         elif finite(given.get("pack_years")) and given["pack_years"] > 0:   # t6c 6.4 第 2 条: the prior fills the span, the dose fills the intensity
-            quits = u_quit < probability(inp.quit, value)
-            end = age_t0 - pick("quit_duration_years") if quits else None
-            start, stop = pick("start_age_years"), (age_t0 if end is None else end)
-            if not stop - start > 0:
-                notes = (f"{where}：抽得起止 {start:g} 到 {stop:g} 岁，跨度 {stop - start:g} 年 <= 0，取 "
-                         f"{PACK_YEARS_MIN_SPAN_YEARS:g} 年、止于 {stop:g} 岁（约定 t6c 6.4 第 2 条）",)
-                start = stop - PACK_YEARS_MIN_SPAN_YEARS
+            end = quit_end()
+            start, stop = own("start_age_years"), (age_t0 if end is None else end)
+            if not stop - start > 0:       # t6d 6.4 第 2 条: not drawn again; the end kept (floored when <= 0)
+                was = (start, stop)
+                if stop <= 0:
+                    stop = min(age_t0, PACK_YEARS_END_AGE_FLOOR_YEARS)
+                    end = None if end is None else stop
+                start = max(0.0, stop - PACK_YEARS_MIN_SPAN_YEARS)
+                notes = (f"{where}：起止 {was[0]:g} 到 {was[1]:g} 岁，跨度 {was[1] - was[0]:g} 年 <= 0，不重抽，取 "
+                         f"{start:g} 到 {stop:g} 岁（约定 t6d 6.4 第 2 条）",)
             segs = ((start, end, float(given["pack_years"]) / (stop - start)),)
         else:
-            quits = u_quit < probability(inp.quit, value)
-            end = age_t0 - pick("quit_duration_years") if quits else None
-            segs = ((pick("start_age_years"), end, pick("intensity")),)
+            end = quit_end()
+            segs = ((own("start_age_years"), end, pick("intensity")),)
         for start, end, intensity in segs:
             if not intensity > 0:
                 problems.append(Problem(inp.place.file, inp.place.line, where,
@@ -297,8 +322,10 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
     return Item(inp.name, inp.kind, True, reported, when=pick(WHEN[inp.kind]), xi=pick(XI[inp.kind])), problems
 
 
-def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any]]) -> list[Problem]:
-    """A reported item: a known input, ``present`` true / false, and only its kind's own numbers."""
+def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any]],
+                   age_t0: float | None = None) -> list[Problem]:
+    """A reported item: a known input, ``present`` true / false, and only its kind's own numbers (a time_course's
+    ``TIME_COURSE_OWN`` as t6d 6.4 第 2 条 bounds them; start_age_years <= age_t0 when that is given)."""
     out = []
     for name in sorted(reported):
         given = reported[name]
@@ -307,7 +334,7 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
             hint = closest(str(name), sorted(bg.inputs))
             out.append(Problem("(背景)", None, str(name), "没有这个背景输入" + (f"（最像：{hint}）" if hint else "")))
             continue
-        allowed = ("present",) + (("segments",) if inp.kind == "time_course" else
+        allowed = ("present",) + (("segments",) + TIME_COURSE_OWN if inp.kind == "time_course" else
                                   ((WHEN[inp.kind], XI[inp.kind]) if inp.kind in WHEN else ())) + CARRIED.get(inp.kind, ())
         if "present" not in given:
             out.append(Problem("(背景)", None, name, "报告了的背景要写 present: true / false"))
@@ -321,6 +348,8 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
         for key in (WHEN.get(inp.kind), XI.get(inp.kind)) + CARRIED.get(inp.kind, ()):
             if key in given and not finite(given[key]):
                 out.append(Problem("(背景)", None, f"{name}.{key}", f"要一个有限的数，给的是 {given[key]!r}"))
+        if inp.kind == "time_course":
+            out += check_time_course_own(name, given, age_t0)
         if finite(given.get("pack_years")) and given["pack_years"] < 0:
             out.append(Problem("(背景)", None, f"{name}.pack_years", f"给的是 {given['pack_years']!r}：约定 t6c 6.4 第 2 条只写了 "
                                "pack_years == 0 和 > 0 两种"))
@@ -330,6 +359,31 @@ def check_reported(bg: BackgroundSchema, reported: Mapping[str, Mapping[str, Any
             if not ok:
                 out.append(Problem("(背景)", None, f"{name}.segments[{i}]",
                                    "每段要写 start_age_years、end_age_years（至今写 null）、intensity 三个数"))
+    return out
+
+
+def check_time_course_own(name: str, given: Mapping[str, Any], age_t0: float | None) -> list[Problem]:
+    """t6d 6.4 第 2 条 (q6 第 4 条): 「start_age_years（≥ 0 且 ≤ age_t0）、currently_active（布尔）、
+    quit_duration_years（> 0 … 与 currently_active: true 互斥，同写报错；三者若与 segments 同写亦报错）」."""
+    out = []
+    own = [k for k in TIME_COURSE_OWN if k in given]
+    if own and "segments" in given:
+        out.append(Problem("(背景)", None, name, f"{'、'.join(own)} 和 segments 同写：约定 t6d 6.4 第 2 条说这三项只在没写 "
+                           "segments 时可用"))
+    if "currently_active" in given and not isinstance(given["currently_active"], bool):
+        out.append(Problem("(背景)", None, f"{name}.currently_active", f"要 true / false，给的是 {given['currently_active']!r}"))
+    if given.get("currently_active") is True and "quit_duration_years" in given:
+        out.append(Problem("(背景)", None, name, "quit_duration_years 和 currently_active: true 同写：约定 t6d 6.4 第 2 条说两者互斥"))
+    for key in ("start_age_years", "quit_duration_years"):
+        if key in given and not finite(given[key]):
+            out.append(Problem("(背景)", None, f"{name}.{key}", f"要一个有限的数，给的是 {given[key]!r}"))
+    v = given.get("start_age_years")
+    if finite(v) and (v < 0 or (age_t0 is not None and v > age_t0)):
+        out.append(Problem("(背景)", None, f"{name}.start_age_years", f"给的是 {v!r}：约定 t6d 6.4 第 2 条要 >= 0 且 <= 就诊年龄"
+                           + (f" {age_t0:g}" if age_t0 is not None else "")))
+    v = given.get("quit_duration_years")
+    if finite(v) and not v > 0:
+        out.append(Problem("(背景)", None, f"{name}.quit_duration_years", f"给的是 {v!r}：约定 t6d 6.4 第 2 条要 > 0"))
     return out
 
 
