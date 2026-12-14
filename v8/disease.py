@@ -1,4 +1,4 @@
-"""Diseases (写法约定 t5c §7): read and check ``diseases/``.
+"""Diseases (写法约定 t5c §7): read and check ``diseases/``; put an onset on a person.
 
 Reading (甲).  One file, one disease (7).  Sections, as 7 / 7.1–7.3 / 0.2 / 2.4 write them:
 ``disease_id``, ``name_ja``, ``name_en`` (0.2: both labels required), ``propensity``
@@ -14,6 +14,17 @@ as not checked; a disease that has them is not walked in this batch.  A propensi
 term is {var, kernel (+ the curve's parameters), weight, gates (optional)} and reads
 only the patient's weights (7.1 comment): a cell; a ``bg.*`` name is the 6.4.5
 warning (``background_schema.disease_reads``) and is then read like any input.
+
+Onset (乙).  A disease instance (``Onset``: disease, onset time t, intensity ξ, label)
+adds the disease's fluxes, each bound to the instance: the two local names become
+the inputs ``disease.time_since_onset_h[label]`` (value t_now - t, slope 1 per hour)
+and ``disease.intensity[label]`` (ξ).  Before t the fluxes are not compiled at all;
+from t on the model's own fluxes and every active instance's fluxes are one
+compiled system (one right-hand side, one analytic Jacobian).  Onset times are the
+breakpoints between pieces; at each, ``background.apply_jump`` acts the instance's
+``on_onset`` with its ξ.  The partial derivatives the inverse batch needs are given
+in closed form: d(rate)/dξ and d(rate)/dt (``input_columns``), d(jump)/dξ and
+d(jump)/d(state) (``jump_derivatives``).
 """
 from __future__ import annotations
 
@@ -326,6 +337,243 @@ def load(root: Path, parser: str = "auto") -> DiseaseModel:
     m = load_model(Path(root), parser=parser)
     ds = check_diseases(m)
     return DiseaseModel(m, ds, list(m.problems) + ds.problems)
+
+
+# ------------------------------------------------------------------ onsets ---
+
+@dataclass(frozen=True)
+class Onset:
+    disease: str
+    t: float                 # hours, on the walk's own clock
+    xi: float
+    label: str = ""          # instance name; "" = the disease id (two instances of one disease need two labels)
+
+    @property
+    def name(self) -> str:
+        return self.label or self.disease
+
+
+def local(name: str, label: str) -> str:
+    """The input a local name becomes for one instance (7.2: bound to that instance)."""
+    return f"{name}[{label}]"
+
+
+def bind_part(p: Part, label: str) -> Part:
+    return replace(p, name=local(p.name, label)) if p.name in LOCALS else p
+
+
+def bind_factor(f: Factor, label: str) -> Factor:
+    return replace(f, parts=tuple(bind_part(p, label) for p in f.parts),
+                   gates=tuple(bind_factor(g, label) for g in f.gates))
+
+
+def bind(x: Flux, label: str) -> Flux:
+    bf = lambda fs: tuple(bind_factor(f, label) for f in fs)   # noqa: E731
+    return replace(x, place=replace(x.place, where=f"{x.place.where}[{label}]"),
+                   kernel=None if x.kernel is None else bind_factor(x.kernel, label), gates=bf(x.gates),
+                   tau_gates=bf(x.tau_gates), add_terms=bf(x.add_terms),
+                   base_from=None if x.base_from is None else bind_part(x.base_from, label))
+
+
+def compiled_for(dm: DiseaseModel, active: tuple[Onset, ...]) -> Compiled:
+    """The model's fluxes plus every active instance's bound fluxes, compiled as one system (cached)."""
+    key = tuple(sorted((o.disease, o.name) for o in active))
+    if key in dm._compiled:
+        return dm._compiled[key]
+    m = dm.model
+    if not key:
+        c = m.compiled
+    else:
+        base = m.loaded.fluxes
+        extra = [bind(x, label) for did, label in key for x in dm.diseases[did].fluxes]
+        reads_derived = lambda x: any(p.kind == "derived" for p in x.reads())   # noqa: E731
+        every = FluxSchema(fluxes=list(base.fluxes) + [x for x in extra if not reads_derived(x)],
+                           later=list(base.later) + [x for x in extra if reads_derived(x)],
+                           inputs=base.inputs, derived=base.derived)
+        alg = m.loaded.algebra
+        c = compile_all(m.loaded.schema, every, alg) if alg is not None else compile_fluxes(m.loaded.schema, every)
+    dm._compiled[key] = c
+    return c
+
+
+def local_inputs(c: Compiled, active: tuple[Onset, ...], t: float) -> dict[str, float | tuple[float, float]]:
+    """The active instances' two local names at time t, only those some compiled flux reads."""
+    out = {}
+    for o in active:
+        for name, v in ((local(LOCAL_TIME, o.name), (t - o.t, 1.0)), (local(LOCAL_INTENSITY, o.name), o.xi)):
+            if name in c.inputs:
+                out[name] = v
+    return out
+
+
+@dataclass(frozen=True)
+class Held:
+    """Background inputs held at their values at one moment of a schedule; the clock keeps running."""
+    sch: background.Schedule
+    t_hold: float
+
+    def inputs_at(self, c: Compiled, t: float) -> dict[str, float | tuple[float, float]]:
+        out: dict[str, float | tuple[float, float]] = {}
+        for name in c.inputs:
+            if name == CLOCK:
+                out[name] = (self.sch.ref_age + t / HOURS_PER_YEAR, 1.0 / HOURS_PER_YEAR)
+            elif not name.startswith("disease."):
+                out[name] = self.sch.value(name, self.t_hold)   # input.* not in any window: 0.0 (约定 8 第 2 条)
+        return out
+
+    def changes(self, c: Compiled, t_a: float, t_b: float) -> tuple:
+        return ()
+
+
+@dataclass
+class Course:
+    t: np.ndarray
+    y: np.ndarray                 # (len(t), n), nan where absent
+    present: np.ndarray
+    t_end: float
+    y_end: np.ndarray
+    present_end: np.ndarray
+    stopped: list[Problem]
+    switches: list[tuple[float, str, str]]
+    stats: dict[str, int]
+
+
+def problems_of(dm: DiseaseModel, onsets: tuple[Onset, ...], t0: float) -> list[Problem]:
+    out = []
+    for o in onsets:
+        if o.t < t0:
+            out.append(Problem("(病)", None, o.name, f"起病时刻 {o.t!r} 早于这一段的起点 {t0!r}（起点的状态里没有它）"))
+        d = dm.diseases.get(o.disease)
+        if d is None:
+            out.append(Problem("(病)", None, o.disease, "没有这个病（或它的文件有问题，没读进来）"))
+        elif d.has_blocks:
+            out.append(Problem(d.place.file, d.place.line, o.disease, "这个病写了 neural_blocks，这一批不编译，不走"))
+        elif not math.isfinite(o.t) or not math.isfinite(o.xi):
+            out.append(Problem("(病)", None, o.name, f"起病时刻 {o.t!r}、强度 {o.xi!r} 要是有限数"))
+    names = [o.name for o in onsets]
+    out += [Problem("(病)", None, n, "同一个实例名用了两次；同一个病起两次要给两个 label") for n in sorted(set(names))
+            if names.count(n) > 1]
+    return out
+
+
+def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float, onsets, inputs,
+         t_out=(), rtol: float = integrate.RTOL, atol=integrate.ATOL, solver: str = "lu",
+         jacobian: str = "analytic") -> Course:
+    """From (t0, y0) to t_stop with the given onsets; ``inputs`` has ``inputs_at(c, t)`` and ``changes(c, t_a, t_b)``
+    (a ``background.Schedule`` or a ``Held``).
+
+    Pieces end at onset times; at an onset time the instances starting then act their
+    on_onset in label order, and the next piece is compiled with them.  An output at
+    an onset time shows the state just before it (at t0: after it), as in ``integrate.run``.
+    """
+    onsets = tuple(sorted(onsets, key=lambda o: (o.t, o.name)))
+    found = problems_of(dm, onsets, t0)
+    y, present = np.array(y0, dtype=float), np.array(present0, dtype=bool)
+    ts, ys, ps, switches, stats = [], [], [], [], {}
+    if found or dm.model.compiled is None:
+        found = found or list(dm.problems)
+        return Course(np.zeros(0), np.zeros((0, len(y))), np.zeros((0, len(y)), bool), t0, y, present, found, [], {})
+    outs = sorted(float(t) for t in t_out if t0 <= t <= t_stop)
+    active: tuple[Onset, ...] = ()
+    t, first = t0, True
+    for t_k in sorted({o.t for o in onsets if t0 <= o.t <= t_stop} | {t_stop}):
+        if t_k > t:
+            c = compiled_for(dm, active)
+            given = {**inputs.inputs_at(c, t), **local_inputs(c, active, t)}
+            here = [o for o in outs if (t <= o if first else t < o) and o <= t_k]
+            r = integrate.run(c, y, present, t, t_k, inputs0=given, changes=tuple(inputs.changes(c, t, t_k)),
+                              t_out=here, rtol=rtol, atol=atol, solver=solver, jacobian=jacobian)
+            for name, v in r.stats.items():
+                stats[name] = stats.get(name, 0) + v
+            ts += r.t.tolist()
+            ys += list(r.y)
+            ps += list(r.present)
+            switches += r.switches
+            if r.stopped:
+                return Course(np.array(ts), np.array(ys).reshape(len(ts), len(y)),
+                              np.array(ps, dtype=bool).reshape(len(ts), len(y)), r.t_end, r.y_end, r.present_end,
+                              r.stopped, switches, stats)
+            y, present, t, first = np.where(r.present_end, r.y_end, 0.0), r.present_end.copy(), t_k, False
+        for o in (o for o in onsets if o.t == t_k):
+            c = compiled_for(dm, active)
+            found = background.apply_jump(c, y, present, background.Jump(o.t, o.name, o.xi, dm.diseases[o.disease].on_onset))
+            switches.append((o.t, o.name, "onset"))
+            if found:
+                return Course(np.array(ts), np.array(ys).reshape(len(ts), len(y)),
+                              np.array(ps, dtype=bool).reshape(len(ts), len(y)), o.t, np.where(present, y, np.nan),
+                              present, found, switches, stats)
+            active = active + (o,)
+    if first:   # t_stop == t0: only the onsets at t0 acted; outputs at t0 show the state after them
+        for o in outs:
+            ts.append(o)
+            ys.append(np.where(present, y, np.nan))
+            ps.append(present.copy())
+    return Course(np.array(ts), np.array(ys).reshape(len(ts), len(y)), np.array(ps, dtype=bool).reshape(len(ts), len(y)),
+                  t, np.where(present, y, np.nan), present, [], switches, stats)
+
+
+# ------------------------------------------------------------- derivatives ---
+
+def input_columns(c: Compiled, rhs: Rhs, t: float, y: np.ndarray, names, jac: AnalyticJacobian | None = None
+                  ) -> dict[str, np.ndarray]:
+    """d(rate of every cell) / d(input) for each named input, from the analytic Jacobian's chain rule.
+
+    For an instance: d/dξ is the column of ``disease.intensity[label]``; d/d(onset time)
+    is minus the column of ``disease.time_since_onset_h[label]`` (that input is t - t_onset).
+    An input no compiled flux reads has a zero column.
+    """
+    jac = jac or AnalyticJacobian(c, rhs)
+    rows, cols, vals = jac.flux_entries(rhs.evaluate(t, y), y)
+    slot = {name: c.n + j for j, name in enumerate(c.inputs)}
+    out = {}
+    for name in names:
+        col = np.zeros(c.n)
+        if name in slot:
+            sel = (cols == slot[name]) & rhs.present[rows]
+            np.add.at(col, rows[sel], vals[sel])
+        out[name] = col
+    return out
+
+
+def delta_slope(a: Action, xi: float) -> float:
+    """dΔ/dξ for 7.2's three ways of scaling with intensity."""
+    if a.scaling == "exp":
+        return a.value * a.intensity_scale * math.exp(a.intensity_scale * xi)
+    if a.scaling == "add":
+        return a.intensity_scale
+    return 0.0
+
+
+def jump_derivatives(c: Compiled, y: np.ndarray, present: np.ndarray, actions, xi: float) -> tuple[np.ndarray, np.ndarray]:
+    """(d y_after / d y_before on the diagonal, d y_after / dξ) of on_onset, the ops replayed in order.
+
+    Each op changes only its own cell from that cell's value, so the state part is
+    diagonal; a seed_log into an absent cell gives 0 there (no value before).  The
+    state itself is changed by ``background.apply_jump`` only; this replays on a copy.
+    """
+    index, y, present = c.index(), np.array(y, dtype=float), np.array(present, dtype=bool)
+    diag, dxi = np.ones(c.n), np.zeros(c.n)
+    for a in actions:
+        i, d, dd = index[a.var], background.delta(a, xi), delta_slope(a, xi)
+        if a.op == "add":
+            y[i] += d
+            dxi[i] += dd
+        elif a.op == "subtract":
+            y[i] -= d
+            dxi[i] -= dd
+        elif a.op == "seed_log" and present[i]:
+            new = np.logaddexp(y[i], d)
+            gu, gd = math.exp(y[i] - new), math.exp(d - new)
+            diag[i], dxi[i], y[i] = gu * diag[i], gu * dxi[i] + gd * dd, new
+        elif a.op == "seed_log":
+            diag[i], dxi[i], y[i], present[i] = 0.0, dd, d, True
+        elif a.op == "scale_exp":
+            e = math.exp(d)
+            diag[i], dxi[i], y[i] = e * diag[i], e * dxi[i] + y[i] * e * dd, y[i] * e
+        else:   # approach_one
+            e = math.exp(-d)
+            diag[i], dxi[i], y[i] = e * diag[i], e * dxi[i] + (1.0 - y[i]) * e * dd, 1.0 - (1.0 - y[i]) * e
+    return diag, dxi
 
 
 # ------------------------------------------------------------------ report ---
