@@ -1,0 +1,130 @@
+"""The entry (``v8.ask``) and the explanation (``v8.explain``) on a toy model: the steps go through, all nine
+sections come out, a step that stops carries its words into the explanation.  Fixtures only (arbitrary numbers,
+no medical content); nothing here scores a result."""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from test_case_names import model
+from v8 import ask, ask_start, explain
+
+LAG = ("onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.5}\n"
+       "intensity: {distribution: normal, mean: 0.0, sd: 1.0}\n")
+OBS = """\
+module_id: obs
+observations:
+  - observation_id: crea
+    name_ja: 血清クレアチニン
+    name_en: Serum creatinine
+    kind: continuous
+    reads: d.g
+    unit: mg/dL
+    noise: {family: student_t, df: 7.0, on: linear, scale: 5.0}
+    delay_h: 0.0
+"""
+DISEASES = {
+    "toy_a": "propensity: {form: log_hazard_per_year, intercept: -2.0}\n",
+    "toy_b": "propensity: {form: log_hazard_per_year, intercept: -3.0}\n",
+}
+
+
+def toy_root(tmp: str) -> Path:
+    m = model(OBS)   # one check on a cell the background holds (the fixture's own decays to 0)
+    m.pops = [line.replace("sd: 0.0", "sd: 0.2") for line in m.pops]   # people differ (the fixture's own are equal)
+    for did, text in DISEASES.items():
+        m.files[f"diseases/{did}.yaml"] = f"disease_id: {did}\nname_ja: 玩具{did[-1]}\nname_en: Toy {did[-1]}\n" + text + LAG
+    root = Path(tmp) / "model"
+    m.write(root)
+    return root
+
+
+def case_file(tmp: str, **top) -> Path:
+    raw = {"t0_text": "来院時", "age_years": 64, "age_source": "64 歳",
+           "findings": [{"observation_id": "crea", "time": {"day": d}, "value": v, "unit": "mg/dL", "source": "s"}
+                        for d, v in ((0, 92.0), (1, 95.0))],
+           "background": [], "treatments": [], "unmatched": [{"what": "x", "text": "x", "reason": "toy"}]}
+    raw.update(top)
+    p = Path(tmp) / "case.json"
+    p.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+class Entry(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = toy_root(cls.tmp.name)
+        cls.out = Path(cls.tmp.name) / "out"
+        cls.rc = ask.main([str(case_file(cls.tmp.name)), str(cls.root), "--out", str(cls.out), "--people", "4",
+                           "--audit-budget", "4", "--ahead-h", "6"])
+        cls.res = json.loads((cls.out / "result.json").read_text(encoding="utf-8"))
+        cls.text = (cls.out / "说明.txt").read_text(encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_every_step_went_through(self):
+        self.assertEqual(self.rc, 0, self.res.get("traceback"))
+        self.assertNotIn("crash", self.res)
+        self.assertEqual([r["stops"] for r in self.res["steps"]], [[] for _ in self.res["steps"]])
+        self.assertEqual([r["step"].split()[0] for r in self.res["steps"]],
+                         ["0", "1", "2", "3", "5", "4/6", "7", "8", "9", "身体此刻与往后", "10", "11"])
+
+    def test_the_posterior_sums_to_one_over_what_was_assessed(self):
+        total = sum(p for _, p in self.res["posterior"]["ranked"])
+        self.assertAlmostEqual(total, 1.0, places=12)
+        self.assertEqual(self.res["readings_used"], 2)
+
+    def test_nine_sections(self):
+        for title in explain.TITLES:
+            self.assertIn(f"【{title}】", self.text)
+        self.assertNotIn("这一段写不出来", self.text)
+        self.assertIn("急性病都没有", self.text)   # the toy diseases move nothing; the background-only one leads
+
+    def test_unassessed_words_carried_as_they_are(self):
+        rows = {r["key"]: r for r in self.res["search"]["rows"]}
+        for k in self.res["search"]["unassessed"]:
+            for why in rows[k]["why"]:
+                self.assertIn(why, self.text)
+
+
+class Stops(unittest.TestCase):
+    def test_no_age_stops_by_name_and_the_words_reach_the_explanation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = toy_root(tmp)
+            out = Path(tmp) / "out"
+            ask.main([str(case_file(tmp, age_years=None, age_source=None)), str(root), "--out", str(out)])
+            res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+            text = (out / "说明.txt").read_text(encoding="utf-8")
+        stops = [w for r in res["steps"] for w in r["stops"]]
+        self.assertTrue(stops)
+        self.assertIn("年龄读不到", stops[0])
+        self.assertIn(stops[0], text)
+        for title in explain.TITLES:
+            self.assertIn(f"【{title}】", text)
+        self.assertIn("没有算出来", text)
+
+
+class Coordinates(unittest.TestCase):
+    def test_every_person_is_centre_plus_basis_times_their_v(self):
+        rng = np.random.default_rng(0)
+
+        class G:   # the fields ``coordinates`` reads
+            n, stopped, cells = 5, {}, ("p", "q", "r")
+            end = rng.normal(size=(5, 3))
+            present = np.ones((5, 3), bool)
+        co, why = ask_start.coordinates(G)
+        self.assertEqual(why, [])
+        np.testing.assert_allclose(co.centre + co.v_people @ co.basis.T, G.end, atol=1e-12)
+        np.testing.assert_allclose(co.v_people.mean(axis=0), 0.0, atol=1e-12)
+        np.testing.assert_allclose(np.cov(co.v_people.T), co.v_cov, atol=1e-12)
+
+
+if __name__ == "__main__":
+    unittest.main()

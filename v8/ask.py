@@ -1,0 +1,330 @@
+"""One case in, one explanation out (DESIGN_v8 §8 batch 8; the steps of INTERFACES_s2 0-11 in their order).
+
+    python -m v8.ask <structured case.json> <model root> --out <folder> [--people N] [--seed S] ...
+
+Every step calls the existing function; this file only joins them, times them and keeps what stopped each by name.
+New here: the person's coordinates from the group and the earlier starts (``ask_start``), the checks as probes and
+readouts (``ask_probes``).  The output folder gets ``result.json`` (raw), ``说明.txt`` (``explain``) and the times.
+A step that cannot go on stops by name; its words go into the result and the explanation as they are.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from . import (ask_probes, ask_start, audit_is, case_io, case_names, disease, ensemble, hypotheses, laplace_glue,
+               observe, posterior, report_case, treatment)
+
+QUANTILES = (0.1, 0.5, 0.9)     # the posterior ranges printed: 10 % / median / 90 % (display only)
+
+
+def label(key) -> str:
+    return "+".join(key) if key else "()"
+
+
+class Steps:
+    def __init__(self, progress: Path | None = None):
+        self.rows: list[dict] = []
+        self.clock = time.perf_counter()
+        self.progress = progress
+
+    def __call__(self, name: str):
+        row = {"step": name, "seconds": None, "stops": [], "notes": []}
+        self.rows.append(row)
+        if self.progress is not None:
+            with open(self.progress, "a", encoding="utf-8") as f:
+                f.write(f"{time.perf_counter() - self.clock:.1f} s 开始：{name}\n")
+        row["_t"] = time.perf_counter()
+        return row
+
+    def done(self, row: dict) -> None:
+        row["seconds"] = time.perf_counter() - row.pop("_t")
+
+    def stop(self, row: dict, why) -> None:
+        row["stops"] += [str(w) for w in (why if isinstance(why, (list, tuple)) else [why])]
+        self.done(row)
+
+
+def jsonable(x: Any):
+    if isinstance(x, dict):
+        return {(label(k) if isinstance(k, tuple) else str(k)): jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [jsonable(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return jsonable(x.tolist())
+    if isinstance(x, (np.floating, float)):
+        return None if not math.isfinite(float(x)) else float(x)
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, (np.bool_,)):
+        return bool(x)
+    return x
+
+
+def record_row(r: hypotheses.Record) -> dict:
+    return {"key": label(r.key), "level": r.level, "catchall": r.catchall, "log_evidence": r.log_evidence,
+            "approx": r.approx, "bound": r.bound, "why": list(r.why), "walks": dict(r.walks),
+            "seconds": dict(r.seconds), "peaks": len(r.peaks)}
+
+
+def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),
+        audit_budget: int = 64, cache: Path | None = None, res: dict | None = None,
+        progress: Path | None = None) -> dict:
+    steps = Steps(progress)
+    res = {} if res is None else res
+    res.update({"case": str(case_path), "model": str(root), "people": people, "seed": seed,
+                "ahead_h": list(ahead), "audit_budget": audit_budget, "steps": steps.rows})
+
+    def finish():
+        res["seconds_total"] = time.perf_counter() - steps.clock
+        return res
+
+    # 0. the model
+    row = steps("0 读模型")
+    dm = disease.load(root)
+    m, c = dm.model, dm.model.compiled
+    if c is None or m.problems:
+        steps.stop(row, [str(p) for p in m.problems] or ["没有编译结果"])
+        return finish()
+    os_ = observe.check_observations(m.loaded.tree, m.loaded.schema, m.loaded.fluxes)
+    names = case_names.load(root)
+    from . import manifest
+    res["fingerprint"] = manifest.build(root).get("model_combined")
+    res["diseases"] = {did: {"ja": d.name_ja, "en": d.name_en, "catchall": bool(d.catchall)}
+                       for did, d in dm.diseases.items()}
+    res["cells"] = {name: {"ja": cl.name_ja, "en": cl.name_en, "unit": cl.unit, "scale": cl.scale}
+                    for name, cl in m.loaded.schema.cells.items()}
+    res["observations"] = {oid: {"ja": o.name_ja, "en": o.name_en, "unit": o.unit, "kind": o.kind}
+                           for oid, o in os_.entries.items()}
+    steps.done(row)
+
+    # 1. the case
+    row = steps("1 读病例")
+    ci, err = case_io.read_file(Path(case_path), names)
+    if err is not None:
+        steps.stop(row, err)
+        return finish()
+    res["section1"] = report_case.text(ci, names)
+    res["counts"] = ci.counts()
+    if ci.age_years is None:
+        steps.stop(row, "年龄读不到：病例里没有就诊时的年龄，背景的团走不到就诊（entry1 交回第 25 行）")
+        return finish()
+    readings = ci.readings(os_.entries)
+    entries = ci.treatment_entries()
+    plan, found = treatment.read(m.treatments, entries)
+    res["readings_used"] = len(readings)
+    if found:
+        steps.stop(row, [str(p) for p in found])
+        return finish()
+    if not readings:
+        steps.stop(row, "没有一条能用的所见")
+        return finish()
+    steps.done(row)
+
+    # 2. the group walked to presentation
+    row = steps("2 背景的团走到就诊")
+    g, found = ensemble.walk(root, ci.age_years, ci.reported(), people, seed, cache_dir=cache, model=m,
+                             treatments=entries)
+    if g is None:
+        steps.stop(row, [str(p) for p in found])
+        return finish()
+    row["notes"] += [f"第 {k} 人：" + "；".join(w) for k, w in sorted(g.stopped.items())]
+    res["group"] = {"n": g.n, "stopped": len(g.stopped), "seconds": g.seconds, "from_cache": g.from_cache}
+    steps.done(row)
+
+    # 3. the group -> the person's coordinates
+    row = steps("3 团 → 人的坐标")
+    co, why = ask_start.coordinates(g)
+    if co is None:
+        steps.stop(row, why)
+        return finish()
+    row["notes"] += co.notes
+    res["d"] = int(co.basis.shape[1])
+    steps.done(row)
+
+    # 5. the findings (their times decide the window and the starts)
+    row = steps("5 所见")
+    reported = ci.reported()
+    t_holder: dict = {}
+    st_obj = ask_start.Starts(m, g, co, reported, plan, (), 0.0)
+    schedules, why = st_obj.schedules()
+    if why:
+        steps.stop(row, why)
+        return finish()
+    cache_in: dict[float, dict] = {}
+
+    def inputs_at(t: float) -> dict:
+        if t not in cache_in:
+            cache_in[t], differ = st_obj.inputs(schedules, t)
+            if differ:
+                t_holder.setdefault("differ", set()).update(differ)
+        return cache_in[t]
+
+    lik = laplace_glue.Findings(c, readings, inputs_at=inputs_at)
+    t0 = min(0.0, min(lik.times))
+    t_last = max(lik.times)
+    ahead_t = [t_last + a for a in ahead]
+    t_end = max([t_last] + ahead_t)
+    res["window"] = {"t0": t0, "t_last": t_last, "t_end": t_end, "times": list(lik.times)}
+    steps.done(row)
+
+    # 4 + 6. the starts and the onset priors
+    row = steps("4/6 更早的起点、起病时刻的先验")
+    ids = list(dm.diseases)
+    reach = {did: hypotheses.lag_reach(dm.diseases[did], presented_at=0.0, age_years=ci.age_years) for did in ids}
+    starts = ask_start.Starts(m, g, co, reported, plan, list(reach.values()) + [t0], t_end)
+    starts.walk_all()
+    hz_inputs = sorted({n for d in dm.diseases.values() for n in disease.Hazard(d, c.cells).input_names()})
+    traj, offset = ask_start.pre_trajectory(starts, hz_inputs)
+    row["notes"] += [f"起点 {t:.10g} h：" + "；".join(s.problems) for t, s in sorted(starts.states.items()) if s.problems]
+    row["notes"] += starts.input_notes
+    row["notes"].append(f"病前轨迹取 {len(traj.t)} 个时刻（各起点和就诊）上 {len(co.people)} 人的平均")
+    res["starts_seconds"] = starts.seconds
+
+    def time_prior_for(did):
+        return laplace_glue.onset_time_prior(disease.Hazard(dm.diseases[did], c.cells), traj, offset=offset)
+
+    if t0 < 0.0:
+        s0 = starts(t0)
+        if s0.problems:
+            steps.stop(row, [f"所见最早在 {t0:g} h，那里没有状态：" + "；".join(s0.problems)])
+            return finish()
+        centre, basis, present, inputs0, changes = s0.centre, s0.basis, s0.present, s0.inputs0, s0.changes
+    else:
+        centre, basis, present = co.centre, co.basis, co.present
+        inputs0, changes = inputs_at(t0), plan.changes(c, t0, t_end)
+    steps.done(row)
+
+    # 7. the search
+    row = steps("7 搜索")
+    problem = hypotheses.WalkProblem(
+        c, centre, basis, present, t0=t0, likelihood=lik, v_mean=co.v_mean, v_cov=co.v_cov,
+        hypothesis_for=hypotheses.onsets_for(dm, c, time_prior_for, presented_at=0.0),
+        starts_for=lambda did: hypotheses.lag_starts(dm.diseases[did]), log_mass_for=None,
+        catchall=[did for did, d in dm.diseases.items() if d.catchall], v_starts=(),
+        inputs0=inputs0, changes=changes, earliest_for=lambda did: reach[did], start_at=starts)
+    search = hypotheses.search(problem, ids)
+    res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
+                     "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
+                     "unassessed": [label(k) for k in search.unassessed],
+                     "rows": [record_row(r) for r in search.records.values()]}
+    steps.done(row)
+
+    # 8. the posterior
+    row = steps("8 后验")
+    post = posterior.posterior(search)
+    res["posterior"] = {"ranked": [[label(k), p] for k, p in post.ranked()], "catchall": post.catchall,
+                        "notes": list(post.notes), "by_disease": posterior.by_disease(post)}
+    if not post.probs:
+        steps.stop(row, "没有一个假设出了证据，后验算不出")
+        return finish()
+    comps, dropped = posterior.mixture(search, post)
+    res["mixture"] = {"components": len(comps), "dropped": dropped}
+    res["baseline"] = [{"cell": c.cells[s.cell], "prior_median": s.prior_median, "prior_sd": s.prior_sd,
+                        "quantiles": s.quantiles, "shift_sd": s.shift_sd}
+                       for s in posterior.baseline(comps, co.basis.shape[1], co.centre, co.basis, co.v_mean,
+                                                   co.v_cov, QUANTILES)[:12]]
+    hidden = sorted({n for b in g.backgrounds for n in b} - set(reported))
+    if hidden:
+        values = {n: [1.0 if n in g.backgrounds[k] else 0.0 for k in co.people] for n in hidden}
+        lb = posterior.labels(comps, co.basis.shape[1], co.v_people, values, problem.v_prior)
+        res["hidden"] = {"means": lb.means, "prior_means": lb.prior_means, "ess": lb.ess, "n": lb.n}
+    steps.done(row)
+    ranked = [k for k, _ in post.ranked()]
+
+    # 9. per finding
+    row = steps("9 逐条所见")
+    if len(ranked) >= 2:
+        odds = posterior.per_finding(problem, search, lik, ranked[0], ranked[1])
+        res["odds"] = {"first": label(ranked[0]), "second": label(ranked[1]),
+                       "rows": [[o.label, o.loglik[0], o.loglik[1], o.log_odds] for o in odds]}
+    else:
+        row["notes"].append("出了证据的假设只有一个，没有第二名可比")
+    res["fit"] = {"key": label(ranked[0]), "rows": posterior.fit_per_finding(problem, search, lik, ranked[0])}
+    steps.done(row)
+
+    # body now and ahead (sections 6 and 7)
+    row = steps("身体此刻与往后")
+    now = posterior.marginals(problem, comps, [t_last], QUANTILES)
+    res["now"] = now_rows(c, co, now, comps)
+    case_obs = [os_.entries[oid] for oid in dict.fromkeys(o.id for o, _, _, _ in readings)]
+    read, failed = ask_probes.readout(c, case_obs, inputs_at)
+    ahead_m = posterior.marginals(problem, comps, ahead_t, QUANTILES, readout=read)
+    res["ahead"] = [{"id": mg.name, "t": mg.time, "quantiles": mg.quantiles} for mg in ahead_m]
+    res["ahead_failed"] = failed
+    steps.done(row)
+
+    # 10. information
+    row = steps("10 信息量")
+    if len(ranked) >= 2:
+        probes = [ask_probes.probe(c, o, t_last, inputs_at) for o in os_.entries.values()]
+        info = posterior.information(problem, search, post, comps, probes, among=ranked[:2])
+        res["information"] = {"among": [label(k) for k in ranked[:2]], "time": t_last,
+                              "rows": [[i.name, i.bits, list(i.notes)] for i in info]}
+    else:
+        row["notes"].append("出了证据的假设只有一个，前两名之间的信息量无从算")
+    steps.done(row)
+
+    # 11. the audit
+    row = steps("11 抽查")
+    a = audit_is.audit_hypothesis(problem, search, ranked[0], audit_budget)
+    res["audit"] = {"key": label(a.key), "log_laplace": a.log_laplace, "log_is": a.log_is, "se": a.se, "ess": a.ess,
+                    "n": a.n, "failed": a.failed, "verdict": a.verdict, "seed": a.seed, "notes": list(a.notes)}
+    steps.done(row)
+    if t_holder.get("differ"):
+        res["inputs_averaged"] = sorted(t_holder["differ"])
+    return finish()
+
+
+def now_rows(c, co, now, comps) -> list[dict]:
+    """Each cell's posterior now against the group's centre at presentation (the person before the disease),
+    in the group's spread where it varies."""
+    B, cov = co.basis, co.v_cov
+    sd = np.sqrt(np.maximum(np.einsum("ip,pq,iq->i", B, cov, B), 0.0))
+    out = []
+    for mg in now:
+        i = int(mg.name)
+        if not mg.quantiles or not co.present[i]:
+            continue
+        med = mg.quantiles[len(mg.quantiles) // 2]
+        out.append({"cell": c.cells[i], "present": mg.present, "quantiles": mg.quantiles, "before": float(co.centre[i]),
+                    "group_sd": float(sd[i]), "shift_sd": (med - float(co.centre[i])) / float(sd[i]) if sd[i] > 0 else None})
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m v8.ask")
+    ap.add_argument("case", type=Path)
+    ap.add_argument("model_root", type=Path)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--people", type=int, default=8)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--ahead-h", type=float, nargs="*", default=[24.0, 72.0, 168.0])
+    ap.add_argument("--audit-budget", type=int, default=64)
+    ap.add_argument("--cache", type=Path, default=None)
+    a = ap.parse_args(argv)
+    a.out.mkdir(parents=True, exist_ok=True)
+    res: dict = {}
+    progress = a.out / "进度.txt"
+    progress.write_text("", encoding="utf-8")
+    try:
+        run(a.case, a.model_root, a.people, a.seed, tuple(a.ahead_h), a.audit_budget, a.cache, res, progress)
+    except Exception as exc:   # reported by name with where it happened, never hidden
+        import traceback
+        res["crash"] = f"{type(exc).__name__}: {exc}"
+        res["traceback"] = traceback.format_exc()
+    (a.out / "result.json").write_text(json.dumps(jsonable(res), ensure_ascii=False, indent=1), encoding="utf-8")
+    from . import explain
+    (a.out / "说明.txt").write_text(explain.text(jsonable(res)), encoding="utf-8")
+    return 0 if "crash" not in res else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
