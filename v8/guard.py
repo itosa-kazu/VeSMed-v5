@@ -114,6 +114,32 @@ def check_curves(c: Compiled, ev: Eval, active: np.ndarray) -> list[Problem]:
     return out
 
 
+def domain_cells(c: Compiled, ev: Eval, active: np.ndarray) -> list[int]:
+    """The cells (not inputs or derived quantities) some live curve reads outside its domain."""
+    live = ~ev.factor_absent & active[c.f_flux]
+    live_part = ~ev.part_absent & live[c.p_factor]
+    slots: set[int] = set()
+    for cid in CHECKED_CURVES:
+        name = curves.NAMES[cid]
+        idx = np.flatnonzero((c.p_curve == cid) & live_part)
+        slots.update(c.p_slot[idx[curves.domain_bad(name, ev.part_in[idx], c.p_params[idx])]].tolist())
+        idx = np.flatnonzero((c.f_curve == cid) & live)
+        for k in idx[curves.domain_bad(name, ev.factor_in[idx], c.f_params[idx])].tolist():
+            slots.update(c.p_slot[c.p_factor == k].tolist())
+    return sorted(s for s in slots if s < c.n)
+
+
+def trial_reads(c: Compiled, ev: Eval, present: np.ndarray) -> list[Problem]:
+    """At a solver's trial point: every flux whose curve reads outside its domain or whose value is not finite."""
+    active = np.bincount(c.k_flux, present[c.k_cell], minlength=len(c.x_role)) > 0
+    out = check_curves(c, ev, active)
+    for j in np.flatnonzero(active & ~np.isfinite(ev.flux)).tolist():
+        out.append(flux_problem(c, ev, j, f"通量成了 {float(ev.flux[j])!r}，不是有限数"))
+    if getattr(ev, "algebra", None) is not None:
+        out += algebra.problems_at(c, ev.algebra, ev.t, present)
+    return out
+
+
 def check_fluxes(c: Compiled, ev: Eval, active: np.ndarray, present: np.ndarray) -> list[Problem]:
     out = []
     eq, transfer = ROLE_CODE["target_equilibrium"], ROLE_CODE["transfer"]

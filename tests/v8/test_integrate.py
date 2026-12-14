@@ -150,8 +150,11 @@ class Stops(unittest.TestCase):
         y, present = start(c, {"d.s": 1.0, "d.y": 0.0})
         r = integrate.run(c, y, present, 0.0, 5.0, t_out=[0.5])
         text = "\n".join(p.text() for p in r.stopped)
-        self.assertIn("d.y: t = ", text)                                         # the cell, by name
-        self.assertIn("model/mechanisms/m.yaml:7 fluxes[1]（signed_rate", text)  # and the flux pushing it
+        # batch 23n: the stop names the flux whose ln reads outside its domain on the solver's trial direction,
+        # the cell it reads, and what pushes that cell there
+        self.assertIn("model/mechanisms/m.yaml:7: fluxes[1]: t = ", text)
+        self.assertRegex(text, r"ln 要求 x \+ offset > 0，读到 -[0-9.e-]+（来自 d.s）")
+        self.assertIn("往那边推它的通路：model/mechanisms/m.yaml:6 fluxes[0]（signed_rate，-1/h）", text)
         self.assertAlmostEqual(r.t_end, 1.0, places=6)                           # where ln(d.s) runs out
         self.assertEqual(r.t.tolist(), [0.5])                                    # outputs before the stop are kept
 
@@ -165,6 +168,35 @@ class Stops(unittest.TestCase):
         r = integrate.run(c, y, present, 0.0, 5.0)
         self.assertTrue(any("方向反转了" in p.message for p in r.stopped), [p.text() for p in r.stopped])
         self.assertEqual(r.stats["rejected"], 1)
+
+    def test_step_too_small_names_the_flux_its_trial_point_reads_outside_a_domain(self):
+        # batch 23n: a log cell's stored value read by hill; it falls to 0, the solver's trial points go below 0,
+        # the hill turns nan there and scipy shrinks the step to nothing -- the stop names the flux and the cell.
+        c = compiled(Model().cell("d.l", scale="log", category="load", mean=0.5).cell("d.y", mean=0.0).mech("""\
+  - {target: d.l, role: clearance, weight: 1.0}
+  - {target: d.y, role: target_equilibrium, base: 1.0, tau_h: 2.0,
+     gates: [{var: d.l, transform: hill, K: 1.0, n: 2.0}]}
+""", ["d.l", "d.y"]))
+        y, present = start(c, {"d.l": 0.5, "d.y": 0.0})
+        for how in (dict(solver="lu", jacobian="difference"), dict(solver="gmres", jacobian="analytic")):
+            r = integrate.run(c, y, present, 0.0, 2.0, **how)
+            self.assertAlmostEqual(r.t_end, 0.5, places=9)
+            text = [p.text() for p in r.stopped]
+            self.assertIn("步长缩到不能再缩", text[0])
+            self.assertIn("沿解法的试探方向", text[0])
+            self.assertTrue(text[1].startswith("model/mechanisms/m.yaml:7: fluxes[1]: t = "), text)
+            self.assertRegex(text[1], r"hill 要求输入 x ≥ 0，读到 -[0-9.e-]+（来自 d.l）$")
+            cell = [t for t in text if t.startswith("model/patient_schema/cells.yaml:3: d.l: ")]
+            self.assertEqual(len(cell), 1, text)
+            self.assertIn("往那边推它的通路：model/mechanisms/m.yaml:6 fluxes[0]（clearance，-1/h）", cell[0])
+
+    def test_step_too_small_keeps_the_solver_sentence_when_nothing_is_found(self):
+        c = compiled(Model().cell("d.x", mean=1.0).mech(
+            "  - {target: d.x, role: clearance, source: d.x, kernel: linear, weight: 1.0}\n", ["d.x"]))
+        y, present = start(c, {"d.x": 1.0})
+        run = integrate.Run(c, integrate.RTOL, integrate.ATOL)
+        out = run.explain(0.0, y, 1e-12, "the solver's words")
+        self.assertEqual(out[0].message, "t = 0 h: 步长缩到不能再缩，解法走不下去：the solver's words")
 
     def test_decay_to_zero_is_not_a_violation(self):
         c = compiled(Model().cell("d.x", mean=50.0).cell("d.y", mean=0.0).mech("""\

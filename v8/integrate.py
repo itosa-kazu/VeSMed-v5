@@ -9,6 +9,14 @@
   model); ``run`` itself keeps LU + difference as its own default.
 - Breakpoints: at every ``Change`` the solver is restarted (new input values,
   seeded cells); no step crosses a change.
+- When the solver's step shrinks to nothing (scipy: "Required step size is
+  less than spacing between numbers"), the right-hand side is evaluated again,
+  flux by flux, at the solver's own trial point (the last one, since the last
+  accepted step, whose state is finite and whose rates are not) or, if there was
+  none, along the rate direction from the last accepted state; the fluxes that
+  read outside a curve's domain or turn non-finite there are named
+  (``guard.trial_reads``).  Only when none is found does the stop keep scipy's
+  sentence and the fastest cells.
 - After every step the solver accepts, a cell outside its physical range by
   no more than its absolute tolerance is put back on the bound and counted
   (``rounding``; the same at every breakpoint); then the state is checked
@@ -125,6 +133,8 @@ class Run:
         self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
         self.atol_cell = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,)).astype(float)
         self.snapped: dict = {}
+        self.trial: tuple[float, np.ndarray] | None = None   # last trial point with finite state, non-finite rates
+        self.fail_h: float | None = None                     # the step tried first since the last accepted one
         self.rhs = Rhs(c)
         if jacobian == "analytic":   # closed-form Jacobian (jacobian.py)
             self.jac = AnalyticJacobian(c, self.rhs)
@@ -144,7 +154,14 @@ class Run:
     def solver_at(self, t: float, y: np.ndarray, t_bound: float, first_step: float | None):
         self.stats["solver_starts"] += 1
         kw = dict(rtol=self.rtol, atol=self.atol, jac=self.jac, first_step=first_step)
-        return Solver(self.rhs, t, y, t_bound, stats=self.stats, krylov=self.solver == "gmres", **kw)
+        return Solver(self.watch, t, y, t_bound, stats=self.stats, krylov=self.solver == "gmres", **kw)
+
+    def watch(self, t: float, y: np.ndarray) -> np.ndarray:
+        """The right-hand side as the solver calls it; remembers the last trial point that read outside a domain."""
+        dy = self.rhs(t, y)
+        if not np.all(np.isfinite(dy)) and np.all(np.isfinite(y)):
+            self.trial = (float(t), np.array(y, dtype=float))
+        return dy
 
     def keep(self, s) -> None:
         self.stats["stale_jacobian"] = self.jac.stale
@@ -186,6 +203,8 @@ class Run:
                     self.keep(s)
                     return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
             self.keep(s)
+            if self.fail_h is None:
+                self.fail_h = h_try
             if h_try > 2 * min_step(t_prev):
                 s = self.solver_at(t_prev, y_prev, t_b, h_try / 2)
                 continue
@@ -235,8 +254,46 @@ class Run:
             out.append(Problem(place.file, place.line, self.c.cells[i], f"约在 t = {t_x:.10g} h 越过 {bound:g}"))
         return out
 
+    def trial_points(self, t: float, y: np.ndarray, h: float) -> list[tuple[float, np.ndarray]]:
+        """The solver's own last bad trial point; failing that, y + h_k f(y) for the steps it tried, smallest last."""
+        if self.trial is not None:
+            return [self.trial]
+        dy = self.rhs.evaluate(t, y).dy
+        h_k, out = max(self.fail_h or h, h), []
+        while h_k >= h and len(out) < 2000:
+            out.append((t + h_k, y + h_k * dy))
+            h_k /= 2
+        return out
+
+    def named_stop(self, t: float, y: np.ndarray, h: float, message: str) -> list[Problem]:
+        """By name: the fluxes reading outside a domain (or turning non-finite) on the solver's trial direction."""
+        found, where = [], None
+        for t_k, y_k in self.trial_points(t, y, h):
+            ev_k = self.rhs.evaluate(t_k, y_k)
+            got = guard.trial_reads(self.c, ev_k, self.rhs.present)
+            if got:
+                found, where = got, (t_k, y_k, ev_k)
+        if not found:
+            return []
+        t_k, y_k, ev_k = where
+        out = [Problem("(积分)", None, "", f"t = {t:.10g} h: 步长缩到不能再缩，解法走不下去（解法的原话：{message}）。"
+                                           f"在最后一个接受的状态上沿解法的试探方向（试探点 t = {t_k:.10g} h）"
+                                           f"按通路逐条再算右端，下面这些通路读到定义域外或成了非有限数：")]
+        out += found
+        ev = self.rhs.evaluate(t, y)
+        active = np.bincount(self.c.k_flux, self.rhs.present[self.c.k_cell], minlength=len(self.c.x_role)) > 0
+        for i in guard.domain_cells(self.c, ev_k, active):
+            sign = int(np.sign(y_k[i] - y[i]))
+            out.append(guard.cell_problem(self.c, ev, i, f"上面读的这一格在最后一个接受的状态上 = {guard.fmt(y[i])}，"
+                                                         f"试探点上 = {guard.fmt(y_k[i])}", sign))
+        return out
+
     def explain(self, t: float, y: np.ndarray, h: float, message: str) -> list[Problem]:
-        """Why the solver cannot go on: its words, the state now, and the state one Euler step ahead."""
+        """Why the solver cannot go on: by name when a flux on its trial direction reads outside a domain;
+        otherwise its words, the state now, and the state one Euler step ahead."""
+        named = self.named_stop(t, y, h, message)
+        if named:
+            return named
         ev = self.rhs.evaluate(t, y)
         ahead = y + h * ev.dy
         out = [Problem("(积分)", None, "", f"t = {t:.10g} h: 步长缩到不能再缩，解法走不下去：{message}")]
@@ -254,6 +311,7 @@ class Run:
     def accept(self, s, t_prev: float, y_prev: np.ndarray, t_b: float, outs: list[float]):
         """Record outputs of an accepted step; cut it at an extinction or an activation (a new solver starts there)."""
         self.stats["steps"] += 1
+        self.trial, self.fail_h = None, None
         sol = s.dense_output()
         cuts = [cut for cut in (self.extinction(sol, t_prev, s.t, y_prev, s.y), self.activation(sol, t_prev, s.t, s.y))
                 if cut is not None]
