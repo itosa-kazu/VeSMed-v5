@@ -58,7 +58,7 @@ import scipy.sparse as sp
 from scipy.optimize import brentq
 from scipy.sparse.linalg import splu
 
-from . import absent, guard
+from . import absent, guard, native
 from .background import Jump, apply_jump, delta
 from .background_schema import Action
 from .flux_compile import Compiled
@@ -237,6 +237,25 @@ def lu_plan(W: sp.csc_matrix) -> LuPlan:
     return plan
 
 
+_LA = None
+
+
+def _la():
+    """native_lu (numba), imported on first use with the switch on."""
+    global _LA
+    if _LA is None:
+        from . import native_lu
+        _LA = native_lu
+    return _LA
+
+
+def times(J: sp.csc_matrix, X: np.ndarray) -> np.ndarray:
+    """J @ X (X dense, n x m): with the switch on in machine code, in scipy's order (csc_matvecs), same bits."""
+    if not native.ON:
+        return J @ X
+    return _la().csc_mv(J.shape[0], J.indptr, J.indices, J.data, np.ascontiguousarray(X, dtype=np.float64))
+
+
 class Linear:
     """One W per step, solved for any number of right-hand sides: sparse LU (scipy's, or the same factorization in
     machine code, "lu_native") or batched Jacobi-GMRES."""
@@ -349,7 +368,7 @@ class Walk:
 
     def f(self, t: float, y: np.ndarray) -> np.ndarray:
         self.stats["nfev"] += 1
-        return self.rhs.evaluate(t, y).dy
+        return self.rhs.view(t, y).dy.copy()
 
     def J(self, t: float, y: np.ndarray) -> sp.csc_matrix:
         self.stats["njev"] += 1
@@ -361,7 +380,7 @@ class Walk:
         self.rhs.inputs = Inputs(keep.value + dvalue, keep.slope, keep.since)
         try:
             self.stats["nfev"] += 1
-            return self.rhs.evaluate(t, y)
+            return self.rhs.view(t, y)
         finally:
             self.rhs.inputs = keep
 
@@ -379,7 +398,11 @@ class Walk:
         out = np.zeros((self.c.n, self.m))
         if self.owner:
             owned = sorted(self.owner)
-            out += np.asarray(self.jac.inputs(t, y)[:, owned] @ self.input_dirs(t)[owned])
+            if native.ON:           # the same product in machine code (scipy's column selection, then csc_matvecs)
+                ip, ix, dv = self.jac.inputs_csc(t, y)
+                out += _la().csc_mv_cols(self.c.n, ip, ix, dv, np.array(owned, dtype=np.int64), self.input_dirs(t))
+            else:
+                out += np.asarray(self.jac.inputs(t, y)[:, owned] @ self.input_dirs(t)[owned])
         if self.dfdp is not None:
             out += np.asarray(self.dfdp(t, y, self.present.copy()), dtype=float).reshape(self.c.n, self.m)
         out[~self.present] = 0.0
@@ -390,7 +413,11 @@ class Walk:
         slope = self.rhs.inputs.slope
         if not np.any(slope):
             return np.zeros_like(y)
-        out = np.asarray(self.jac.inputs(t, y) @ slope).ravel()
+        if native.ON:               # the same product in machine code (csc_matvec)
+            ip, ix, dv = self.jac.inputs_csc(t, y)
+            out = _la().csc_mv1(self.c.n, ip, ix, dv, np.ascontiguousarray(slope, dtype=np.float64))
+        else:
+            out = np.asarray(self.jac.inputs(t, y) @ slope).ravel()
         out[~self.present] = 0.0
         return out
 
@@ -428,9 +455,9 @@ class Walk:
     def sens(self, st: Step, y: np.ndarray, S: np.ndarray, J) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The m columns over the accepted step, with the step's W: (S+, K1, K2)."""
         t, h = st.t, st.h
-        K1 = self.linear.solve(J @ S + self.Fp(t, y))
+        K1 = self.linear.solve(times(J, S) + self.Fp(t, y))
         S_mid = S + 0.5 * h * K1
-        G1 = self.J(t + 0.5 * h, st.y_mid) @ S_mid + self.Fp(t + 0.5 * h, st.y_mid)
+        G1 = times(self.J(t + 0.5 * h, st.y_mid), S_mid) + self.Fp(t + 0.5 * h, st.y_mid)
         K2 = self.linear.solve(G1 - K1) + K1
         return S + h * K2, K1, K2
 
@@ -494,7 +521,7 @@ class Walk:
         self.switches.append((t, self.c.cells[i], what))
 
     def inflow(self, t: float, y: np.ndarray, i: int, dvalue: np.ndarray | None = None) -> float:
-        ev = self.rhs.evaluate(t, y) if dvalue is None else self.shifted(t, y, dvalue)
+        ev = self.rhs.view(t, y) if dvalue is None else self.shifted(t, y, dvalue)
         return self.feeds.inflow(ev.flux, self.present).get(i, 0.0)
 
     def activation_dtau(self, t: float, y: np.ndarray, S: np.ndarray, i: int) -> np.ndarray:
@@ -528,7 +555,7 @@ class Walk:
             t_c = absent.crossing_time(sol, i, self.c.extinction[i], t_a, t_b, y_a[i])
             if self.f(t_c, sol(t_c) if t_c < t_b else y_b)[i] < 0:
                 found.append((t_c, i, "absent"))
-        for i in self.feeds.fed(self.rhs.evaluate(t_b, y_b).flux, self.present):
+        for i in self.feeds.fed(self.rhs.view(t_b, y_b).flux, self.present):
             def g(tt: float, i: int = i) -> float:
                 return self.inflow(tt, sol(tt), i)
             found.append((t_a if g(t_a) > 0 else brentq(g, t_a, t_b), i, "activated"))
@@ -601,7 +628,7 @@ class Walk:
             if big:
                 if self.real_crossing(t_new, y_new, big):
                     return t_new, y_new, S, self.crossed(sol, t, t_new, y, big) + \
-                        guard.check(self.c, self.rhs.evaluate(t_new, y_new), y_new, self.present)
+                        guard.check(self.c, self.rhs.view(t_new, y_new), y_new, self.present)
                 self.stats["rejected"] += 1
                 self.h = h / 2
                 if self.h < min_step(t):
@@ -609,7 +636,7 @@ class Walk:
                 continue
             for i, amount in small:
                 y_new[i] = 0.0 if self.c.domain[i] >= 1 and y_new[i] < 0 else 1.0
-            found = guard.check(self.c, self.rhs.evaluate(t_new, y_new), y_new, self.present)
+            found = guard.check(self.c, self.rhs.view(t_new, y_new), y_new, self.present)
             if found:
                 self.stats["rejected"] += 1
                 self.h = h / 2

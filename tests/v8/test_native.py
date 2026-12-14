@@ -184,6 +184,38 @@ class AgainstPython(unittest.TestCase):
         np.testing.assert_allclose(out[True].y_end, out[False].y_end, rtol=1e-9, atol=1e-12)
 
 
+@unittest.skipUnless(HAS_NUMBA, "numba not installed")
+class SparseProducts(unittest.TestCase):
+    def test_the_walks_products_give_scipys_bits(self):
+        """integrate_sens.times and native_lu.csc_mv_cols / csc_mv1 against scipy's J @ S, J[:, cols] @ X[cols] and
+        J @ x, byte for byte, with repeated rows, explicit zeros, nan and inf.  Arbitrary numbers, no medical content."""
+        import scipy.sparse as sp
+        from v8 import integrate_sens as isens, native_lu
+        keep = native.ON
+        native.ON = True
+        try:
+            rng = np.random.default_rng(5)
+            for trial in range(60):
+                n, k, m = int(rng.integers(1, 30)), int(rng.integers(1, 12)), int(rng.integers(1, 5))
+                J = sp.random(n, k, density=float(rng.uniform(0.05, 0.6)), random_state=rng, format="csc")
+                J.data[rng.random(len(J.data)) < 0.1] = 0.0
+                J.data[rng.random(len(J.data)) < 0.03] = rng.choice([np.nan, np.inf, -np.inf])
+                X = rng.normal(size=(k, m))
+                X[rng.random((k, m)) < 0.1] = -0.0
+                cols = np.flatnonzero(rng.random(k) < 0.5).astype(np.int64)
+                with np.errstate(all="ignore"):
+                    if n == k:
+                        self.assertEqual(isens.times(J, X).tobytes(), (J @ X).tobytes())
+                    self.assertEqual(native_lu.csc_mv(n, J.indptr, J.indices, J.data, X).tobytes(), (J @ X).tobytes())
+                    got = native_lu.csc_mv_cols(n, J.indptr, J.indices, J.data, cols, X)
+                    self.assertEqual(got.tobytes(), np.asarray(J[:, cols.tolist()] @ X[cols]).tobytes())
+                    x = np.ascontiguousarray(X[:, 0])
+                    self.assertEqual(native_lu.csc_mv1(n, J.indptr, J.indices, J.data, x).tobytes(),
+                                     np.asarray(J @ x).ravel().tobytes())
+        finally:
+            native.ON = keep
+
+
 def _python(jac):
     """A view of ``jac`` whose entries are computed in Python (its rhs, too)."""
     clone = AnalyticJacobian.__new__(AnalyticJacobian)

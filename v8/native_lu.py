@@ -1,4 +1,5 @@
-"""Machine code (numba) for the sparse LU of every step's W (``integrate_sens.Linear`` kind "lu_native").
+"""Machine code (numba) for the sparse LU of every step's W (``integrate_sens.Linear`` kind "lu_native"), and the
+walk's sparse-times-dense products (at the end).
 
 The same factorization scipy's ``splu`` makes with ``integrate_sens.LU_OPTIONS`` (diagonal pivots, the symmetric
 MMD order on W + W^T): its order is read from SuperLU itself once per pattern (``order``), the fill of L and U is
@@ -141,3 +142,45 @@ def solve(B, q, l_ptr, l_row, l_val, u_ptr, u_row, u_val, u_diag, w_ptr, w_row, 
             if ratio > worst:
                 worst = ratio
     return X, nbad, worst
+
+
+# ------------------------------------------------- sparse times dense (csc) ---
+# scipy's csc_matvec / csc_matvecs written out: columns in order, each column's entries in stored order, y += a x.
+
+@njit(**OPT)
+def csc_mv(n_row, indptr, indices, data, X):
+    """csc (n_row x len(indptr) - 1) @ X (columns x m), as scipy's csc_matvecs."""
+    m = X.shape[1]
+    Y = np.zeros((n_row, m))
+    for j in range(len(indptr) - 1):
+        for p in range(indptr[j], indptr[j + 1]):
+            i = indices[p]
+            a = data[p]
+            for k in range(m):
+                Y[i, k] += a * X[j, k]
+    return Y
+
+
+@njit(**OPT)
+def csc_mv_cols(n_row, indptr, indices, data, cols, X):
+    """(csc[:, cols]) @ X[cols], as scipy's column selection then csc_matvecs: the columns in the order given."""
+    m = X.shape[1]
+    Y = np.zeros((n_row, m))
+    for c in range(len(cols)):
+        j = cols[c]
+        for p in range(indptr[j], indptr[j + 1]):
+            i = indices[p]
+            a = data[p]
+            for k in range(m):
+                Y[i, k] += a * X[j, k]
+    return Y
+
+
+@njit(**OPT)
+def csc_mv1(n_row, indptr, indices, data, x):
+    """csc @ x (one vector), as scipy's csc_matvec."""
+    y = np.zeros(n_row)
+    for j in range(len(indptr) - 1):
+        for p in range(indptr[j], indptr[j + 1]):
+            y[indices[p]] += data[p] * x[j]
+    return y

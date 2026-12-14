@@ -109,6 +109,13 @@ class Rhs:
         """``compute`` at (t, y) with the current inputs and present cells; the same point asked again (the step's
         end is read by the step, the guard, the event search and the next Jacobian) is given from ``memo``: a copy
         of the arrays, bit for bit what ``compute`` gives."""
+        ev = self.view(t, y)
+        return replace(ev, **{f.name: getattr(ev, f.name).copy() for f in fields(ev)
+                              if isinstance(getattr(ev, f.name), np.ndarray)})
+
+    def view(self, t: float, y: np.ndarray) -> Eval:
+        """``evaluate`` without the copies: the memo's own Eval, for callers that only read it (the walk's rates,
+        the guard, the feeds); nothing may write into it."""
         key = self.state_key(t, y)
         ev = self.memo.get(key)
         if ev is None:
@@ -116,8 +123,7 @@ class Rhs:
             if len(self.memo) >= MEMO:
                 self.memo.pop(next(iter(self.memo)))
             self.memo[key] = ev
-        return replace(ev, **{f.name: getattr(ev, f.name).copy() for f in fields(ev)
-                              if isinstance(getattr(ev, f.name), np.ndarray)})
+        return ev
 
     def compute(self, t: float, y: np.ndarray) -> Eval:
         c = self.c
