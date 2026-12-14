@@ -441,6 +441,9 @@ class Reader:
                         "写了 kernel 却没有 source / sources（约定 2.1 第 1 条：省略 source 时 kernel(input) = 1.0）")
         weight = self.number(m, "weight", where, None)
         stoich = self.number(m, "stoichiometry", where, 1.0) if role == "transfer" else 1.0
+        if stoich is not None and not stoich > 0:
+            self.report(m.key_lines["stoichiometry"], where_join(where, "stoichiometry"),
+                        f"transfer 的 stoichiometry 要 > 0，读到的是 {stoich!r}（约定 1.3、2.1 第 5 条）")
         gates = self.gates(m, where)
         if role in ("production", "clearance") and weight is not None and weight < 0:
             self.report(m.key_lines["weight"], where_join(where, "weight"),

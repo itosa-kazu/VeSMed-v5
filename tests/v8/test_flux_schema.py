@@ -208,6 +208,10 @@ class Problems(unittest.TestCase):
                  want="production 的 weight 为负")
         self.one("  - {role: transfer, from: d.x, to: d.f, kernel: linear, weight: 1.0}\n", written=("d.x", "d.f"),
                  want="transfer 往 d.f（fraction）加，在 d.f = 1 时不为 0")
+        for st in ("0.0", "-1.0"):   # 约定 1.3、2.1 第 5 条 (t6): stoichiometry > 0, <= 0 报错
+            self.one(f"  - {{role: transfer, from: d.x, to: d.y, kernel: linear, weight: 1.0, stoichiometry: {st}}}\n",
+                     written=("d.x", "d.y"),
+                     want=f"fluxes[0].stoichiometry: transfer 的 stoichiometry 要 > 0，读到的是 {float(st)!r}（约定 1.3、2.1 第 5 条）")
         _, found = check("""\
   - {target: d.f, role: production, weight: 1.0, gates: [{var: d.f, transform: one_minus}]}
   - {target: d.f, role: clearance, weight: 1.0, gates: [{var: d.f, transform: hill, K: 0.5, n: 1.0}]}
