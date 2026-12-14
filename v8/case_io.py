@@ -19,8 +19,9 @@ Reading (written here, applied literally, nothing else):
   the same clock time on day d).  Exactly one of the two.
 - SPAN and segments: a WHEN field (``background.WHEN``) in its own unit (``case_names.WHEN_UNIT``: years or
   hours), the length taken at ``case_names.TIME_UNITS`` (约定 0.4: 1 year = 8766 h).  Segments and a
-  time_course's ``pack_years`` (``background.CARRIED``, t6 6.4 第 2 条) are passed as written
-  (``background.check_reported`` checks them; pack_years is carried, not read by the walk: ``background.not_used``).
+  time_course's ``pack_years`` (``background.CARRIED``, t6c 6.4 第 2 条) are passed as written
+  (``background.check_reported`` checks them; ``background.one_item`` folds pack_years alone into the intensity;
+  beside segments it is kept, not read: ``background.not_used``).
 - finding value by the observation's kind (§9): continuous a number, or "<x" / ">x" / "<" / ">" (§9 rule 2);
   binary true / false (false = the original says it is not there: a negative finding); ordinal one of the
   level names.  ``unit``: continuous only, the file's main unit, one of its ``alt_units``, or null when the

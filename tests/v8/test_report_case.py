@@ -41,8 +41,13 @@ class Text(unittest.TestCase):
         ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "source": "20 pack-years"}])
         t = report_case.text(ci, N)
         self.assertIn("[bg.smoke]：有，pack_years = 20  ← 「20 pack-years」", t)
+        self.assertIn("3. 收下了、前推没读的数 0 条", t)                 # alone it is read (t6c 6.4 第 2 条)
+        seg = [{"start_age_years": 24, "end_age_years": None, "intensity": 0.5}]
+        t = report_case.text(case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "segments": seg,
+                                       "source": "s"}]), N)
         self.assertIn("3. 收下了、前推没读的数 1 条", t)
-        self.assertIn("    - bg.smoke.pack_years = 20：收下、原样带着，没用上", t)
+        self.assertIn("    - bg.smoke.pack_years = 20：给了 segments，以 segments 为准；pack_years 只作元信息、不重复叠加"
+                      "（约定 t6c 6.4 第 2 条）；segments 积分 = 20", t)
 
 
 if __name__ == "__main__":

@@ -85,20 +85,28 @@ class Timetable(unittest.TestCase):
             self.assertIn("bg.preg: duration_h = -2.0：时长 / 距今不能为负", text)
             self.assertIn("bg.allergen: hours_before_presentation = -1.0：时长 / 距今不能为负", text)
 
-    def test_pack_years_is_taken_carried_and_named_as_not_used(self):
-        # 约定 t6 6.4 第 2 条: 病例只给 pack_years 或二元 true 时，由上述 prior 补全缺失的起止年龄/强度
-        # (how pack_years turns into the input's numbers is not written: taken, kept as given, said not used)
+    def test_pack_years_folded_into_the_intensity(self):
+        """t6c 6.4 第 2 条: segments first (pack_years beside them only kept); pack_years alone: 0 = present false,
+        > 0 = the prior's span D, intensity = pack_years / D; present: true alone: all from the prior."""
         given = {"bg.smoke": {"present": True, "pack_years": 20.0}}
         items, sch, found = person(given, seed=7, who=3)
         self.assertEqual(found, [])
-        plain = person({"bg.smoke": {"present": True}}, seed=7, who=3)
-        self.assertEqual(items["bg.smoke"].segments, plain[0]["bg.smoke"].segments)   # the prior fills, pack_years moves nothing
-        self.assertEqual(sch.windows, plain[1].windows)
-        self.assertEqual(items["bg.smoke"].carried, (("pack_years", 20.0),))
-        self.assertEqual(plain[0]["bg.smoke"].carried, ())
-        self.assertEqual(B.not_used(BG, given),
-                         ["bg.smoke.pack_years = 20.0：收下、原样带着，没用上（约定 6.4 第 2 条只写「病例只给 pack_years 或二元 "
-                          "true 时，由上述 prior 补全缺失的起止年龄/强度」，没写 pack_years 怎么折成背景输入的量）"])
+        plain = person({"bg.smoke": {"present": True}}, seed=7, who=3)[0]["bg.smoke"]
+        (start, end, intensity), = items["bg.smoke"].segments
+        (p_start, p_end, _), = plain.segments
+        self.assertEqual((start, end), (p_start, p_end))                  # the span is the prior's
+        self.assertAlmostEqual(intensity * ((AGE if end is None else end) - start), 20.0)
+        self.assertEqual((items["bg.smoke"].carried, items["bg.smoke"].notes), ((("pack_years", 20.0),), ()))
+        self.assertEqual(B.not_used(BG, given), [])                       # alone it is read
+        self.assertFalse(person({"bg.smoke": {"present": True, "pack_years": 0}})[0]["bg.smoke"].present)
+        both = {"bg.smoke": {"present": True, "pack_years": 99.0,
+                             "segments": [{"start_age_years": 20.0, "end_age_years": 40.0, "intensity": 1.0},
+                                          {"start_age_years": 50.0, "end_age_years": None, "intensity": 0.5}]}}
+        self.assertEqual(person(both)[0]["bg.smoke"].segments, ((20.0, 40.0, 1.0), (50.0, None, 0.5)))
+        self.assertEqual(B.not_used(BG, both, 64.0), [
+            "bg.smoke.pack_years = 99.0：给了 segments，以 segments 为准；pack_years 只作元信息、不重复叠加（约定 t6c 6.4 第 2 条）"
+            "；segments 积分 = 27"])
+        self.assertIn("算不出", B.not_used(BG, both)[0])
         self.assertEqual(B.not_used(BG, REPORTED), [])
         text = "\n".join(p.text() for p in person({"bg.smoke": {"present": True, "pack_years": "x"},
                                                    "bg.ckd": {"present": True, "pack_years": 3.0}})[2])
@@ -106,6 +114,19 @@ class Timetable(unittest.TestCase):
         self.assertIn("bg.ckd.pack_years: chronic_condition 的背景没有这一项", text)
         text = "\n".join(p.text() for p in person({"bg.smoke": {"present": False, "pack_years": 3.0}})[2])
         self.assertIn("bg.smoke: 写了没有（present: false），又给了它的数", text)
+        text = "\n".join(p.text() for p in person({"bg.smoke": {"present": True, "pack_years": -1.0}})[2])
+        self.assertIn("bg.smoke.pack_years: 给的是 -1.0：约定 t6c 6.4 第 2 条只写了 pack_years == 0 和 > 0 两种", text)
+
+    def test_pack_years_span_not_above_zero_takes_the_quarter_year(self):
+        """t6c 6.4 第 2 条: a drawn D <= 0 is not let fold pack_years > 0 to nothing (0.25 years ending where it ends)."""
+        inp = BG.inputs["bg.smoke"]
+        z = {k: 0.0 for k, _ in inp.dists}
+        z["start_age_years"] = 50.0                                       # a start far beyond the presentation age
+        item, found = B.one_item(inp, {"present": True, "pack_years": 10.0}, lambda n: 0.0, 0.5, 1.0, z, 64.0, 0)
+        (start, end, intensity), = item.segments
+        self.assertEqual((found, end, start), ([], None, 64.0 - B.PACK_YEARS_MIN_SPAN_YEARS))
+        self.assertAlmostEqual(intensity, 10.0 / 0.25)
+        self.assertIn("跨度", item.notes[0])
 
 
 class BelowReferenceAge(unittest.TestCase):

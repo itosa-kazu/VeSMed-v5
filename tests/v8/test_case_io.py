@@ -178,12 +178,16 @@ class Background(unittest.TestCase):
         ci = case(bg=[{"name": "bg.smoke", "present": True, "segments": seg, "source": "s"}])
         self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "segments": seg}})
 
-    def test_pack_years_passed_as_written_and_named_as_not_used(self):
+    def test_pack_years_passed_as_written(self):
+        """t6c 6.4 第 2 条: alone it is read (folded into the intensity); beside segments it is named as not read."""
         ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "source": "20 pack-years"}])
         self.assertEqual(why(ci), [])
         self.assertEqual(ci.reported(), {"bg.smoke": {"present": True, "pack_years": 20}})
-        self.assertEqual(len(background.not_used(N.model.background, ci.reported())), 1)
-        self.assertIn("bg.smoke.pack_years = 20", background.not_used(N.model.background, ci.reported())[0])
+        self.assertEqual(background.not_used(N.model.background, ci.reported()), [])
+        seg = [{"start_age_years": 20, "end_age_years": None, "intensity": 1}]
+        ci = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": 20, "segments": seg, "source": "s"}])
+        self.assertIn("bg.smoke.pack_years = 20：给了 segments，以 segments 为准",
+                      background.not_used(N.model.background, ci.reported(), ci.age_years)[0])
         bad = case(bg=[{"name": "bg.smoke", "present": True, "pack_years": "x", "source": "s"},
                        {"name": "bg.ckd", "present": True, "pack_years": 20, "source": "s"}])
         self.assertEqual(bad.background, [])

@@ -95,7 +95,7 @@ def lines(ci: CaseInput, names: Names) -> list[str]:
     out.append(f"  2. 对不上名字的原文 {len(ci.unmatched)} 条（抽取照列，没硬凑到相近的名字上）")
     for u in ci.unmatched:
         out.append(f"    - {u.get('what') or '?'}：{_quote(u.get('text'))}" + (f"（{u['reason']}）" if u.get("reason") else ""))
-    carried = not_used(names.model.background, ci.reported())
+    carried = not_used(names.model.background, ci.reported(), ci.age_years)
     out.append(f"  3. 收下了、前推没读的数 {len(carried)} 条")
     out += [f"    - {line}" for line in carried]
     if ci.notes:
