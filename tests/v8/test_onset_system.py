@@ -161,8 +161,8 @@ class LagPrior(unittest.TestCase):
         self.assertEqual(G.lag_prior(d, 0.0)[0], -math.inf)
 
     def test_switch_adds_exactly_the_lag_density(self):
-        off = hypothesis([("toy_a", "")])
-        on = hypothesis([("toy_a", "")], lag=True, presented_at=0.0)
+        off = hypothesis([("toy_a", "")], lag=False)
+        on = hypothesis([("toy_a", "")], presented_at=0.0)        # on by default (7.1)
         ev = np.array([-6.0, 0.2])
         a, b = off.log_prior(ev), on.log_prior(ev)
         lv, lg, li = G.lag_prior(DM.diseases["toy_a"], 6.0)

@@ -82,7 +82,9 @@ class Glue(unittest.TestCase):
         self.assertEqual(found, [])
         hz = D.Hazard(d, c.cells)
         tr = D.Trajectory(np.array([-10.0, 20.0]), np.array([y0, y0]), np.array([present, present]), [{}, {}])
-        hyp = G.Onsets(DM, c, [("toy_a", "")], [G.onset_time_prior(hz, tr, t_from=-10.0)])
+        # the findings -> evidence path only: the onset falls after the walk's start at 0 h and no presentation time is
+        # given, so the onset_lag_h factor (on by default, 7.1; its own tests in test_onset_system) is left out here
+        hyp = G.Onsets(DM, c, [("toy_a", "")], [G.onset_time_prior(hz, tr, t_from=-10.0)], lag=False)
         self.assertEqual(hyp.problems, [])
         truth = np.array([1.0, 0.3])
         readings = [(OB["n_lin"], 2.0), (OB["t_log"], 3.0), (OB["bin"], 3.0), (OB["ord"], 4.0), (OB["n_load"], 0.5)]

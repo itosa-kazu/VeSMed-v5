@@ -15,10 +15,12 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
   instances with fluxes active once it has acted (instances at one time act by name), and ``integrate_sens`` swaps
   to it there.  A disease with neural blocks is refused by name (b6 第 8 条: not compiled yet).
   The prior per onset: ln p(t | person) from ``disease.onset_log_density`` (its own derivative; the second by a
-  central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form); with ``lag=True``
-  also ln p(Δt = presented_at - t) of the disease's onset_lag_h (7.1, lognormal, closed form).  ``lag`` is off by
-  default: 7.1 gives the lag distribution, but DESIGN §6's log p(t, ξ | person) is the rate's first-arrival density
-  and does not say to multiply it in (open question to the foreman / Gemini).
+  central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form), plus
+  ln p_lag(Δt = presented_at - t) of the disease's onset_lag_h (lognormal, closed form): 写法约定 t5e 7.1 puts the
+  lag into the onset time's prior ("起病与就诊呈现的联合先验密度为瞬时发生率 λ_h(P_pre(t_onset)) 与滞后先验密度
+  p_lag(t0 - t_onset) 之积", Gemini 12-14 16:27), so ``lag`` is on by default (``lag=False`` leaves it out, for
+  tests).  The rate's term is ``disease.onset_log_density`` as it was: ln λ_h(t) - ∫_{t_from}^{t} λ_h, i.e. the rate
+  times the probability of no onset before t (the convention's text names the rate alone; asked, not changed).
 - Background and treatment: ``laplace.walk(c, ..., inputs0=treatment.after_presentation(c_all, sch, plan, t0),
   changes=plan.changes(c_all, t0, t_end))`` with ``c = hypothesis.c`` (the system before any onset) and
   ``c_all = hypothesis.system_all()`` (every instance's fluxes in): inputs only a disease's fluxes read are held until
@@ -141,13 +143,13 @@ def lag_prior(d: D.Disease, dt: float) -> tuple[float, float, float]:
 class Onsets:
     """``laplace.Hypothesis``: onsets of listed disease instances, each with its own time prior.
 
-    ``c`` is the system before any onset (``disease.compiled_for(dm, ())``).  ``lag``: also multiply in the
-    onset_lag_h density of Δt = ``presented_at`` - t (case clock: presentation = 0 h); off by default (see the module
-    text)."""
+    ``c`` is the system before any onset (``disease.compiled_for(dm, ())``).  ``lag`` (on by default, 7.1): also
+    multiply in the onset_lag_h density of Δt = ``presented_at`` - t (case clock: presentation = 0 h); an onset at or
+    after presentation has prior -inf (see the module text)."""
 
     def __init__(self, dm: D.DiseaseModel, c, instances: Sequence[tuple[str, str]],
                  time_priors: Sequence[Callable[[float], tuple[float, float, float]]],
-                 lag: bool = False, presented_at: float = 0.0):
+                 lag: bool = True, presented_at: float = 0.0):
         self.dm, self.c = dm, c
         self.instances = tuple(instances)
         self.names = tuple(label or did for did, label in self.instances)

@@ -484,8 +484,10 @@ class WalkProblem:
         return Candidate(key, hyp, starts, min(mass, 0.0), any(d in self.catchall for d in key), list(problems))
 
 
-def onsets_for(dm, c, time_prior_for: Callable[[str], Callable]) -> Callable[[Key], tuple[laplace.Hypothesis, list[str]]]:
-    """key -> laplace_glue.Onsets: a disease that appears more than once gets labels ``<id>#1``, ``<id>#2`` (b6 #12)."""
+def onsets_for(dm, c, time_prior_for: Callable[[str], Callable], presented_at: float = 0.0
+               ) -> Callable[[Key], tuple[laplace.Hypothesis, list[str]]]:
+    """key -> laplace_glue.Onsets: a disease that appears more than once gets labels ``<id>#1``, ``<id>#2`` (b6 #12);
+    the onset_lag_h prior on (7.1), Δt = ``presented_at`` - t on the case clock."""
     from . import laplace_glue
 
     def build(key: Key):
@@ -494,15 +496,15 @@ def onsets_for(dm, c, time_prior_for: Callable[[str], Callable]) -> Callable[[Ke
         for did in key:
             count[did] = count.get(did, 0) + 1
             instances.append((did, f"{did}#{count[did]}" if key.count(did) > 1 else ""))
-        h = laplace_glue.Onsets(dm, c, instances, [time_prior_for(did) for did in key])
+        h = laplace_glue.Onsets(dm, c, instances, [time_prior_for(did) for did in key], presented_at=presented_at)
         return h, list(h.problems)
     return build
 
 
 def lag_starts(d) -> list[tuple[float, float]]:
     """Seeds from the disease file itself (case clock, presentation = 0): onset at minus the lag's median and its
-    median × e^(±log_sd), intensity at the distribution's centre.  Only where the fit starts; the onset prior is
-    the propensity's (laplace_glue), the lag does not enter the evidence."""
+    median × e^(±log_sd), intensity at the distribution's centre.  Only where the fit starts; the lag's density
+    itself enters the onset prior in laplace_glue.Onsets (7.1)."""
     m, s = d.lag.median_h, d.lag.log_sd
     return [(-m, d.intensity.mean)] + ([(-m * math.exp(-s), d.intensity.mean), (-m * math.exp(s), d.intensity.mean)]
                                        if s > 0 else [])
