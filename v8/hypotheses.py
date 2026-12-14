@@ -534,7 +534,7 @@ class WalkProblem:
                  starts_for: Callable[[str], Sequence[tuple[float, float]]],
                  log_mass_for: Callable[[str], float] | None = None, catchall: Sequence[str] = (),
                  v_starts: Sequence[np.ndarray] = (), inputs0: Mapping | None = None, changes: tuple = (),
-                 rtol: float = laplace.RTOL, atol=laplace.ATOL, linear: str = "gmres",
+                 rtol: float = laplace.RTOL, atol=laplace.ATOL, linear: str = laplace.integrate_sens.LINEAR,
                  earliest_for: Callable[[str], float] | None = None, start_at: Callable[[float], Start] | None = None):
         if (earliest_for is None) != (start_at is None):
             raise ValueError("earliest_for 和 start_at 要么都给，要么都不给")

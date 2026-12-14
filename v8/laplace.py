@@ -145,7 +145,7 @@ def joint(v_prior: Prior, d: int, hypothesis: Hypothesis | None) -> Prior:
 
 def walk(c, centre: np.ndarray, basis: np.ndarray, present: np.ndarray, t0: float, times: Sequence[float],
          hypothesis: Hypothesis | None = None, inputs0: Mapping | None = None, changes: tuple[Change, ...] = (),
-         dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = "gmres", final: bool = True,
+         dfdp=None, rtol: float = RTOL, atol=ATOL, linear: str = integrate_sens.LINEAR, final: bool = True,
          sens: bool = True) -> Forward:
     """θ -> Course by integrate_sens: y0 = centre + basis v, onsets from the hypothesis.  ``forward.final``: the same
     walk one notch tighter, for the evidence step (``final=False``: none).  ``sens=False``: values only (Course.S has

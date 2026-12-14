@@ -48,6 +48,25 @@ def onset(t, xi):
                        d_inputs={"bg.dose": (float(np.exp(xi)), 0.0)})
 
 
+class LinearSolve(unittest.TestCase):
+    def test_lu_keeps_a_row_that_reads_only_itself(self):
+        """A cell whose row of W holds only its diagonal, with 0 on the right, is exactly 0 in the solution: the LU
+        keeps its pivots on the diagonal (LU_OPTIONS).  On this matrix SuperLU's default partial pivoting takes row 1
+        for column 0 and leaves -3e-17 there; GMRES keeps 0 too.  Arbitrary numbers, no medical content."""
+        W = sp.csc_matrix(np.array([[1.014, 0.0, 0.0, 0.0], [1.88, 3.477, 0.64, 1.377], [0.262, 2.61, 1.0, 0.0],
+                                    [2.144, -2.798, 1.378, -0.946]]))
+        b = np.array([0.0, 0.443, 0.051, -0.38])
+        stats = {"linear_columns": 0, "gmres_iterations": 0, "gmres_not_converged": 0}
+        for kind in ("lu", "gmres"):
+            lin = isens.Linear(kind, stats)
+            self.assertTrue(lin.factor(W))
+            x = lin.solve(b)
+            self.assertEqual(x[0], 0.0, kind)
+            np.testing.assert_allclose(W @ x, b, atol=1e-9)
+        self.assertNotEqual(isens.splu(W).solve(b)[0], 0.0)   # the default pivoting does lose it here
+        self.assertEqual(isens.LINEAR, "lu")
+
+
 class ClosedForm(unittest.TestCase):
     def test_linear_system_and_its_sensitivity_match_the_matrix_exponential(self):
         a, m = linear_system()

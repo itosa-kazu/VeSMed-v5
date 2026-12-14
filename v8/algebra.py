@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import curves, expr
+from .algebra_batch import ExprRun
 from .derived import DerivedSchema, check_derived, cycle_problems, dependency_order
 from .flux_schema import Factor, FluxSchema
 from .names import Place
@@ -240,12 +241,28 @@ class AlgEval:
     bad_curves: list[tuple[str, Place, str, float, str]]   # (who, place, curve, input, source)
     absent_reads: list[tuple[str, Place, str, str]]         # (who, place, absent name, why it stops)
     absent_keys: set = field(default_factory=set)          # gates that took their absent value
+    runs: dict = field(default_factory=dict)               # id(ExprRun) -> (registers, formulas that read absent)
+    plan: list = field(default_factory=list)               # the evaluator's reading plan these values came from
 
 
 class Evaluator:
-    def __init__(self, c):
+    def __init__(self, c, batch: bool = True):
+        """``batch``: consecutive formulas as one numpy block (``algebra_batch``); False reads every tape step by
+        step (the reference the block is checked against)."""
         self.c, self.p = c, c.algebra
         self.names = tuple(c.cells) + tuple(c.inputs) + tuple(c.derived)
+        self.plan: list = []                 # ("run", ExprRun) for consecutive expr nodes, else ("node", i)
+        run: list = []
+        for i, node in enumerate(self.p.nodes):
+            if batch and node.kind == "expr":
+                run.append((i, node))
+                continue
+            if run:
+                self.plan.append(("run", ExprRun(run, self.p.first_slot)))
+                run = []
+            self.plan.append(("node", i))
+        if run:
+            self.plan.append(("run", ExprRun(run, self.p.first_slot)))
 
     def factor(self, f: CFactor, v, absent, key, ev: AlgEval, who: str, strict: str | None = None
                ) -> tuple[float, bool]:
@@ -288,7 +305,12 @@ class Evaluator:
         v = np.concatenate([v, np.full(d, np.nan)])
         absent = np.concatenate([absent, np.zeros(d, dtype=bool)])
         ev = AlgEval(v, absent, {}, {}, {}, {}, {}, {}, np.zeros(len(p.cell_outs)), np.zeros(len(p.cell_outs)), [], [])
-        for i, node in enumerate(p.nodes):
+        ev.plan = self.plan
+        for what, i in self.plan:
+            if what == "run":
+                self.run_block(i, v, absent, ev)
+                continue
+            node = p.nodes[i]
             if node.kind == "expr":
                 hit = [n for n, s in node.loads if absent[s]]
                 if hit:
@@ -316,6 +338,24 @@ class Evaluator:
             value = self.output(o.node, o.unit, o.gates, ("out", j), v, absent, ev)
             ev.out_value[j] = value
         return ev
+
+    def run_block(self, run: ExprRun, v, absent, ev: AlgEval) -> None:
+        """A run of consecutive formulas at once; the same values, marks and reports as reading them one by one."""
+        skip = run.absent_nodes(absent)
+        R = run.values(v)
+        ev.runs[id(run)] = (R, skip)
+        v[run.slots] = R[run.roots]
+        if skip.any():
+            for k in np.flatnonzero(skip).tolist():
+                node = run.nodes[k]
+                absent[node.slot] = True
+                v[node.slot] = np.nan
+            for k in np.flatnonzero(skip).tolist():
+                node = run.nodes[k]
+                hit = [n for n, s in node.loads if absent[s]]
+                ev.absent_reads.append((node.name, node.place, hit[0], ABSENT_DERIVED))
+        for k, kind, g, name, x, row in run.bad_inputs(R, skip):
+            ev.bad_curves.append((run.nodes[k].name, run.nodes[k].place, name, x, "式子里"))
 
     def block(self, i: int, node: Node, v, absent, ev: AlgEval) -> None:
         z, marked = np.empty(len(node.factors)), False

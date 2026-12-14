@@ -190,5 +190,77 @@ def walk_digest() -> str:
     return h.hexdigest()
 
 
+class Batched(unittest.TestCase):
+    """Consecutive formulas evaluated as one numpy block (algebra_batch) give, bit for bit, what reading every
+    tape step by step gives: values, absent marks, out-of-domain reports, absent reads and the Jacobian's entries
+    (arbitrary numbers, no medical content)."""
+
+    def model(self) -> Model:
+        m = Model().cell("a.x").cell("a.y").cell("a.b", scale="log", category="load", absent=True)
+        m.files["mechanisms/d.yaml"] = (
+            "derived:\n"
+            "  - {name: b.p, name_ja: 量, name_en: P, unit: u, expr: \"a.x^2 / (1 + abs(a.y)) - sqrt(a.x) * log10(a.x + 2)\"}\n"
+            "  - {name: b.q, name_ja: 量, name_en: Q, unit: u, expr: \"hill(b.p, 2.0, 3.0) * exp(a.y) + ln(a.x + 1.5) - -b.p\"}\n"
+            "  - {name: b.r, name_ja: 量, name_en: R, unit: u, expr: \"b.q * b.p + 2^-1 * a.x^a.y - b.p / b.q\"}\n"
+            "  - {name: b.v, name_ja: 量, name_en: V, unit: u, expr: \"exp(a.b) + b.r\"}\n"
+            "  - {name: b.w, name_ja: 量, name_en: W, unit: u, expr: \"b.v * b.v + sigmoid(a.y, 0.5, 2.0) * b.r\"}\n")
+        m.mech("  - {target: a.x, role: production, source: b.w, kernel: linear, weight: 0.01}\n"
+               "  - {target: a.y, role: production, source: b.r, kernel: linear, weight: 0.01}\n"
+               "  - {target: a.b, role: clearance, weight: 1.0}\n", ["a.x", "a.y", "a.b"])
+        return m
+
+    def test_block_equals_step_by_step(self):
+        from v8 import algebra
+        from v8.jacobian import AnalyticJacobian
+        c = compiled(self.model())
+        rng = np.random.default_rng(1)
+        ix, iy, ib = (c.cells.index(n) for n in ("a.x", "a.y", "a.b"))
+        seen_bad = seen_absent = 0
+        for trial in range(40):
+            y = np.zeros(c.n)
+            y[ix], y[iy], y[ib] = rng.uniform(-1.0, 3.0), rng.uniform(-2.0, 2.0), rng.uniform(-1.0, 1.0)
+            present = np.ones(c.n, dtype=bool)
+            present[ib] = trial % 3 != 0
+            v = np.concatenate([y, np.zeros(len(c.inputs))])
+            absent_slot = np.concatenate([~present, np.zeros(len(c.inputs), dtype=bool)])
+            got = algebra.Evaluator(c, batch=True).evaluate(v.copy(), absent_slot.copy())
+            want = algebra.Evaluator(c, batch=False).evaluate(v.copy(), absent_slot.copy())
+            np.testing.assert_array_equal(got.v, want.v)
+            np.testing.assert_array_equal(got.absent, want.absent)
+            self.assertEqual(repr(got.bad_curves), repr(want.bad_curves))   # repr: a nan input equals itself
+            self.assertEqual(got.absent_reads, want.absent_reads)
+            seen_bad += bool(want.bad_curves)
+            seen_absent += bool(want.absent_reads)
+            rhs_a, rhs_b = Rhs(c), Rhs(c)
+            rhs_b.algebra = algebra.Evaluator(c, batch=False)
+            rhs_a.present = rhs_b.present = present
+            for x, w in zip(AnalyticJacobian(c, rhs_a).compute_entries(0.0, y),
+                            AnalyticJacobian(c, rhs_b).compute_entries(0.0, y)):
+                np.testing.assert_array_equal(x, w)
+        self.assertTrue(seen_bad and seen_absent, (seen_bad, seen_absent))   # both report paths were exercised
+
+    def test_rows_of_another_evaluators_values(self):
+        """likelihood.State evaluates with an Evaluator of its own and asks the Jacobian for the rows: the rows follow
+        the plan of the evaluator that gave the values, and equal the Jacobian's own."""
+        import types
+        from v8 import algebra
+        from v8.jacobian import AnalyticJacobian
+        c = compiled(self.model())
+        y = np.zeros(c.n)
+        for name, x in (("a.x", 1.3), ("a.y", -0.4), ("a.b", 0.2)):
+            y[c.cells.index(name)] = x
+        v = np.concatenate([y, np.zeros(len(c.inputs))])
+        absent_slot = np.zeros(len(v), dtype=bool)
+        jac = AnalyticJacobian(c, Rhs(c))
+        for batch in (True, False):
+            other = algebra.Evaluator(c, batch=batch).evaluate(v.copy(), absent_slot.copy())
+            own = jac.rhs.algebra.evaluate(v.copy(), absent_slot.copy())
+            got, _ = jac.derived_rows(types.SimpleNamespace(algebra=other))
+            want, _ = jac.derived_rows(types.SimpleNamespace(algebra=own))
+            self.assertEqual(sorted(got), sorted(want))
+            for slot in want:
+                np.testing.assert_array_equal(got[slot], want[slot])
+
+
 if __name__ == "__main__":
     unittest.main()
