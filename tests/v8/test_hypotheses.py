@@ -287,6 +287,21 @@ class EarlierStart(unittest.TestCase):
         self.assertEqual([(m.start_t, m.walks["同起点背景"]) for m in members], [(-2.5, 1), (-2.5, 1)])
         self.assertIsNone(base.start_course)               # the background alone needs none
 
+    def test_the_bound_mass_is_not_cut_at_zero(self):
+        """工头 12-15 08:10 第 2 处 (q6impl ④): with the presentation window (t6d 7.1) a member's onset prior mass can
+        be above 1; the pair's log m is the members' sum less ln(m!) as it is, never cut down to 0 (a cut bound would
+        be below the evidence it bounds)."""
+        toy = EarlyToy()
+        toy.mu["tb"], toy.cov["tb"], toy.log_mass["tb"] = np.array([-1.0, 0.0]), np.eye(2), math.log(0.05)
+        mass = {"ta": math.log(3.0), "tb": math.log(2.0)}
+        centre, basis, present = toy.walked(0.0)
+        p = hy.WalkProblem(toy.c, centre, basis, present, 0.0, toy.likelihood, np.zeros(1), np.eye(1),
+                           hypothesis_for=lambda key: (toy.hyp(key), []), starts_for=lambda d: [(-1.0, 0.3)],
+                           log_mass_for=mass.get, rtol=1e-5, atol=1e-7, linear="lu")
+        self.assertAlmostEqual(p.candidate(("ta", "tb")).log_mass, math.log(6.0), places=12)
+        self.assertAlmostEqual(p.candidate(("ta", "ta")).log_mass, 2 * math.log(3.0) - math.log(2.0), places=12)
+        self.assertAlmostEqual(p.candidate(("ta",)).log_mass, math.log(3.0), places=12)
+
     def test_a_start_no_earlier_than_the_given_one_is_the_given_one(self):
         toy = EarlyToy()
         c = toy.problem(-2.5, earliest_for=lambda d: -1.5, start_at=toy.state_at).candidate((toy.name,))

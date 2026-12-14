@@ -699,7 +699,9 @@ class WalkProblem:
         if self.log_mass_for:       # the same symmetry factor the hypothesis' own prior takes off (7.1, t6d)
             from .laplace_glue import log_symmetry
             mass -= log_symmetry(key)
-        return Candidate(key, hyp, starts, min(mass, 0.0), any(d in self.catchall for d in key),
+        # as it is, not cut at 0: with the presentation window (7.1) m can be above 1, and a cut would put the bound
+        # below the evidence it bounds (工头 12-15 08:10 第 2 处; q6impl ④)
+        return Candidate(key, hyp, starts, mass, any(d in self.catchall for d in key),
                          list(problems) + more, notes)
 
 
