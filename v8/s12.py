@@ -2,28 +2,116 @@
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
-(``model_config``) and hung them on the Model.  Nothing of 12.1–12.4 is built yet: the new path copies
-inference_config into the result as read, says which steps are built (none) and where it stops (12.1 第 1 条), and
-stops there by name with its own exit code.  The old search (``--search old``, the default) does not come here.
+(``model_config``) and hung them on the Model.  Built: 12.1 第 1 条 (``s12_base``: μ_pre, P_H0, J_ax; card 2b).  The new
+path copies inference_config into the result as read, reads the case, walks the baseline and writes its summary, says
+which steps are built and where it stops (12.1 第 2 条), and stops there by name with its own exit code.  A baseline
+that cannot be walked (12.2 第 4 条 scenario B) stops the new path by name, the reason and the counts in the section.
+The old search (``--search old``, the default) does not come here.
 """
 from __future__ import annotations
 
+import time
+from pathlib import Path
+
+import numpy as np
+
 EXIT_NOT_BUILT = 4          # ask's exit code when the new path stops at a step not built yet (0 done, 1 crash, 3 time)
-BUILT: tuple[str, ...] = ()  # the steps of section 12 built so far, in order
-NEXT = "12.1 第 1 条"         # the first step not built: where the new path stops
+EXIT_SCENARIO_B = 5         # ask's exit code when 12.1 第 1 条's walk stops by name (12.2 第 4 条 scenario B)
+BUILT: tuple[str, ...] = ("12.1 第 1 条",)  # the steps of section 12 built so far, in order
+NEXT = "12.1 第 2 条"         # the first step not built: where the new path stops
 
 
-def run(model, res: dict) -> str:
-    """Fill ``res["s12"]`` from the loaded model (``background_schema.Model``); give the words it stops with."""
-    cfg = model.config
-    words = f"新路（约定 t6j 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT) or '无'}；停在：{NEXT}"
-    res["s12"] = {
-        "inference_config": dict(cfg.inference),
-        "config_file": cfg.file,
-        "built": list(BUILT),
-        "stopped_at": NEXT,
-        "stop": words,
-        "exit_code": EXIT_NOT_BUILT,
-        "counts": {"not_built": 1},
+def observed_cells(model, observations) -> tuple[list[str], list[str]]:
+    """The state cells the case's observations read, derived quantities opened to the cells under them (12.1 第 2 条's
+    rule); names produced by a small network are listed apart (not opened here)."""
+    c = model.compiled
+    cells = set(c.cells)
+    alg = getattr(model.loaded.fluxes, "algebra", None)
+    entries = alg.derived.entries if alg is not None else {}
+    out, apart, seen = set(), set(), set()
+    todo = [n for o in observations for n in o.names()]
+    while todo:
+        n = todo.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        if n in cells:
+            if not n.startswith("rx."):
+                out.add(n)
+        elif n in entries:
+            todo += [m for m, kind in entries[n].kinds if kind in ("cell", "derived")]
+        elif not (n.startswith("bg.") or n.startswith("input.")):
+            apart.add(n)
+    return sorted(out), sorted(apart)
+
+
+def summary(base, model, observations) -> dict:
+    """What the s12 section shows of a PreBase (card 2b 第 3 条)."""
+    c = base.c
+    J = base.at_t0.J
+    nonfinite = int(np.sum(~np.isfinite(J)))
+    zero = [c.cells[i] for i in range(c.n) if not np.any(J[i] != 0.0)]
+    seen, apart = observed_cells(model, observations)
+    rows = [c.index()[n] for n in seen]
+    norms = {a: float(np.linalg.norm(J[rows, k])) for k, a in enumerate(base.axes)}
+    steps = {}
+    for seg, key in (("chronic", "ode_max_steps_chronic"), ("acute", "ode_max_steps_acute")):
+        st = base.stats.get(seg)
+        if st is None:
+            continue
+        n = st["steps"] + st["rejected"]
+        steps[seg] = {"accepted": st["steps"], "rejected": st["rejected"], "limit_key": key,
+                      "limit": base.limits[key], "limit_over_used": (base.limits[key] / n) if n else None,
+                      "sens_nonfinite": st.get("sens_nonfinite", 0), "jacobian_nonfinite": st.get("jacobian_nonfinite", 0),
+                      "stale_jacobian": st.get("stale_jacobian", 0)}
+    return {
+        "seconds": dict(base.seconds), "t_obs_max_h": base.t_obs_max, "t_traj_start_h": base.t_traj_start,
+        "t_end_walk_h": base.t_end, "axes": list(base.axes), "steps": steps,
+        "segments_walked": base.stats.get("segments_walked", 0), "held_6_2": base.stats.get("held", 0),
+        "jumps_before_t0": len(base.sch.jumps), "sex_female_prior_probability": base.sex_p,
+        "j_ax_t0_nonfinite": nonfinite, "j_ax_t0_zero_rows": len(zero), "j_ax_t0_zero_row_cells": zero,
+        "observed_cells": seen, "observed_names_not_opened": apart,
+        "axis_norm_on_observed_cells": norms, "present_t0": int(np.sum(base.at_t0.present)),
+        "checkpoints_chronic": base.replay.counts, "notes": list(base.notes),
     }
+
+
+def run(model, res: dict, case_path=None, names=None, observations=None) -> str:
+    """Fill ``res["s12"]`` from the loaded model (``background_schema.Model``) and the case; give the words it stops
+    with.  ``observations``: the model's observation entries by id (to read the case's findings)."""
+    from . import case_io, s12_base
+    cfg = model.config
+    out = res["s12"] = {"inference_config": dict(cfg.inference), "config_file": cfg.file, "built": [],
+                        "counts": {}}
+    if case_path is None:
+        return stop(out, "没给病例", EXIT_NOT_BUILT, {"not_built": 1})
+    ci, err = case_io.read_file(Path(case_path), names)
+    if err is not None:
+        return stop(out, f"病例读不起来：{err}", EXIT_SCENARIO_B, {"case_unreadable": 1})
+    if ci.age_years is None:
+        return stop(out, "年龄读不到（约定 6.4 第 1 条）", EXIT_SCENARIO_B, {"no_age": 1})
+    readings = ci.readings(observations)
+    case = s12_base.CaseInputs(ci.age_years, ci.reported(), ci.treatment_entries(), [t for _, t, _, _ in readings])
+    clock = time.perf_counter()
+    try:
+        base = s12_base.pre_base(model, cfg, case)
+    except s12_base.BaseStop as e:
+        h = e.halt
+        out["base_stop"] = {"segment": e.segment, "problems": [p.text() for p in e.problems],
+                            "halt": None if h is None else {"kind": h.kind, "t": h.t, "h": h.h, "accepted": h.accepted,
+                                                            "rejected": h.rejected, "limit": h.limit},
+                            "seconds": time.perf_counter() - clock}
+        kind = "setup" if h is None else h.kind
+        return stop(out, f"12.1 第 1 条按名停（场景 B，{e.segment}）：{e}", EXIT_SCENARIO_B, {f"base_stop_{kind}": 1})
+    out["built"] = list(BUILT)
+    out["pre_base"] = summary(base, model, [o for o, _, _, _ in readings])
+    out["pre_base"]["seconds_total"] = time.perf_counter() - clock
+    words = f"新路（约定 t6j 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
+    return stop(out, words, EXIT_NOT_BUILT, {"not_built": 1}, NEXT)
+
+
+def stop(out: dict, words: str, code: int, counts: dict, at: str | None = None) -> str:
+    out.update({"stopped_at": at or (out["built"][-1] if out["built"] else "12.1 第 1 条"), "stop": words,
+                "exit_code": code})
+    out["counts"].update(counts)
     return words

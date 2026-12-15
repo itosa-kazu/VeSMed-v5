@@ -225,10 +225,11 @@ class Standalone(unittest.TestCase):
 
 
 class SearchSwitch(unittest.TestCase):
-    """ask --search old|s12 (old the default); s12 reads the model and its Config, writes the s12 section, stops by
-    name with its own exit code."""
+    """ask --search old|s12 (old the default); s12 reads the model and its Config, the case, walks 12.1 第 1 条's
+    baseline (card 2b), writes the s12 section, stops by name with its own exit code (4: at 12.1 第 2 条; 5: the
+    baseline stopped by name, scenario B)."""
 
-    def test_s12_stops_by_name_after_reading_the_model(self):
+    def test_s12_stops_by_name_after_the_baseline(self):
         from test_ask import case_file, toy_root
         from v8 import ask
         with tempfile.TemporaryDirectory() as tmp:
@@ -239,8 +240,13 @@ class SearchSwitch(unittest.TestCase):
         self.assertNotIn("crash", res, res.get("traceback"))
         s = res["s12"]
         self.assertEqual(rc, 4)
-        self.assertEqual((s["exit_code"], s["counts"], s["built"], s["stopped_at"]), (4, {"not_built": 1}, [], "12.1 第 1 条"))
-        self.assertEqual(s["stop"], "新路（约定 t6j 第 12 节）没搭完：已搭的步骤：无；停在：12.1 第 1 条")
+        self.assertEqual((s["exit_code"], s["counts"], s["built"], s["stopped_at"]),
+                         (4, {"not_built": 1}, ["12.1 第 1 条"], "12.1 第 2 条"))
+        self.assertEqual(s["stop"], "新路（约定 t6j 第 12 节）没搭完：已搭的步骤：12.1 第 1 条；停在：12.1 第 2 条")
+        pb = s["pre_base"]
+        self.assertEqual(sorted(pb["steps"]["chronic"])[:2], ["accepted", "jacobian_nonfinite"])
+        self.assertEqual(pb["steps"]["chronic"]["limit"], 100000)
+        self.assertEqual(pb["j_ax_t0_nonfinite"], 0)
         want = json.loads(json.dumps({k: list(v) if isinstance(v, tuple) else v
                                       for k, v in _config.config().inference.items()}))
         self.assertEqual(s["inference_config"], want)
@@ -248,6 +254,21 @@ class SearchSwitch(unittest.TestCase):
         self.assertEqual([r["stops"] for r in res["steps"]], [[], [s["stop"]]])
         self.assertNotIn("search", res)
         self.assertIn(s["stop"], explained)
+
+    def test_s12_baseline_past_its_step_limit_stops_by_name(self):
+        from test_ask import case_file, toy_root
+        from v8 import ask
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = toy_root(tmp), Path(tmp) / "out"
+            (root / "model_config.yaml").write_bytes(setting("ode_max_steps_chronic", "1").encode())
+            rc = ask.main([str(case_file(tmp)), str(root), "--out", str(out), "--search", "s12"])
+            res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+        self.assertNotIn("crash", res, res.get("traceback"))
+        s = res["s12"]
+        self.assertEqual((rc, s["exit_code"], s["counts"], s["built"]), (5, 5, {"base_stop_ODE_MAX_STEPS": 1}, []))
+        b = s["base_stop"]
+        self.assertEqual((b["segment"], b["halt"]["kind"], b["halt"]["limit"]), ("chronic", "ODE_MAX_STEPS", 1))
+        self.assertIn("ODE_MAX_STEPS", b["problems"][0])
 
     def test_the_switch_takes_old_or_s12_only(self):
         from v8 import ask
