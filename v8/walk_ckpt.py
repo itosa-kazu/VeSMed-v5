@@ -63,7 +63,7 @@ LAYOUT = ("sparse layouts by the (row, column) pattern they are made from (jacob
 NOT_STORED: dict[str, dict[str, str]] = {
     "Walk": {"c": ONSET, "reads": ONSET, "rhs": ONSET, "jac": ONSET, "feeds": ONSET, "linear": OBJECT,
              "rtol": FIXED, "atol": FIXED, "m": FIXED, "dfdp": FIXED, "every": FIXED, "known": FIXED, "tape": TAPE,
-             "rest": FIXED, "max_steps": FIXED, "halt": HALT},
+             "rest": FIXED, "max_steps": FIXED, "own_jacobian": FIXED, "halt": HALT},
     "Rhs": {name: BUILT for name in ("c", "n", "part_groups", "factor_groups", "prod_order", "prod_starts",
                                      "prod_owner", "add", "parts_per_factor", "transfer", "eq", "rate", "eq_convert",
                                      "algebra")} | {"memo": MEMO, "native": NATIVE},

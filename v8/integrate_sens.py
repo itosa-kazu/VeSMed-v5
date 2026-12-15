@@ -348,9 +348,11 @@ class Step:
 
 
 class Walk:
-    def __init__(self, c: Compiled, rtol: float, atol, linear: str, m: int, dfdp, max_steps: int | None = None):
+    def __init__(self, c: Compiled, rtol: float, atol, linear: str, m: int, dfdp, max_steps: int | None = None,
+                 own_jacobian: bool = False):
         self.c, self.rtol, self.m, self.dfdp = c, rtol, m, dfdp
         self.max_steps = max_steps          # the caller's limit on accepted + rejected steps (None: none); s12 card 2
+        self.own_jacobian = own_jacobian    # True: no stand-in J even without sensitivities (第 4 节 derived)
         self.halt: ode_halt.Halt | None = None
         self.atol = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,)).copy()
         self.rhs = Rhs(c)
@@ -387,12 +389,15 @@ class Walk:
         them (m > 0) it is handed back as it is (``stats["jacobian_nonfinite"]``): S' = J S + F_p needs this point's
         own J, and another point's J would leave S, and so the fit's gradient, precision and log determinant, wrong
         without a trace (run8 1).  A W that is then not finite is not factored and the step is rejected and shrunk as
-        any other; a step whose S comes out not finite likewise (``segment``, ``stats["sens_nonfinite"]``)."""
+        any other; a step whose S comes out not finite likewise (``segment``, ``stats["sens_nonfinite"]``).
+        ``own_jacobian`` (s12 card 2; 写法约定 第 4 节 derived 「无论是否携带灵敏度……严禁沿用上一步旧雅可比静默跨过」):
+        the values-only walk takes no stand-in either; its non-finite J is counted and rejects the step the same way."""
         self.stats["njev"] += 1
         before = self.jac.stale
-        J = self.jac(t, y, stand_in=not self.m)
+        own = bool(self.m) or self.own_jacobian      # ``own_jacobian`` (s12 card 2): the values-only walk too
+        J = self.jac(t, y, stand_in=not own)
         self.stats["stale_jacobian"] += self.jac.stale - before
-        if self.m and not np.all(np.isfinite(J.data)):
+        if own and not np.all(np.isfinite(J.data)):
             self.stats["jacobian_nonfinite"] += 1
         return J
 
@@ -643,7 +648,7 @@ class Walk:
                 self.h = h * cut
                 rejected = True
                 if self.h < min_step(t):
-                    bad_j = bool(self.m) and not np.all(np.isfinite(J.data))
+                    bad_j = (self.m or self.own_jacobian) and not np.all(np.isfinite(J.data))
                     return t, y, S, self.halted(ode_halt.JACOBIAN_NONFINITE if bad_j else ode_halt.STEP_TOO_SMALL, t, h,
                                                 self.stuck(t, y, h, JACOBIAN_NONFINITE if bad_j
                                                            else "误差估计或线性方程不收敛"))
@@ -883,7 +888,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), onsets: tuple[Onset, ...] = (),
         S0: np.ndarray | None = None, dfdp: Callable | None = None, t_out=(),
         rtol: float = RTOL, atol=ATOL, linear: str = LINEAR, sens: bool = True, steps: bool = False,
-        ckpt=None, rest: bool = False, max_steps: int | None = None) -> SensResult:
+        ckpt=None, rest: bool = False, max_steps: int | None = None, own_jacobian: bool = False) -> SensResult:
     """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
 
     At one time: changes first, then onsets by ``Onset.name``, then in the order given.  An output at a breakpoint
@@ -902,12 +907,14 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     ``max_steps`` (s12 card 2; 写法约定 t6j 2.4): the caller's limit on this walk's adaptive steps, accepted + rejected,
     counted from t0 to t_stop across every change and onset (``stats["steps"] + stats["rejected"]``); when it is
     reached before the next step is tried the walk stops by name (``ode_halt.ODE_MAX_STEPS``).  None: no limit (the
-    old path).  ``halt``: how the walk stopped (``ode_halt.Halt``, s_fail and the counts), None when it arrived.
+    old path).  ``own_jacobian``: no stand-in J without sensitivities either (第 4 节 derived): a non-finite J rejects
+    the step, at the bottom the walk stops by name (JACOBIAN_NONFINITE), counted in ``stats["jacobian_nonfinite"]``.
+    ``halt``: how the walk stopped (``ode_halt.Halt``, s_fail and the counts), None when it arrived.
     """
     d0 = 0 if (S0 is None or not sens) else np.asarray(S0).reshape(c.n, -1).shape[1]
     m = d0 + 2 * len(onsets) if sens else 0
     columns = ([f"v{k}" for k in range(d0)] + [f"{w}[{k}]" for k in range(len(onsets)) for w in ("t", "xi")]) if sens else []
-    w = Walk(c, rtol, atol, linear, m, dfdp if sens else None, max_steps)
+    w = Walk(c, rtol, atol, linear, m, dfdp if sens else None, max_steps, own_jacobian)
     w.every = steps
     w.rest = t0 if rest else None
     w.rhs.present = np.array(present0, dtype=bool).copy()
@@ -928,7 +935,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     if ckpt is not None and not stopped:
         key = (id(c), id(dfdp), w.rtol, w.atol.tobytes(), linear, sens, steps, repr(sorted((inputs0 or {}).items())),
                repr(changes), t0, t_stop, tuple(outs), m, tuple(sorted(w.known)), y.tobytes(), S.tobytes(),
-               w.present.tobytes(), w.rest, w.max_steps)
+               w.present.tobytes(), w.rest, w.max_steps, w.own_jacobian)
         first = min([mk[0] for mk in marks if mk[1] == 1], default=math.inf)
         at = ckpt.start(w, key, [mk[0] for mk in marks], first, t_stop)
     while not stopped:

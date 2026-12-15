@@ -189,11 +189,14 @@ class Solver(BDF):
 
 class Run:
     def __init__(self, c: Compiled, rtol: float, atol, solver: str = "lu", jacobian: str = "difference",
-                 max_steps: int | None = None):
+                 max_steps: int | None = None, own_jacobian: bool = False):
         if solver not in ("lu", "gmres"):
             raise ValueError(f"solver must be 'lu' or 'gmres', not {solver!r}")
-        self.max_steps = max_steps          # s12 card 2
+        if own_jacobian and jacobian != "analytic":
+            raise ValueError("own_jacobian needs jacobian='analytic' (the grouped difference always stands in)")
+        self.max_steps, self.own_jacobian = max_steps, own_jacobian      # s12 card 2
         self.halt: ode_halt.Halt | None = None
+        self.j_bad = False          # own_jacobian: a non-finite J handed to Newton since the last accepted step
         self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
         self.atol_cell = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,)).astype(float)
         self.snapped: dict = {}
@@ -208,7 +211,7 @@ class Run:
             raise ValueError(f"jacobian must be 'difference' or 'analytic', not {jacobian!r}")
         self.stats = {"steps": 0, "rejected": 0, "solver_starts": 0, "nfev": 0, "njev": 0, "nlu": 0,
                       "linear_solves": 0, "gmres_not_converged": 0, "nonfinite_newton_matrix": 0,
-                      "step_errors": 0, "bdf_rejected": 0}
+                      "step_errors": 0, "bdf_rejected": 0, "jacobian_nonfinite": 0}
         if solver == "lu":   # integrate_sens.Linear counts its columns; a singular LU is a failed Newton iteration
             self.stats.update(linear_columns=0, singular_newton_matrix=0)
         self.switches: list[tuple[float, str, str]] = []
@@ -219,8 +222,18 @@ class Run:
 
     def solver_at(self, t: float, y: np.ndarray, t_bound: float, first_step: float | None):
         self.stats["solver_starts"] += 1
-        kw = dict(rtol=self.rtol, atol=self.atol, jac=self.jac, first_step=first_step)
+        kw = dict(rtol=self.rtol, atol=self.atol, jac=self.own_jac if self.own_jacobian else self.jac,
+                  first_step=first_step)
         return Solver(self.watch, t, y, t_bound, stats=self.stats, linear=self.solver, limit=self.max_steps, **kw)
+
+    def own_jac(self, t: float, y: np.ndarray):
+        """J at (t, y) as it is (``own_jacobian``, 第 4 节 derived): a non-finite one goes to Newton, whose matrix is
+        then not factored (``nonfinite_newton_matrix``): scipy refreshes J or halves the step; counted."""
+        J = self.jac(t, y, stand_in=False)
+        if not np.all(np.isfinite(J.data)):
+            self.stats["jacobian_nonfinite"] += 1
+            self.j_bad = True
+        return J
 
     def halted(self, kind: str, t: float, h: float | None, problems: list[Problem]) -> list[Problem]:
         """The stop's record (``ode_halt.Halt``, s_fail = t) next to its words, unchanged."""
@@ -304,6 +317,11 @@ class Run:
                 kind = ode_halt.STATE_OUT_OF_DOMAIN if self.out_of_range(s.y) else ode_halt.READS_OUT_OF_DOMAIN
                 return s.t, s.y, self.halted(kind, t_prev, h_try, self.crossed(s, t_prev, y_prev) + found)
             words = self.explain(t_prev, y_prev, h_try, message)
+            if self.j_bad:               # own_jacobian: the step shrank to nothing on a non-finite J
+                from .integrate_sens import JACOBIAN_NONFINITE
+                return t_prev, y_prev, self.halted(ode_halt.JACOBIAN_NONFINITE, t_prev, h_try, [Problem(
+                    "(积分)", None, "", f"t = {t_prev:.10g} h: 步长缩到不能再缩（最后试的 h = {h_try:.3g} h），"
+                                        f"前推走不下去：{JACOBIAN_NONFINITE}")] + words)
             named = words and words[0].message.startswith(f"t = {t_prev:.10g} h: 步长缩到不能再缩，解法走不下去（")
             return t_prev, y_prev, self.halted(ode_halt.READS_OUT_OF_DOMAIN if named else ode_halt.STEP_TOO_SMALL,
                                                t_prev, h_try, words)
@@ -413,7 +431,7 @@ class Run:
     def accept(self, s, t_prev: float, y_prev: np.ndarray, t_b: float, outs: list[float]):
         """Record outputs of an accepted step; cut it at an extinction or an activation (a new solver starts there)."""
         self.stats["steps"] += 1
-        self.trial, self.fail_h = None, None
+        self.trial, self.fail_h, self.j_bad = None, None, False
         sol = s.dense_output()
         cuts = [cut for cut in (self.extinction(sol, t_prev, s.t, y_prev, s.y), self.activation(sol, t_prev, s.t, s.y))
                 if cut is not None]
@@ -503,7 +521,7 @@ def set_inputs(c: Compiled, rhs: Rhs, t: float, given: Mapping, first: bool) -> 
 def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), t_out=(),
         rtol: float = RTOL, atol=ATOL, solver: str = "lu", jacobian: str = "difference",
-        max_steps: int | None = None) -> Result:
+        max_steps: int | None = None, own_jacobian: bool = False) -> Result:
     """Integrate from (t0, y0) to t_stop.
 
     An output at a change time shows the state just before the change; an output
@@ -513,9 +531,11 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     and rejected (``stats["rejected"]``: kept by scipy, rejected here by the domain check; ``stats["bdf_rejected"]``:
     rejected inside scipy).  ``max_steps``: the caller's limit on their sum over this run (a caller that walks one
     forward in several runs passes what is left); reached before the next step is tried, the run stops by name
-    (``ode_halt.ODE_MAX_STEPS``).  None: no limit (the old path).  ``halt``: how it stopped.
+    (``ode_halt.ODE_MAX_STEPS``).  None: no limit (the old path).  ``own_jacobian``: Newton gets every J as it is,
+    never the last finite one; a non-finite J fails Newton, scipy refreshes J or halves the step, at the bottom the
+    run stops by name (JACOBIAN_NONFINITE), counted in ``stats["jacobian_nonfinite"]``.  ``halt``: how it stopped.
     """
-    r = Run(c, rtol, atol, solver, jacobian, max_steps)
+    r = Run(c, rtol, atol, solver, jacobian, max_steps, own_jacobian)
     r.rhs.present = present0.copy()
     y = np.array(y0, dtype=float)
     stopped = set_inputs(c, r.rhs, t0, dict(inputs0 or {}), first=True)

@@ -4,7 +4,8 @@
 Both walks (integrate_sens's ode23s, integrate's scipy BDF) count every adaptive step tried, accepted and rejected;
 ``max_steps`` (None: no limit) comes from the caller, and at the limit the walk stops by name (ODE_MAX_STEPS) with
 where (s_fail), the step size, the counts, the stiffest cell and the trajectory up to s_fail; every other stop gives
-the same record (``halt``).  Without a limit (the old path) every walk is byte for byte what it was: digests taken on the tree before this card (065ac14).
+the same record (``halt``).  ``own_jacobian=True``: no walk takes the last finite J for a non-finite one.  With
+neither (the old path) every walk is byte for byte what it was: digests taken on the tree before this card (065ac14).
 Given small systems only (a 4-cell linear system, the flux model of test_jacobian), no patient."""
 from __future__ import annotations
 
@@ -102,8 +103,8 @@ BEFORE = {"isens_lin": "f4041056997acfcc", "bdf_lin": "72ace93774d59ce1"} | (
 
 
 class OldPathUnchanged(unittest.TestCase):
-    def test_no_limit_as_before(self):
-        for name, (r, kind) in old_walks(max_steps=None).items():
+    def test_no_limit_and_stand_in_as_before(self):
+        for name, (r, kind) in old_walks(max_steps=None, own_jacobian=False).items():
             with self.subTest(walk=name):
                 self.assertEqual(digest(r, kind), BEFORE[name])
                 self.assertIsNone(r.halt) if not r.stopped else self.assertIsNotNone(r.halt)
@@ -278,6 +279,42 @@ class BdfLimit(unittest.TestCase):
         r = integrate.run(c, y, present, 0.0, 10.0, rtol=1e-6, atol=1e-8, jacobian="analytic")
         self.assertEqual(r.halt.kind, "STATE_OUT_OF_DOMAIN")
         self.assertLess(r.halt.t, 2.0)
+
+
+class OwnJacobian(unittest.TestCase):
+    """The switch of 第 4 节 derived: a walk without sensitivities takes no stand-in either; a non-finite J rejects the
+    step and shrinks it, at the bottom the walk stops by name, counted."""
+
+    def test_values_only_ode23s(self):
+        c, y, p = flux()
+        with nan_j(lambda t: 3.0 <= t <= 4.0):
+            r = isens.run(c, y, p, 0.0, 10.0, inputs0=DOSE, t_out=[5.0, 10.0], sens=False, own_jacobian=True, **FD)
+        self.assertEqual(r.halt.kind, "JACOBIAN_NONFINITE")
+        self.assertIn(isens.JACOBIAN_NONFINITE, r.stopped[0].message)
+        self.assertGreater(r.stats["jacobian_nonfinite"], 0)
+        self.assertEqual(r.stats["stale_jacobian"], 0)
+        self.assertLess(r.t_end, 4.0)
+        self.assertGreaterEqual(r.t_end, 3.0 - 1e-9)
+
+    def test_bdf(self):
+        c, y, p = flux()
+        with nan_j(lambda t: t >= 3.0):
+            r = integrate.run(c, y, p, 0.0, 10.0, inputs0=DOSE, changes=(Change(5.0, inputs=DOSE),),
+                              t_out=[2.0, 5.0, 10.0], jacobian="analytic", own_jacobian=True, **FD)
+        self.assertEqual(r.halt.kind, "JACOBIAN_NONFINITE")
+        self.assertIn("JACOBIAN_NONFINITE", r.stopped[0].message)
+        self.assertGreater(r.stats["jacobian_nonfinite"], 0)
+        self.assertEqual(r.stats["stale_jacobian"], 0)
+        self.assertLessEqual(r.t_end, 5.0)
+
+    def test_off_takes_the_stand_in_as_before(self):
+        c, y, p = flux()
+        with nan_j(lambda t: t >= 3.0):
+            r = integrate.run(c, y, p, 0.0, 10.0, inputs0=DOSE, changes=(Change(5.0, inputs=DOSE),),
+                              t_out=[2.0, 5.0, 10.0], jacobian="analytic", **FD)
+        self.assertEqual(r.stopped, [])
+        self.assertGreater(r.stats["stale_jacobian"], 0)
+        self.assertEqual(r.stats["jacobian_nonfinite"], 0)
 
 
 if __name__ == "__main__":
