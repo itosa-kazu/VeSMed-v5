@@ -120,14 +120,16 @@ class Solver(BDF):
     GMRES.
     """
 
-    def __init__(self, *args, stats: dict, linear: str, limit: int | None = None, **kwargs):
+    def __init__(self, *args, stats: dict, linear: str, limit: int | None = None, used: int = 0, **kwargs):
         # s12 card 2: every step scipy tries is counted.  scipy retries a rejected step inside one step() call
         # (_step_impl's loop: Newton not converging, or the error test failing); those are counted here as they
         # begin.  scipy reads ``self.newton_tol`` once for every Newton solve it starts and nowhere else in a step
         # (tests/v8/test_ode_max_steps.py holds scipy's source to that); a solve that follows a fresh Jacobian (njev
         # moved since the last read) retries the same step, any other begins a new one.  ``limit``: the run's
-        # max_steps; a new step that would pass it raises MaxSteps before it is tried.
+        # max_steps; a new step that would pass it raises MaxSteps before it is tried.  ``used``: the steps the walk's
+        # earlier runs took (s12 card 2b, 工头裁定 2): the limit is the whole walk's.
         self._stats, self._limit, self._tried, self._njev_seen = stats, limit, 0, None
+        self._used = used
         super().__init__(*args, **kwargs)
         from .integrate_sens import Linear
         krylov = linear == "gmres"
@@ -165,7 +167,7 @@ class Solver(BDF):
         if self._njev_seen is None or self.njev == self._njev_seen:     # not a retry after a fresh J: a new step
             st = self._stats
             if self._limit is not None and \
-                    st["steps"] + st["rejected"] + st["bdf_rejected"] + self._tried >= self._limit:
+                    self._used + st["steps"] + st["rejected"] + st["bdf_rejected"] + self._tried >= self._limit:
                 raise MaxSteps
             self._tried += 1
         self._njev_seen = self.njev
@@ -189,12 +191,13 @@ class Solver(BDF):
 
 class Run:
     def __init__(self, c: Compiled, rtol: float, atol, solver: str = "lu", jacobian: str = "difference",
-                 max_steps: int | None = None, own_jacobian: bool = False):
+                 max_steps: int | None = None, own_jacobian: bool = False, steps_before: tuple[int, int] = (0, 0)):
         if solver not in ("lu", "gmres"):
             raise ValueError(f"solver must be 'lu' or 'gmres', not {solver!r}")
         if own_jacobian and jacobian != "analytic":
             raise ValueError("own_jacobian needs jacobian='analytic' (the grouped difference always stands in)")
         self.max_steps, self.own_jacobian = max_steps, own_jacobian      # s12 card 2
+        self.before = steps_before          # (accepted, rejected) by the walk's earlier runs (s12 card 2b)
         self.halt: ode_halt.Halt | None = None
         self.j_bad = False          # own_jacobian: a non-finite J handed to Newton since the last accepted step
         self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
@@ -224,7 +227,13 @@ class Run:
         self.stats["solver_starts"] += 1
         kw = dict(rtol=self.rtol, atol=self.atol, jac=self.own_jac if self.own_jacobian else self.jac,
                   first_step=first_step)
-        return Solver(self.watch, t, y, t_bound, stats=self.stats, linear=self.solver, limit=self.max_steps, **kw)
+        return Solver(self.watch, t, y, t_bound, stats=self.stats, linear=self.solver, limit=self.max_steps,
+                      used=sum(self.before), **kw)
+
+    def counts(self) -> tuple[int, int]:
+        """The whole walk's (accepted, rejected): the earlier runs' and this one's (s12 card 2b, 工头裁定 2)."""
+        st = self.stats
+        return self.before[0] + st["steps"], self.before[1] + st["rejected"] + st["bdf_rejected"]
 
     def own_jac(self, t: float, y: np.ndarray):
         """J at (t, y) as it is (``own_jacobian``, 第 4 节 derived): a non-finite one goes to Newton, whose matrix is
@@ -237,8 +246,7 @@ class Run:
 
     def halted(self, kind: str, t: float, h: float | None, problems: list[Problem]) -> list[Problem]:
         """The stop's record (``ode_halt.Halt``, s_fail = t) next to its words, unchanged."""
-        st = self.stats
-        self.halt = ode_halt.Halt(kind, t, h, st["steps"], st["rejected"] + st["bdf_rejected"], self.max_steps)
+        self.halt = ode_halt.Halt(kind, t, h, *self.counts(), self.max_steps)
         return problems
 
     def too_many(self, t: float, y: np.ndarray, h: float) -> list[Problem]:
@@ -247,9 +255,7 @@ class Run:
         with (the size of a step it retried inside it is scipy's own)."""
         J = self.jac(t, y, stand_in=False) if isinstance(self.jac, AnalyticJacobian) else self.jac(t, y)
         here = ode_halt.stiffest(self.c, J, self.rhs.evaluate(t, y), self.rhs.present)
-        st = self.stats
-        self.halt = ode_halt.Halt(ode_halt.ODE_MAX_STEPS, t, h, st["steps"], st["rejected"] + st["bdf_rejected"],
-                                  self.max_steps, here)
+        self.halt = ode_halt.Halt(ode_halt.ODE_MAX_STEPS, t, h, *self.counts(), self.max_steps, here)
         return [ode_halt.max_steps_problem(self.c, self.halt)]
 
     def watch(self, t: float, y: np.ndarray) -> np.ndarray:
@@ -521,7 +527,8 @@ def set_inputs(c: Compiled, rhs: Rhs, t: float, given: Mapping, first: bool) -> 
 def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), t_out=(),
         rtol: float = RTOL, atol=ATOL, solver: str = "lu", jacobian: str = "difference",
-        max_steps: int | None = None, own_jacobian: bool = False) -> Result:
+        max_steps: int | None = None, own_jacobian: bool = False, steps_before: tuple[int, int] | None = None
+        ) -> Result:
     """Integrate from (t0, y0) to t_stop.
 
     An output at a change time shows the state just before the change; an output
@@ -534,8 +541,23 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     (``ode_halt.ODE_MAX_STEPS``).  None: no limit (the old path).  ``own_jacobian``: Newton gets every J as it is,
     never the last finite one; a non-finite J fails Newton, scipy refreshes J or halves the step, at the bottom the
     run stops by name (JACOBIAN_NONFINITE), counted in ``stats["jacobian_nonfinite"]``.  ``halt``: how it stopped.
+
+    s12 card 2b (工头裁定 2 on card 2's NEED_FOREMAN 第 2 条): ``max_steps`` is the limit of the whole walk forward, and
+    a walk done in several runs passes with it ``steps_before`` = (accepted, rejected) its earlier runs took (no
+    default: the two go together, one without the other is a ValueError).  The comparison with the limit and the
+    counts in ``halt`` (and so in the stop's words) are the whole walk's; ``stats["walk_accepted"]`` /
+    ``stats["walk_rejected"]`` hand back the running total, which the caller passes on to the next run as it is.  They
+    are there only when the two numbers were given (a total, not a per-run count to be summed); without them the run
+    is as before.
     """
-    r = Run(c, rtol, atol, solver, jacobian, max_steps, own_jacobian)
+    if (max_steps is None) != (steps_before is None):
+        raise ValueError("max_steps 和 steps_before 要一起给（整次前推的上限、前几次已用的步数；工头裁定 2）")
+    before = (0, 0)
+    if steps_before is not None:
+        before = tuple(steps_before)
+        if len(before) != 2 or not all(isinstance(k, int) and not isinstance(k, bool) and k >= 0 for k in before):
+            raise ValueError(f"steps_before 要 (接受, 拒绝) 两个不为负的整数，读到 {steps_before!r}")
+    r = Run(c, rtol, atol, solver, jacobian, max_steps, own_jacobian, before)
     r.rhs.present = present0.copy()
     y = np.array(y0, dtype=float)
     stopped = set_inputs(c, r.rhs, t0, dict(inputs0 or {}), first=True)
@@ -568,8 +590,9 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
             break
         t, y, stopped = r.segment(t, t_next, y, outs)
     if stopped and r.halt is None:       # at the start, a change, or the state at a breakpoint
-        r.halt = ode_halt.Halt(ode_halt.AT_BREAKPOINT, float(t), None, r.stats["steps"],
-                               r.stats["rejected"] + r.stats["bdf_rejected"], r.max_steps)
+        r.halt = ode_halt.Halt(ode_halt.AT_BREAKPOINT, float(t), None, *r.counts(), r.max_steps)
+    if steps_before is not None:
+        r.stats["walk_accepted"], r.stats["walk_rejected"] = r.counts()
     n_out = len(r.out_t)
     return Result(np.array(r.out_t), np.array(r.out_y).reshape(n_out, c.n),
                   np.array(r.out_p, dtype=bool).reshape(n_out, c.n), float(t), np.where(r.rhs.present, y, np.nan),

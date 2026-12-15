@@ -255,7 +255,8 @@ class BdfLimit(unittest.TestCase):
         self.assertEqual(full.stopped, [])
         for limit in (1, 5, total - 1):
             with self.subTest(limit=limit):
-                r = integrate.run(c, y, p, 0.0, 10.0, t_out=outs, jacobian="analytic", max_steps=limit, **LOOSE)
+                r = integrate.run(c, y, p, 0.0, 10.0, t_out=outs, jacobian="analytic", max_steps=limit,
+                                  steps_before=(0, 0), **LOOSE)
                 h = r.halt
                 self.assertEqual(h.kind, ode_halt.ODE_MAX_STEPS)
                 self.assertEqual(r.stats["steps"] + r.stats["rejected"] + r.stats["bdf_rejected"], limit)
@@ -269,7 +270,8 @@ class BdfLimit(unittest.TestCase):
                 self.assertIn("ODE_MAX_STEPS", r.stopped[0].message)
                 if limit == total - 1:
                     self.assertEqual(r.stats["bdf_rejected"], full.stats["bdf_rejected"])
-        r = integrate.run(c, y, p, 0.0, 10.0, t_out=outs, jacobian="analytic", max_steps=total, **LOOSE)
+        r = integrate.run(c, y, p, 0.0, 10.0, t_out=outs, jacobian="analytic", max_steps=total,
+                          steps_before=(0, 0), **LOOSE)
         self.assertEqual(r.stopped, [])
 
     def test_a_real_crossing(self):
@@ -315,6 +317,73 @@ class OwnJacobian(unittest.TestCase):
         self.assertEqual(r.stopped, [])
         self.assertGreater(r.stats["stale_jacobian"], 0)
         self.assertEqual(r.stats["jacobian_nonfinite"], 0)
+
+
+
+class BdfWholeWalk(unittest.TestCase):
+    """工头裁定 2（s12 卡 2 NEED_FOREMAN 第 2 条，卡 2b 第一步）: one walk forward done in several ``integrate.run``
+    calls takes the whole walk's limit and the steps its earlier runs used (``steps_before`` = (accepted, rejected),
+    no default: with ``max_steps`` it must be given); the comparison and the counts the stop reports by name are the
+    whole walk's, and ``stats`` hands back the running total for the caller to pass on as it is."""
+
+    def halves(self, limit, mid=5.0):
+        _, c, y, p = lin()
+        a = integrate.run(c, y, p, 0.0, mid, jacobian="analytic", max_steps=limit, steps_before=(0, 0), **LOOSE)
+        if a.halt is not None:
+            return a, None
+        b = integrate.run(c, a.y_end, a.present_end, mid, 10.0, jacobian="analytic", max_steps=limit,
+                          steps_before=(a.stats["walk_accepted"], a.stats["walk_rejected"]), **LOOSE)
+        return a, b
+
+    def test_the_two_numbers_go_together(self):
+        _, c, y, p = lin()
+        with self.assertRaises(ValueError):
+            integrate.run(c, y, p, 0.0, 1.0, jacobian="analytic", max_steps=10, **LOOSE)
+        with self.assertRaises(ValueError):
+            integrate.run(c, y, p, 0.0, 1.0, jacobian="analytic", steps_before=(0, 0), **LOOSE)
+
+    def test_running_total_in_stats(self):
+        a, b = self.halves(10 ** 6)
+        own = lambda r: (r.stats["steps"], r.stats["rejected"] + r.stats["bdf_rejected"])   # noqa: E731
+        self.assertEqual((a.stats["walk_accepted"], a.stats["walk_rejected"]), own(a))
+        self.assertEqual((b.stats["walk_accepted"], b.stats["walk_rejected"]),
+                         (own(a)[0] + own(b)[0], own(a)[1] + own(b)[1]))
+        self.assertEqual(b.stopped, [])
+
+    def test_no_running_total_without_a_limit(self):
+        _, c, y, p = lin()
+        r = integrate.run(c, y, p, 0.0, 10.0, jacobian="analytic", **LOOSE)
+        self.assertNotIn("walk_accepted", r.stats)
+        self.assertNotIn("walk_rejected", r.stats)
+
+    def test_the_limit_is_the_whole_walks(self):
+        from v8 import ode_halt
+        a, b = self.halves(10 ** 6)
+        used = a.stats["walk_accepted"] + a.stats["walk_rejected"]
+        total = b.stats["walk_accepted"] + b.stats["walk_rejected"]
+        self.assertGreater(total - used, 3)
+        for limit in (used + 1, used + 3, total - 1):
+            with self.subTest(limit=limit):
+                a2, b2 = self.halves(limit)
+                self.assertIsNone(a2.halt)
+                h = b2.halt
+                self.assertEqual(h.kind, ode_halt.ODE_MAX_STEPS)
+                self.assertEqual(h.limit, limit)
+                self.assertEqual(h.accepted + h.rejected, limit)
+                self.assertEqual((h.accepted, h.rejected), (b2.stats["walk_accepted"], b2.stats["walk_rejected"]))
+                self.assertEqual(h.accepted, a2.stats["steps"] + b2.stats["steps"])
+                self.assertIn(f"上限 {limit}（接受 {h.accepted} + 拒绝 {h.rejected}）", b2.stopped[0].message)
+        a3, b3 = self.halves(total)
+        self.assertEqual(b3.stopped, [])
+
+    def test_already_at_the_limit(self):
+        from v8 import ode_halt
+        _, c, y, p = lin()
+        r = integrate.run(c, y, p, 0.0, 10.0, jacobian="analytic", max_steps=7, steps_before=(5, 2), **LOOSE)
+        self.assertEqual(r.halt.kind, ode_halt.ODE_MAX_STEPS)
+        self.assertEqual((r.halt.accepted, r.halt.rejected), (5, 2))
+        self.assertEqual(r.stats["steps"] + r.stats["rejected"] + r.stats["bdf_rejected"], 0)
+        self.assertEqual(r.halt.t, 0.0)
 
 
 if __name__ == "__main__":
