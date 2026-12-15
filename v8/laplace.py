@@ -399,6 +399,16 @@ def remaining(st: State, free: Sequence[int] | None = None) -> float:
         return math.inf
 
 
+def log_erfcx(x: float) -> float:
+    """ln erfcx(x).  As written, math.log(erfcx(x)), where erfcx(x) is a float; where it is past the floats (x below
+    about −26.6, where erfcx(x) ≈ 2 e^(x²)) the same number as x² + ln 2 + ln Φ(−√2 x) (erfc(x) = 2 Φ(−√2 x)),
+    instead of ln(inf) = +inf (run9 12-15: a held onset's truncated boundary term came out +inf there)."""
+    v = float(special.erfcx(x))
+    if math.isfinite(v):
+        return math.log(v)
+    return x * x + math.log(2.0) + float(special.log_ndtr(-math.sqrt(2.0) * x))
+
+
 def truncated(g: np.ndarray, a: np.ndarray) -> float | None:
     """log ∫_{s ≥ 0} exp(gᵀs − ½ sᵀ a s) ds − log ∫ exp(−½ sᵀ a s) ds, for one or two dimensions (None for more,
     or when a is not positive definite): what the truncated boundary approximation adds to the Laplace evidence."""
@@ -408,12 +418,16 @@ def truncated(g: np.ndarray, a: np.ndarray) -> float | None:
     if m > 2 or np.any(np.linalg.eigvalsh(a) <= 0):
         return None
     if m == 1:
-        return math.log(0.5 * float(special.erfcx(-g[0] / math.sqrt(2.0 * a[0, 0]))))
+        x = -g[0] / math.sqrt(2.0 * a[0, 0])
+        v = float(special.erfcx(x))
+        if math.isfinite(v):
+            return math.log(0.5 * v)
+        return x * x + float(special.log_ndtr(-math.sqrt(2.0) * x))     # ln(½ erfcx(x)) where erfcx(x) is past the floats
     # s2 in closed form given s1, then s1 by quadrature; h(s1) = log of the integrand (½ log(π / 2a22) left out)
     a11, a12, a22 = float(a[0, 0]), float(a[0, 1]), float(a[1, 1])
 
     def h(s1: float) -> float:
-        return g[0] * s1 - 0.5 * a11 * s1 ** 2 + math.log(float(special.erfcx(-(g[1] - a12 * s1) / math.sqrt(2.0 * a22))))
+        return g[0] * s1 - 0.5 * a11 * s1 ** 2 + log_erfcx(-(g[1] - a12 * s1) / math.sqrt(2.0 * a22))
     marg = a11 - a12 ** 2 / a22          # where s1 would peak with s2 free on both sides
     top = max(h(0.0), h(max(0.0, (g[0] - a12 * g[1] / a22) / marg)))
     inner, _ = integrate.quad(lambda s1: math.exp(h(s1) - top), 0.0, math.inf, epsabs=0.0, epsrel=TOL)
