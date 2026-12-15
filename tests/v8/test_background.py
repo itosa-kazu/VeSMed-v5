@@ -122,9 +122,10 @@ class Timetable(unittest.TestCase):
         inp = BG.inputs["bg.smoke"]
         z = {k: 0.0 for k, _ in inp.dists}
         z["start_age_years"] = 50.0                                       # a start far beyond the presentation age
-        item, found = B.one_item(inp, {"present": True, "pack_years": 10.0}, lambda n: 0.0, 0.5, 1.0, z, 64.0, 0)
+        item, found = B.one_item(inp, {"present": True, "pack_years": 10.0}, lambda n: 0.0, 0.5, 1.0, z, 64.0, 0,
+                                   BG.config)
         (start, end, intensity), = item.segments
-        self.assertEqual((found, end, start), ([], None, 64.0 - B.PACK_YEARS_MIN_SPAN_YEARS))
+        self.assertEqual((found, end, start), ([], None, 64.0 - BG.config.model["pack_years_min_span_years"]))
         self.assertAlmostEqual(intensity, 10.0 / 0.25)
         self.assertIn("跨度", item.notes[0])
 
@@ -137,7 +138,7 @@ class TimeCourseOwnFields(unittest.TestCase):
     def one(self, given, u_quit, age=64.0):
         inp = BG.inputs["bg.smoke"]
         z = {k: 0.0 for k, _ in inp.dists}
-        item, found = B.one_item(inp, given, lambda n: 0.0, 0.5, u_quit, z, age, 0)
+        item, found = B.one_item(inp, given, lambda n: 0.0, 0.5, u_quit, z, age, 0, BG.config)
         self.assertEqual(found, [])
         return item
 
@@ -227,12 +228,12 @@ class BelowReferenceAge(unittest.TestCase):
         _, sch, found = person({"bg.sex_female": {"present": True}, "bg.preg": {"present": False},
                                 "bg.allergen": {"present": False}}, age=age)
         self.assertEqual((found, sch.t_start), ([], t0))
-        Tr.into_schedule(sch, Tr.Plan(windows={"input.x": [(-90.0, math.inf, 1.0)]}))
+        Tr.into_schedule(sch, Tr.Plan(windows={"input.x": [(-90.0, math.inf, 1.0)]}), BG.config)
         self.assertEqual(sch.t_start, t0 - 90.0)
         self.assertEqual(sch.windows["bg.sex_female"], [(t0 - 90.0, t0, 1.0)])
         self.assertEqual(sch.windows["input.x"], [(t0 - 90.0, t0, 1.0)])
         _, sch, _ = person(age=age)                                              # preg opens it 3000 h back
-        Tr.into_schedule(sch, Tr.Plan(windows={"input.x": [(-400.0, -1.0, 2.0)]}))
+        Tr.into_schedule(sch, Tr.Plan(windows={"input.x": [(-400.0, -1.0, 2.0)]}), BG.config)
         self.assertEqual(sch.t_start, t0 - 3000.0)                              # unchanged: 3000 > 168
         self.assertEqual(sch.windows["input.x"], [(t0 - 168.0, t0 - 1.0, 2.0)])  # the treatment itself: 168 h back
         self.assertEqual(sch.windows["bg.sex_female"], [(t0 - 3000.0, t0, 1.0)])

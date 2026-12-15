@@ -19,6 +19,7 @@ from typing import Any
 
 from .names import NameTable, Place, closest
 from .problems import Problem
+from .model_config import FILE as CONFIG_FILE
 from .yaml_load import Tree, YMap, YSeq, where_join
 
 # 约定 1.1: the four scales.
@@ -380,8 +381,10 @@ def check_tree(tree: Tree) -> Schema:
     """All cells and the population start of every file in ``tree``; all problems at once."""
     s = Schema()
     pending: list = []
+    config = f"{tree.root_display}/{CONFIG_FILE}"   # 约定 0.1: checked by model_config.check, not here
     for display in sorted(tree.docs):
-        read_file(s, display, tree.docs[display], pending)
+        if display != config:
+            read_file(s, display, tree.docs[display], pending)
     for display, item, where in pending:   # after every name is known
         read_pop_var(s, display, item, where)
     check_completeness(s)

@@ -60,6 +60,7 @@ class Treatment:
 class TreatmentSchema:
     treatments: dict[str, Treatment] = field(default_factory=dict)   # treatment_id -> Treatment
     problems: list[Problem] = field(default_factory=list)
+    config: object = None      # model_config.Config, set by background_schema.load (§8 第 2 条 reads it; 约定 0.1)
 
     def by_input(self) -> dict[str, Treatment]:
         return {t.input: t for t in self.treatments.values()}

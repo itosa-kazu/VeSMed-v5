@@ -30,7 +30,7 @@ import numpy as np
 from . import curves
 from .names import Place, closest
 from .problems import Problem
-from .schema import NONNEG, UNIT, Schema, describe, is_number
+from .schema import CONFIG_FILE, NONNEG, UNIT, Schema, describe, is_number
 from .yaml_load import Tree, YMap, YSeq, where_join
 
 ROLES = ("production", "clearance", "signed_rate", "target_equilibrium", "transfer")
@@ -615,9 +615,10 @@ def check_fluxes(tree: Tree, s: Schema, inputs: dict[str, Place] | None = None) 
     fs = FluxSchema()
     scanned_inputs, fs.derived = outside_names(tree)
     fs.inputs = dict(scanned_inputs if inputs is None else inputs)
+    config = f"{tree.root_display}/{CONFIG_FILE}"   # 约定 0.1: checked by model_config.check, not here
     for display in sorted(tree.docs):
         doc = tree.docs[display]
-        if not isinstance(doc, YMap):
+        if not isinstance(doc, YMap) or display == config:
             continue
         if is_disease_file(doc) or f"/{DISEASE_DIR}/" in f"/{display}":
             disease_top(fs, display, doc)

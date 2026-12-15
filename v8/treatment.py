@@ -8,9 +8,10 @@ from presentation (t0 = 0 h; before it negative).
 
 - start_h: null (t6c §8 第 2 条, a medication on before presentation whose
   start is not written): continuous treatments only.  At or above the
-  reference age it is on from max(reference_age_years, age_t0 - 1.0) years
-  (``UNKNOWN_START_BACK_YEARS``, at most 8766 h back); below it from t0 - 168 h
-  (``YOUNG_BACK_H``, §6.2).  ``read`` needs the presentation age and the
+  reference age it is on from max(reference_age_years, age_t0 -
+  adult_chronic_med_lookback_years) years; below it from t0 -
+  young_pretreatment_lookback_h (§6.2); both from model_config.yaml (t6h §8
+  第 2 条, 0.1; ``tx.config``).  ``read`` needs the presentation age and the
   reference age for it (``age_t0``, ``ref_age``); without them it stops by name.
 - stop_h: null = on to the end of the case (still on, or the stop not written;
   ``stop_unreported: true`` only records which).
@@ -29,7 +30,8 @@ The same timetable serves both sides of presentation:
   declared as already on before t0 is on in its window, not forced to 0);
   without any declared treatment every input.* stays 0.0 as before.  Below
   the reference age (§6.2) such a treatment is part of the short window, cut
-  at t0 - 168 h (``YOUNG_BACK_H``), and the window reaches back to it;
+  at t0 - young_pretreatment_lookback_h (model_config.yaml), and the window
+  reaches back to it;
 - after it, ``Plan.inputs_at`` / ``Plan.changes`` give the inputs and the
   breakpoints for ``integrate.run`` in the same hours.
 
@@ -59,12 +61,12 @@ REQUIRED = ("treatment_id", "start_h", "stop_h")
 RENAMED = {"dose_text": "raw_dose_note"}
 INPUT = "input."
 FILE = "(治疗)"
-# 写法约定 §6.2 (未满 20 岁那一条) and §6.3 第 4 条, written there as a number: below the reference age, a treatment
-# already on before presentation is taken into the short window at most back to t0 - 168 h.
-YOUNG_BACK_H = 168.0
-# 写法约定 t6c §8 第 2 条 (start_h: null), written there as a number: at or above the reference age a continuous
-# treatment whose start is not written is on from max(reference_age_years, age_t0 - 1.0) years.
-UNKNOWN_START_BACK_YEARS = 1.0
+# 写法约定 t6h §6.2 (未满 20 岁那一条), §6.3 第 4 条 and §8 第 2 条: below the reference age a treatment already on before
+# presentation comes on at most back to t0 - young_pretreatment_lookback_h; at or above it a continuous treatment
+# whose start is not written is on from max(reference_age_years, age_t0 - adult_chronic_med_lookback_years) years.
+# Both 「从 model/model_config.yaml 读取」: the model's Config (``tx.config`` here, ``Model.config`` for into_schedule).
+YOUNG_LOOKBACK = "young_pretreatment_lookback_h"
+ADULT_LOOKBACK = "adult_chronic_med_lookback_years"
 
 
 @dataclass(frozen=True)
@@ -144,11 +146,12 @@ def read(tx: TreatmentSchema, entries: Sequence[Mapping[str, Any]], age_t0: floa
     return plan, problems
 
 
-def unknown_start(age_t0: float, ref_age: float) -> float:
-    """Where a continuous treatment with start_h: null comes on, in case hours (t6c §8 第 2 条)."""
+def unknown_start(age_t0: float, ref_age: float, config) -> float:
+    """Where a continuous treatment with start_h: null comes on, in case hours (t6h §8 第 2 条); ``config`` the model's
+    ``model_config.Config``."""
     if age_t0 >= ref_age:
-        return -min(UNKNOWN_START_BACK_YEARS, age_t0 - ref_age) * HOURS_PER_YEAR
-    return -YOUNG_BACK_H
+        return -min(config.model[ADULT_LOOKBACK], age_t0 - ref_age) * HOURS_PER_YEAR
+    return -config.model[YOUNG_LOOKBACK]
 
 
 def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str], age_t0: float | None = None,
@@ -219,7 +222,7 @@ def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str], age_t0: float
             f"（age_t0 = {age_t0!r}，reference_age_years = {ref_age!r}）", f"{where}.start_h")
     if out:
         return None, out
-    begin = float(start) if start is not None else unknown_start(float(age_t0), float(ref_age))
+    begin = float(start) if start is not None else unknown_start(float(age_t0), float(ref_age), tx.config)
     if t.mode == "continuous" and stop is not None and not stop > begin:
         what = f"start_h = {start!r}" if start is not None else f"start_h: null 定下的起点 {begin:g} h（约定 t6c 8 第 2 条）"
         bad(f"stop_h = {stop!r} 不在 {what} 之后", f"{where}.stop_h")
@@ -238,16 +241,18 @@ def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str], age_t0: float
                  route if isinstance(route, str) else t.default_route, on, off, value), out
 
 
-def into_schedule(sch: Schedule, plan: Plan) -> None:
+def into_schedule(sch: Schedule, plan: Plan, config) -> None:
     """The part of each window before presentation that lies inside the background walk, on the walk's hours
     (t_walk = t_end + t_case; §6.3 第 4 条).  A part outside the walk is listed in ``sch.skipped``.
 
     Presentation below the reference age (§6.2, the a1 copy): the short window covers the treatments on before
-    presentation too, each cut at t0 - 168 h; the walk then starts at the earliest of the short items and these
-    cut treatments, and binary items are 1.0 over that whole window (全程)."""
+    presentation too, each cut at t0 - young_pretreatment_lookback_h (``config``: the model's model_config.Config);
+    the walk then starts at the earliest of the short items and these cut treatments, and binary items are 1.0 over
+    that whole window (全程)."""
+    back = config.model[YOUNG_LOOKBACK] if sch.young else None
     if sch.young:
-        starts = [max(on, -YOUNG_BACK_H) for w in plan.windows.values() for on, off, _ in w
-                  if on < 0.0 and max(on, -YOUNG_BACK_H) < min(off, 0.0)]
+        starts = [max(on, -back) for w in plan.windows.values() for on, off, _ in w
+                  if on < 0.0 and max(on, -back) < min(off, 0.0)]
         if starts and sch.t_end + min(starts) < sch.t_start:
             sch.t_start = sch.t_end + min(starts)
             for name in sch.binary:
@@ -257,10 +262,10 @@ def into_schedule(sch: Schedule, plan: Plan) -> None:
         for on, off, v in plan.windows[name]:
             if on >= 0.0:   # starts at or after presentation: not part of the walk to presentation
                 continue
-            if sch.young and on < -YOUNG_BACK_H:
+            if sch.young and on < -back:
                 sch.skipped.append(f"{name} 从就诊前 {-on:g} h 起开；就诊未满 {sch.ref_age:g} 岁，短期窗最多往前到就诊前 "
-                                   f"{YOUNG_BACK_H:g} h（约定 6.2），之前那段不在前推里")
-                on = -YOUNG_BACK_H
+                                   f"{back:g} h（约定 6.2），之前那段不在前推里")
+                on = -back
             a, b = sch.t_end + on, sch.t_end + min(off, 0.0)
             if a < sch.t_start:
                 sch.skipped.append(f"{name} 从就诊前 {-on:g} h 起开；前推从就诊前 {sch.t_end - sch.t_start:g} h 起，"

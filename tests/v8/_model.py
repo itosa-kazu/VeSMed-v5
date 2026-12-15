@@ -4,6 +4,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+import _config
 from v8 import background_schema
 from v8.flux_compile import load
 from v8.names import Place
@@ -57,6 +58,7 @@ class Model:
         for rel, text in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_bytes(text.encode("utf-8"))
+        _config.write(root)   # 约定 0.1: model_config.yaml (unless a test wrote its own)
 
     def load(self, inputs: list[str] | None = None):
         with tempfile.TemporaryDirectory() as tmp:

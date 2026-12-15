@@ -156,7 +156,7 @@ class BeforePresentation(unittest.TestCase):
         p, _ = plan([{"treatment_id": "drug_a", "start_h": -5 * 8766.0, "stop_h": None, "dose": 20.0},   # chronic, on
                      {"treatment_id": "proc_c", "start_h": -20 * 8766.0, "stop_h": -100.0},              # began before 20
                      {"treatment_id": "proc_b", "start_h": 3.0, "stop_h": None}])                       # after t0
-        T.into_schedule(sch, p)
+        T.into_schedule(sch, p, M.config)
         self.assertEqual(sch.windows["input.drug_a"], [(t0 - 5 * 8766.0, t0, 0.5)])
         self.assertEqual(sch.windows["input.proc_c"], [(0.0, t0 - 100.0, 1.0)])
         self.assertNotIn("input.proc_b", sch.windows)
@@ -180,7 +180,7 @@ class BeforePresentation(unittest.TestCase):
         p, _ = plan([{"treatment_id": "drug_a", "start_h": -500.0, "stop_h": None, "dose": 20.0},   # cut at -168
                      {"treatment_id": "proc_c", "start_h": -50.0, "stop_h": -10.0},
                      {"treatment_id": "proc_b", "start_h": 3.0, "stop_h": None}])                  # after t0
-        T.into_schedule(sch, p)
+        T.into_schedule(sch, p, M.config)
         self.assertEqual(sch.t_start, t0 - 168.0)
         self.assertEqual(sch.windows["input.drug_a"], [(t0 - 168.0, t0, 0.5)])
         self.assertEqual(sch.windows["input.proc_c"], [(t0 - 50.0, t0 - 10.0, 1.0)])
@@ -188,7 +188,7 @@ class BeforePresentation(unittest.TestCase):
         self.assertIn("input.drug_a 从就诊前 500 h 起开；就诊未满 20 岁，短期窗最多往前到就诊前 168 h（约定 6.2），"
                       "之前那段不在前推里", sch.skipped)
         none = self.schedule(age)
-        T.into_schedule(none, plan([{"treatment_id": "proc_b", "start_h": 3.0, "stop_h": None}])[0])
+        T.into_schedule(none, plan([{"treatment_id": "proc_b", "start_h": 3.0, "stop_h": None}])[0], M.config)
         self.assertEqual(none.t_start, none.t_end)                          # only after t0: still no walk
 
     def test_group_walk_below_the_reference_age_with_a_treatment_on_before_presentation(self):

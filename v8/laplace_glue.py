@@ -16,7 +16,7 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
   to it there.  A disease with neural blocks is refused by name (b6 第 8 条: not compiled yet).
   The prior per onset: ln λ_h(P_pre(t)) from ``disease.onset_log_rate`` (its own derivative; the second by a
   central difference of that derivative) plus ln p(ξ) of the intensity distribution (closed form), plus
-  ln Δt_pres (``PRESENTATION_WINDOW_H``, t6d 7.1, q6 第 1 条) plus
+  ln Δt_pres (``presentation_window_h`` of model_config.yaml, t6h 7.1 and 0.1) plus
   ln p_lag(Δt = presented_at - t) of the disease's onset_lag_h (lognormal, closed form): 写法约定 t5e 7.1 puts the
   lag into the onset time's prior ("起病与就诊呈现的联合先验密度为瞬时发生率 λ_h(P_pre(t_onset)) 与滞后先验密度
   p_lag(t0 - t_onset) 之积", Gemini 12-14 16:27), so ``lag`` is on by default (``lag=False`` leaves it out, for
@@ -39,9 +39,6 @@ import numpy as np
 from . import disease as D, integrate_sens, laplace, likelihood as lk
 from .integrate_sens import DIFF
 
-# 写法约定 t6d 7.1 (q6 第 1 条): the clinical presentation window Δt_pres each onset prior is multiplied by, so that
-# Δt_pres · λ_h is dimensionless: 「presentation_window_h = 168.0（7 天 = 1 周）」.
-PRESENTATION_WINDOW_H = 168.0
 
 
 def log_symmetry(disease_ids) -> float:
@@ -292,10 +289,10 @@ class Onsets:
 
     def onset_log_prior(self, k: int, t: float) -> tuple[float, float, float]:
         """(ln p(instance k's onset at t), d/dt, -d²/dt²): its time prior times the presentation window Δt_pres
-        (``PRESENTATION_WINDOW_H``, 7.1: ln(Δt_pres · λ_h)) times the onset_lag_h density (7.1) when the lag is on; the
+        (``presentation_window_h``, read from model_config.yaml: t6h 7.1 ln(Δt_pres · λ_h), 0.1) times the onset_lag_h density (7.1) when the lag is on; the
         onset-time part of ``log_prior`` (the intensity's and the symmetry's are the rest)."""
         lt, dt, it = self.time_priors[k](t)
-        lt = lt + math.log(PRESENTATION_WINDOW_H)
+        lt = lt + math.log(self.dm.model.config.model["presentation_window_h"])
         if self.lag:
             ll, dl, il = lag_prior(self.dm.diseases[self.instances[k][0]], self.presented_at - t)
             lt, dt, it = lt + ll, dt - dl, it + il       # Δt = presented_at - t: d/dt = -d/dΔt, d²/dt² = d²/dΔt²

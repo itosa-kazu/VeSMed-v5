@@ -16,7 +16,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import domain_warn
+from . import domain_warn, model_config
 from .background_schema import Model, load
 from .flux_schema import block_items
 from .problems import render
@@ -48,8 +48,12 @@ def check_report(m: Model, tag: str) -> str:
            "这一次核了：格、人群起点、通路（fluxes，含背景文件里的）、代数量（derived）、小网络（neural_blocks）、"
            "背景输入与先验（background_inputs）、baseline_shifts、events、variables_written；"
            "treatments/ 的文件（treatments 段、fluxes、variables_written；每种治疗的细表见治疗读核 report_treatment）；"
-           "observations/ 的文件只认了顶层段（它们的读核是 python -m v8.observe）。没核的段见「这一批没核的段」。", ""]
+           "observations/ 的文件只认了顶层段（它们的读核是 python -m v8.observe）；"
+           "model_config.yaml 的 model_config、inference_config 两段逐键核了类型和范围（约定 0.1）。"
+           "没核的段见「这一批没核的段」。", ""]
     out.append(render(m.problems).rstrip("\n") if m.problems else "没有问题。")
+    out += ["", f"model_config.yaml（约定 0.1；程序从这里读这些数，代码里没有别的值）：", ""]
+    out += model_config.lines_for_report(m.config) if m.config is not None else ["  读不出来（问题见上）。"]
     if m.warnings:
         out += ["", "告警（不算错，单列；约定 6.4 第 5 条）：", ""] + [render(m.warnings).rstrip("\n")]
     warned = [p for p in domain_warn.warnings(m.loaded) if "/background_mechanisms/" in f"/{p.file}"]

@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 
 from . import (ask_pool, ask_probes, ask_start, audit_is, case_io, case_names, disease, ensemble, hypotheses, laplace_glue,
-               observe, posterior, report_case, treatment)
+               observe, posterior, report_case, s12, treatment)
 
 QUANTILES = (0.1, 0.5, 0.9)     # the posterior ranges printed: 10 % / median / 90 % (display only)
 
@@ -87,26 +87,29 @@ def record_row(r: hypotheses.Record) -> dict:
 def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),
         audit_budget: int = 64, cache: Path | None = None, res: dict | None = None,
         progress: Path | None = None, limit_s: float | None = None, workers: int = 1, hold: dict | None = None,
-        given: dict | None = None) -> dict:
+        given: dict | None = None, search: str = "old") -> dict:
     """``workers`` > 1: the people's walks of steps 2 and 4/6, the search's passes and steps 8-11's walks run on that
     many processes (``ask_pool``; same numbers); the pool is opened first, so its workers start and load the model
     while this process reads.  ``hold``: stop before the search and leave the problem there (``hold["problem"]``;
     what a worker of the pool builds).  ``given`` (a worker of the pool): the model ("dm"), the group ("group") and
     the starts ("starts": states, input notes, seconds) the entry already has; steps 0, 2 and 4/6 take them as they
-    are instead of loading and walking."""
+    are instead of loading and walking.  ``search``: "old" (the search of hypotheses.search, as before) or "s12" (写法约定
+    t6h section 12, ``s12``: after step 0 it stops by name at the first step not built)."""
+    if search not in ("old", "s12"):
+        raise ValueError(f"--search 只认 old / s12，读到 {search!r}")
     pool = None
     if workers > 1 and given is None:
         pool = ask_pool.Pool(workers, (case_path, root, people, seed, ahead, audit_budget, cache, None, None, None))
     try:
         return _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progress, limit_s, workers, hold,
-                    given, pool)
+                    given, pool, search)
     finally:
         if pool is not None:
             pool.close()
 
 
 def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progress, limit_s, workers, hold, given,
-         pool) -> dict:
+         pool, search="old") -> dict:
     steps = Steps(progress)
     res = {} if res is None else res
     res.update({"case": str(case_path), "model": str(root), "people": people, "seed": seed,
@@ -134,6 +137,10 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
     res["observations"] = {oid: {"ja": o.name_ja, "en": o.name_en, "unit": o.unit, "kind": o.kind}
                            for oid, o in os_.entries.items()}
     steps.done(row)
+    if search == "s12":   # 写法约定 t6h section 12: built only as far as s12.BUILT says
+        row = steps("s12 新路（约定 t6h 第 12 节）")
+        steps.stop(row, s12.run(m, res))
+        return finish()
 
     # 1. the case
     row = steps("1 读病例")
@@ -444,6 +451,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cache", type=Path, default=None)
     ap.add_argument("--limit-s", type=float, default=None)
     ap.add_argument("--workers", type=int, default=1, help="processes for the search's passes and steps 8-11's walks (same numbers)")
+    ap.add_argument("--search", choices=("old", "s12"), default="old",
+                    help="old: the search as before; s12: 写法约定 t6h section 12 (stops by name where it is not built)")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     res: dict = {}
@@ -453,13 +462,15 @@ def main(argv: list[str] | None = None) -> int:
         watchdog(a.limit_s, res, a.out, progress)
     try:
         run(a.case, a.model_root, a.people, a.seed, tuple(a.ahead_h), a.audit_budget, a.cache, res, progress, a.limit_s,
-            a.workers)
+            a.workers, search=a.search)
     except Exception as exc:   # reported by name with where it happened, never hidden
         import traceback
         res["crash"] = f"{type(exc).__name__}: {exc}"
         res["traceback"] = traceback.format_exc()
     write(res, a.out)
-    return 0 if "crash" not in res else 1
+    if "crash" in res:
+        return 1
+    return res["s12"]["exit_code"] if "s12" in res else 0
 
 
 if __name__ == "__main__":

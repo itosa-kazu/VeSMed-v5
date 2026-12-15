@@ -8,8 +8,9 @@ not reported is drawn from the prior the model files write.  A time_course
 beside them is kept as given, not read: ``not_used`` prints it with the
 segments' own pack-years); ``pack_years`` alone: 0 = present false, > 0 = the
 prior fills the start age, whether and how long ago quit, then intensity =
-pack_years / D over that span D (D <= 0 is taken as the 0.25-year span
-ending where it ends: ``PACK_YEARS_MIN_SPAN_YEARS``); ``present: true`` alone:
+pack_years / D over that span D (D <= 0 is taken as the span of
+pack_years_min_span_years ending where it ends: model_config.yaml, t6h 6.4
+第 2 条); ``present: true`` alone:
 all from the prior.  Each input is
 drawn after the inputs its prior reads (6.2), and the prior is evaluated at the
 presentation age with those inputs' values at that moment.
@@ -74,12 +75,9 @@ SEGMENT_FIELDS = ("start_age_years", "end_age_years", "intensity")
 # kept as given, not read).
 CARRIED = {"time_course": ("pack_years",)}
 NOT_USED = "给了 segments，以 segments 为准；pack_years 只作元信息、不重复叠加（约定 t6c 6.4 第 2 条）"
-# 写法约定 t6c 6.4 第 2 条, written there as a number: pack_years > 0 alone and a drawn span D <= 0 -> the span is
-# taken as this many years (t6d 6.4 第 2 条, q6 第 6 条: 「不重抽 … 令 start_age = max(0.0, end_age - 0.25)」).
-PACK_YEARS_MIN_SPAN_YEARS = 0.25
-# t6d 6.4 第 2 条 (q6 第 6 条), written there as a number: that span's end, when it is <= 0, is taken as
-# min(age_t0, this) years (「若 end_age <= 0 则取 end_age = min(age_t0, 0.25)」).
-PACK_YEARS_END_AGE_FLOOR_YEARS = 0.25
+# 写法约定 t6h 6.4 第 2 条: pack_years > 0 alone and a drawn span D <= 0 -> 「不重抽，固定止点不动（若 end_age <= 0 则取
+# end_age = min(age_t0, pack_years_end_age_floor_years)）、令 start_age = max(0.0, end_age - pack_years_min_span_years)
+# （两参数均从 model/model_config.yaml 读取）」: both from the model's Config (``bg.config``, 0.1), passed to one_item.
 # t6d 6.4 第 2 条 (q6 第 4 条): a time_course reported without segments may also give these (start_age_years >= 0
 # and <= age_t0; currently_active true / false; quit_duration_years > 0, not with currently_active: true); what is
 # given is taken, the rest drawn from the prior.
@@ -250,14 +248,15 @@ def draw(bg: BackgroundSchema, ref: float, age_t0: float, reported: Mapping[str,
         u_presence, u_quit = rng.random(2)                     # drawn whatever is reported: fixed streams
         fields = sorted(k for k, _ in inp.dists)
         z = dict(zip(fields, rng.standard_normal(len(fields)).tolist()))
-        got, found = one_item(inp, reported.get(name), value, u_presence, u_quit, z, age_t0, person)
+        got, found = one_item(inp, reported.get(name), value, u_presence, u_quit, z, age_t0, person, bg.config)
         problems += found
         items[name] = got
     return items, problems
 
 
 def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_quit: float, z: dict,
-             age_t0: float, person: int) -> tuple[Item, list[Problem]]:
+             age_t0: float, person: int, config) -> tuple[Item, list[Problem]]:
+    """``config``: the model's ``model_config.Config`` (6.4 第 2 条's two pack_years numbers)."""
     problems: list[Problem] = []
     where = f"第 {person} 个人 {inp.name}"
     given = dict(given or {})
@@ -305,11 +304,11 @@ def one_item(inp: BgInput, given: Mapping | None, value, u_presence: float, u_qu
             if not stop - start > 0:       # t6d 6.4 第 2 条: not drawn again; the end kept (floored when <= 0)
                 was = (start, stop)
                 if stop <= 0:
-                    stop = min(age_t0, PACK_YEARS_END_AGE_FLOOR_YEARS)
+                    stop = min(age_t0, config.model["pack_years_end_age_floor_years"])
                     end = None if end is None else stop
-                start = max(0.0, stop - PACK_YEARS_MIN_SPAN_YEARS)
+                start = max(0.0, stop - config.model["pack_years_min_span_years"])
                 notes = (f"{where}：起止 {was[0]:g} 到 {was[1]:g} 岁，跨度 {was[1] - was[0]:g} 年 <= 0，不重抽，取 "
-                         f"{start:g} 到 {stop:g} 岁（约定 t6d 6.4 第 2 条）",)
+                         f"{start:g} 到 {stop:g} 岁（约定 t6h 6.4 第 2 条）",)
             segs = ((start, end, float(given["pack_years"]) / (stop - start)),)
         else:
             end = quit_end()

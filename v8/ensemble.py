@@ -176,7 +176,7 @@ class Walker:
         items, found = background.draw(self.bg, self.ref, self.age, self.reported, self.seed, k)
         sch, more = background.schedule(self.bg, items, self.ref, self.age)
         if self.plan is not None:
-            treatment.into_schedule(sch, self.plan)
+            treatment.into_schedule(sch, self.plan, self.m.config)
         y, present, first = absent.initial_state(c, dict(zip(people.cells, people.stored[k].tolist())))
         found = found + more + first
         if not found:

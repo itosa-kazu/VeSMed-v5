@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import model_config
 from .flux_compile import Compiled, Loaded
 from .flux_compile import load as load_fluxes
 from .flux_schema import CLOCK, Factor, FluxSchema, Reader, is_disease_file
@@ -147,6 +148,7 @@ class BackgroundSchema:
     events: list[Event] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
     warnings: list[Problem] = field(default_factory=list)   # 6.4.5: disease files reading bg.*
+    config: object = None      # model_config.Config, set by ``load`` (6.4 第 2 条 reads two of its numbers; 0.1)
 
 
 class BgReader(Reader):
@@ -498,17 +500,22 @@ class Model:
     warnings: list[Problem]
     not_checked: list[str]
     treatments: object = None              # batch 5: treatment_schema.TreatmentSchema (约定 8)
+    config: object = None                  # model_config.Config (约定 0.1); None when the file has a problem
 
 
 def load(root: Path, parser: str = "auto") -> Model:
-    """Read, check (cells, population, fluxes, background, treatments) and compile a model directory."""
+    """Read, check (cells, population, fluxes, background, treatments, model_config.yaml) and compile a model
+    directory.  model_config.yaml's problems are the model's (约定 0.1: 加载时报错停下; no compiled model); its
+    ``Config`` hangs on the Model, and on the background and treatment schemas that read numbers from it."""
     from .treatment_schema import check_treatments   # it reads distributions with this module's reader
     loaded = load_fluxes(Path(root), parser=parser)
     bg = check_background(loaded.tree, loaded.schema, loaded.fluxes)
     tx = check_treatments(loaded.tree, loaded.schema, loaded.fluxes)
-    problems = loaded.problems + bg.problems + tx.problems
+    config, found = model_config.check(loaded.tree)
+    bg.config = tx.config = config
+    problems = loaded.problems + bg.problems + tx.problems + found
     return Model(loaded, bg, loaded.compiled if not problems else None, problems, bg.warnings,
-                 drop_keys(loaded.not_checked, BACKGROUND_KEYS), tx)
+                 drop_keys(loaded.not_checked, BACKGROUND_KEYS), tx, config)
 
 
 def drop_keys(lines: list[str], keys: tuple[str, ...]) -> list[str]:
