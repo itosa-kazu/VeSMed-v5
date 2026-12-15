@@ -15,7 +15,8 @@ Sensitivities S = dy/dp (n x m) obey S' = J(y) S + F_p(t, y).  The same formula 
 pair (y, S) with W = blockdiag(I - h d J, ..., I - h d J): this drops the block d(J S)/dy, which
 a W-method allows (order 2 kept).  The state goes first; once its step is accepted the m columns
 of S take the same two stages with the same W ("每步对每个方向再解一次同一个线性方程").  The
-error control is on the state only.
+error control is on the state only.  J in S' is always the point's own: a step whose S is not finite is rejected and
+shrunk as a state that is not finite (``Walk.J``; run8 1).
 
 Columns of S: the starting directions (``S0``, n x d: y0 = centre + S0 v), then two per onset
 (its time t and its intensity ξ).  F_p comes from the onsets' inputs (an input an onset set to
@@ -92,6 +93,11 @@ LINEAR = "lu"
 # which a fractional power then read as nan: on the same real walk 3979 steps and 1973 rejected against 265 and 9
 # (GMRES keeps the zero too, as its Krylov vectors never fill that row).  Thresholds 0.01 / 0.1 still lost it.
 LU_OPTIONS = dict(permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
+# The names a walk with sensitivities stops by when S cannot be formed (run8 1; ``Walk.J``): laplace.evaluate counts
+# the trial points they stop by name (laplace.TALLY_JACOBIAN).
+JACOBIAN_NONFINITE = ("JACOBIAN_NONFINITE：这一点的雅可比 J 有不是有限数的项；灵敏度方程 S' = J S + F_p 要的是这一点自己的 J，"
+                      "不拿别处的替，缩步挪不动这一点")
+SENS_NONFINITE = "SENS_NONFINITE：这一步的灵敏度 S 不是有限数（步中点的 J 或 ∂f/∂p 有不是有限数的项），步长缩到底仍是"
 
 
 @dataclass(frozen=True)
@@ -351,7 +357,8 @@ class Walk:
         self.known = set(c.inputs)                     # inputs any system of this walk reads (``run`` adds the onsets')
         self.held: dict[str, tuple[float, float, float]] = {}   # inputs no current flux reads: name -> (value, slope, since)
         self.stats = {"steps": 0, "rejected": 0, "nfev": 0, "njev": 0, "linear_columns": 0,
-                      "gmres_iterations": 0, "gmres_not_converged": 0, "event_cuts": 0}
+                      "gmres_iterations": 0, "gmres_not_converged": 0, "event_cuts": 0,
+                      "stale_jacobian": 0, "jacobian_nonfinite": 0, "sens_nonfinite": 0}   # the last three: ``J``
         self.linear = Linear(linear, self.stats)
         self.owner: dict[int, tuple[int, int, float, float, float, float]] = {}  # input -> (col t, col ξ, b, da, db, τ)
         self.switches: list[tuple[float, str, str]] = []
@@ -372,8 +379,19 @@ class Walk:
         return self.rhs.view(t, y).dy.copy()
 
     def J(self, t: float, y: np.ndarray) -> sp.csc_matrix:
+        """J at (t, y).  Without sensitivity columns (m = 0) a J with non-finite entries is replaced by the last finite
+        one (``stats["stale_jacobian"]``): it only enters W, and the formula is order 2 with any matrix in W.  With
+        them (m > 0) it is handed back as it is (``stats["jacobian_nonfinite"]``): S' = J S + F_p needs this point's
+        own J, and another point's J would leave S, and so the fit's gradient, precision and log determinant, wrong
+        without a trace (run8 1).  A W that is then not finite is not factored and the step is rejected and shrunk as
+        any other; a step whose S comes out not finite likewise (``segment``, ``stats["sens_nonfinite"]``)."""
         self.stats["njev"] += 1
-        return self.jac(t, y)
+        before = self.jac.stale
+        J = self.jac(t, y, stand_in=not self.m)
+        self.stats["stale_jacobian"] += self.jac.stale - before
+        if self.m and not np.all(np.isfinite(J.data)):
+            self.stats["jacobian_nonfinite"] += 1
+        return J
 
     def shifted(self, t: float, y: np.ndarray, dvalue: np.ndarray):
         """The right-hand side's evaluation with the input values moved by ``dvalue``."""
@@ -620,7 +638,8 @@ class Walk:
                 self.h = h * cut
                 rejected = True
                 if self.h < min_step(t):
-                    return t, y, S, self.stuck(t, y, h, "误差估计或线性方程不收敛")
+                    return t, y, S, self.stuck(t, y, h, JACOBIAN_NONFINITE if self.m and not np.all(np.isfinite(J.data))
+                                               else "误差估计或线性方程不收敛")
                 continue
             t_new = land if h == land - t else t + h
             y_new = st.y.copy()
@@ -644,14 +663,23 @@ class Walk:
                 if self.h < min_step(t):
                     return t, y, S, self.stuck(t, y, h, "试探点读到定义域外") + found
                 continue
-            for i, amount in small:
-                n, top = self.snaps.get(self.c.cells[i], (0, 0.0))
-                self.snaps[self.c.cells[i]] = (n + 1, max(top, amount))
-            self.stats["steps"] += 1
             try:
                 S_new, K1, K2 = self.sens(st, y, S, J) if self.m else (S, None, None)
             except LinearMiss as miss:
                 return t, y, S, self.unsolved(t, h, miss, "这一步的灵敏度")
+            if self.m and not np.all(np.isfinite(S_new[self.present])):
+                # J at the step's midpoint or ∂f/∂p not finite there: the step's S cannot be formed (run8 1)
+                self.stats["rejected"] += 1
+                self.stats["sens_nonfinite"] += 1
+                self.h = h * SHRINK
+                rejected = True
+                if self.h < min_step(t):
+                    return t, y, S, self.stuck(t, y, h, SENS_NONFINITE)
+                continue
+            for i, amount in small:
+                n, top = self.snaps.get(self.c.cells[i], (0, 0.0))
+                self.snaps[self.c.cells[i]] = (n + 1, max(top, amount))
+            self.stats["steps"] += 1
             grow = GROW if not rejected else 1.0
             self.h = h * min(grow, SAFETY * st.err ** (-1.0 / 3.0) if st.err > 0 else grow)
             if h < h_free:            # the step was cut to land on an output or a breakpoint

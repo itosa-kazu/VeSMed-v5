@@ -419,6 +419,48 @@ class Pieces(unittest.TestCase):
         self.assertAlmostEqual(float(crossing[0].message.split("t = ")[1].split(" h")[0]), 2.0, places=5)
 
 
+class NonFiniteJacobian(unittest.TestCase):
+    """run8 1: a J with non-finite entries (here one state entry made nan for 3 <= t <= 4, f untouched; no medical
+    content).  Before: the walk with sensitivities took the last finite J for S' = J S + F_p as well and went
+    through with S silently wrong.  Now it stops by name and counts; the values-only walk still steers its W with the
+    last finite J (a W-method takes any matrix there) and counts that."""
+
+    def walk(self, sens):
+        from unittest import mock
+        from v8.jacobian import AnalyticJacobian
+        orig = AnalyticJacobian.entries
+
+        def entries(jac, t, y):
+            rows, cols, vals = orig(jac, t, y)
+            if 3.0 <= t <= 4.0:
+                vals = vals.copy()
+                vals[np.flatnonzero(cols < jac.n)[0]] = np.nan
+            return rows, cols, vals
+
+        c = flux_model()
+        y, present = fake_start(c)
+        S0 = np.random.default_rng(0).normal(size=(c.n, 2))
+        S0[~present] = 0.0
+        with mock.patch.object(AnalyticJacobian, "entries", entries):
+            return isens.run(c, y, present, 0.0, 10.0, inputs0=DOSE, S0=S0, t_out=[5.0, 10.0], sens=sens, **FD)
+
+    def test_no_stand_in_in_the_sensitivities(self):
+        r = self.walk(True)
+        self.assertEqual(len(r.stopped), 1, r.stopped)
+        self.assertTrue(isens.JACOBIAN_NONFINITE in r.stopped[0].message or isens.SENS_NONFINITE in r.stopped[0].message,
+                        r.stopped[0].message)
+        self.assertGreater(r.stats["jacobian_nonfinite"], 0)
+        self.assertEqual(r.stats["stale_jacobian"], 0)
+        self.assertLess(r.t_end, 4.0)
+        self.assertTrue(np.all(np.isfinite(r.S)))
+
+    def test_values_only_walk_steers_with_the_last_finite_one(self):
+        r = self.walk(False)
+        self.assertEqual(r.stopped, [])
+        self.assertGreater(r.stats["stale_jacobian"], 0)
+        self.assertEqual(r.stats["jacobian_nonfinite"], 0)
+
+
 class SameBytes(unittest.TestCase):
     def test_twice_and_under_every_hash_seed(self):
         digests = {run_digest() for _ in range(2)}

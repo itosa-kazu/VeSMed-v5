@@ -386,14 +386,18 @@ class AnalyticJacobian:
             self.shifts[key] = lay
         return lay.matrix(J, s) if lay.ok else shift_scipy(J, s)
 
-    def __call__(self, t: float, y: np.ndarray) -> sp.csc_matrix:
+    def __call__(self, t: float, y: np.ndarray, stand_in: bool = True) -> sp.csc_matrix:
+        """J at (t, y).  A J with non-finite entries is replaced by the last finite one (``stale`` counts it) only
+        with ``stand_in``: for a matrix that only steers the step (Newton's in integrate.py, W in a W-method).
+        ``stand_in=False`` (the walk with sensitivities, integrate_sens): handed back as it is, since S' = J S + F_p
+        needs this point's own J (run8 1)."""
         rows, cols, vals = self.entries(t, y)
         lay = self._layout("state", rows, cols, vals)
         J = lay.matrix(vals) if lay.ok else self._state_scipy(rows, cols, vals)
         if np.all(np.isfinite(J.data)):
             self.last_finite = J
             return J
-        if self.last_finite is not None:
+        if stand_in and self.last_finite is not None:
             self.stale += 1
             return self.last_finite
         return J
