@@ -51,7 +51,12 @@ class Audit:
 def proposal(peaks: Sequence[laplace.Peak]):
     ev = np.array([pk.log_evidence for pk in peaks])
     pi = np.exp(ev - ev.max())
-    pi /= pi.sum()
+    total = pi.sum()
+    pi /= total
+    # ln pi as written where pi is a normal float; a peak whose evidence is far (~745 nats) below the top has pi = 0
+    # (math.log raised ValueError) or a subnormal: there ln pi = ev - max - ln(sum) (run9 12-15)
+    tiny = float(np.finfo(float).tiny)
+    log_pi = [math.log(x) if x >= tiny else float(ev[k] - ev.max()) - math.log(total) for k, x in enumerate(pi)]
     chol = [np.linalg.cholesky(pk.cov) for pk in peaks]
     prec = [np.linalg.inv(pk.cov) for pk in peaks]
     logdet = [float(np.linalg.slogdet(pk.cov)[1]) for pk in peaks]
@@ -65,7 +70,7 @@ def proposal(peaks: Sequence[laplace.Peak]):
         terms = []
         for k, pk in enumerate(peaks):
             d = theta - pk.theta
-            terms.append(math.log(pi[k]) - 0.5 * (float(d @ prec[k] @ d) + logdet[k] + p * math.log(2 * math.pi)))
+            terms.append(log_pi[k] - 0.5 * (float(d @ prec[k] @ d) + logdet[k] + p * math.log(2 * math.pi)))
         top = max(terms)
         return top + math.log(sum(math.exp(t - top) for t in terms))
     return draw, logq

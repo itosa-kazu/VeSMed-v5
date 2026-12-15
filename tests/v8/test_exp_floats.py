@@ -78,6 +78,33 @@ class Ordinal(unittest.TestCase):
         self.assertEqual(lk.level_loglik(self.O, eta, 1), (lp, float(dp * np.exp(-lp))))
 
 
+class AuditProposal(unittest.TestCase):
+    """audit_is.proposal: a peak whose evidence is ~800 below the top has weight e^(−800) = 0 in floats, and
+    math.log(0) raised; its log weight is ev − logsumexp(ev)."""
+
+    def peak(self, theta, ev):
+        cov = np.eye(1)
+        return laplace.Peak(np.array([theta]), 0.0, 0.0, 0.0, np.zeros(1), np.eye(1), cov, ev, [], True, 1, "")
+
+    def test_a_far_lower_peak(self):
+        peaks = [self.peak(0.0, 0.0), self.peak(3.0, -800.0)]
+        _, logq = audit_is.proposal(peaks)
+        x = 2.0
+        terms = [0.0 - 0.5 * (x * x + math.log(2 * math.pi)), -800.0 - 0.5 * (1.0 + math.log(2 * math.pi))]
+        self.assertAlmostEqual(logq(np.array([x])), float(np.logaddexp(*terms)), delta=1e-12)
+
+    def test_ordinary_weights_as_written(self):
+        peaks = [self.peak(0.0, 0.0), self.peak(3.0, -2.0)]
+        _, logq = audit_is.proposal(peaks)
+        pi = np.exp(np.array([0.0, -2.0]))
+        pi /= pi.sum()
+        x = 2.0
+        terms = [math.log(pi[0]) - 0.5 * (float(x * x) + 0.0 + math.log(2 * math.pi)),
+                 math.log(pi[1]) - 0.5 * (float(1.0) + 0.0 + math.log(2 * math.pi))]
+        top = max(terms)
+        self.assertEqual(logq(np.array([x])), top + math.log(sum(math.exp(t - top) for t in terms)))
+
+
 class Jumps(unittest.TestCase):
     """7.2's Δ = value · e^(scale ξ) and the ops that exponentiate Δ (scale_exp, approach_one) or a log cell
     (seed_log, a fixed-time seed), at ξ / Δ / stored values where e^(...) is past the floats."""
