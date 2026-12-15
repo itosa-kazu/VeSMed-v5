@@ -534,7 +534,7 @@ def input_columns(c: Compiled, rhs: Rhs, t: float, y: np.ndarray, names, jac: An
 def delta_slope(a: Action, xi: float) -> float:
     """dΔ/dξ for 7.2's three ways of scaling with intensity."""
     if a.scaling == "exp":
-        return a.value * a.intensity_scale * math.exp(a.intensity_scale * xi)
+        return background.times_exp(a.value * a.intensity_scale, a.intensity_scale * xi)
     if a.scaling == "add":
         return a.intensity_scale
     return 0.0
@@ -563,12 +563,14 @@ def jump_derivatives(c: Compiled, y: np.ndarray, present: np.ndarray, actions, x
             diag[i], dxi[i], y[i] = gu * diag[i], gu * dxi[i] + gd * dd, new
         elif a.op == "seed_log":
             diag[i], dxi[i], y[i], present[i] = 0.0, dd, d, True
-        elif a.op == "scale_exp":
-            e = math.exp(d)
-            diag[i], dxi[i], y[i] = e * diag[i], e * dxi[i] + y[i] * e * dd, y[i] * e
+        elif a.op == "scale_exp":       # e^Δ past the floats: on the log scale (background.times_exp)
+            ex = lambda x: background.times_exp(x, d)               # noqa: E731
+            diag[i], dxi[i], y[i] = ex(diag[i]), ex(dxi[i]) + ex(y[i]) * dd, ex(y[i])
         else:   # approach_one
-            e = math.exp(-d)
-            diag[i], dxi[i], y[i] = e * diag[i], e * dxi[i] + (1.0 - y[i]) * e * dd, 1.0 - (1.0 - y[i]) * e
+            ex = lambda x: background.times_exp(x, -d)              # noqa: E731
+            cross = (1.0 - y[i]) * math.exp(-d) * dd if background.LN_MIN <= -d <= background.LN_MAX and math.isfinite(dd) \
+                else (1.0 - y[i]) * background.decayed_slope(a, xi)
+            diag[i], dxi[i], y[i] = ex(diag[i]), ex(dxi[i]) + cross, 1.0 - ex(1.0 - y[i])
     return diag, dxi
 
 

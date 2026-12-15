@@ -78,5 +78,78 @@ class Ordinal(unittest.TestCase):
         self.assertEqual(lk.level_loglik(self.O, eta, 1), (lp, float(dp * np.exp(-lp))))
 
 
+class Jumps(unittest.TestCase):
+    """7.2's Δ = value · e^(scale ξ) and the ops that exponentiate Δ (scale_exp, approach_one) or a log cell
+    (seed_log, a fixed-time seed), at ξ / Δ / stored values where e^(...) is past the floats."""
+
+    def test_delta_tiny_value_huge_exponent(self):
+        a = replace(APPROACH, value=1e-300, intensity_scale=1.0)
+        self.assertAlmostEqual(background.delta(a, 710.0) / math.exp(math.log(1e-300) + 710.0), 1.0, delta=1e-12)
+        self.assertEqual(background.delta(replace(a, value=1.0), 800.0), math.inf)
+        self.assertAlmostEqual(D.delta_slope(a, 710.0) / math.exp(math.log(1e-300) + 710.0), 1.0, delta=1e-12)
+        a = replace(APPROACH, value=0.5, intensity_scale=1.0)       # ordinary: as written
+        self.assertEqual(background.delta(a, 0.35), 0.5 * math.exp(0.35))
+
+    def test_apply_jump_approach_one_past_the_floats(self):
+        """Δ = 0.5 e^1000 is past the floats: toy.frac goes to 1 (1 − (1 − 0.3) e^(−Δ)), nothing stops."""
+        y, p = start()
+        found = background.apply_jump(C0, y, p, background.Jump(0.0, "toy_d", 1000.0, (APPROACH,)))
+        self.assertEqual(found, [])
+        self.assertEqual(y[C0.index()["toy.frac"]], 1.0)
+        diag, dxi = D.jump_derivatives(C0, *start(), (APPROACH,), 1000.0)
+        i = C0.index()["toy.frac"]
+        self.assertEqual((diag[i], dxi[i]), (0.0, 0.0))
+
+    def test_apply_jump_scale_exp_past_the_floats_stops_by_name(self):
+        """scale_exp by e^800.2: toy.x = 1 · e^800.2 is itself past the floats; the person stops by name (the
+        cell named, not finite) instead of an OverflowError."""
+        y, p = start()
+        act = ACTS[1]                                   # toy.x scale_exp value 0.2 add (Δ = 0.2 + ξ)
+        found = background.apply_jump(C0, y, p, background.Jump(0.0, "toy_d", 800.0, (act,)))
+        self.assertTrue(any("toy.x" in f.text() for f in found), [f.text() for f in found])
+
+    def walk(self, onsets, changes=(), t_stop=3.0, t_out=(0.5, 1.5, 2.5, 3.0)):
+        h = hypothesis([("toy_d", "")])
+        y, p = start()
+        return isens.run(C0, y, p, 0.0, t_stop, inputs0=inputs0(h), onsets=tuple(onsets), changes=tuple(changes),
+                         S0=basis(), t_out=list(t_out), rtol=1e-9, atol=1e-11)
+
+    def onset(self, t, xi, acts):
+        h = hypothesis([("toy_d", "")])
+        return replace(h.onsets(np.array([t, xi]))[0], actions=tuple(acts))
+
+    def test_walk_approach_one_past_the_floats(self):
+        """the walk with sensitivities through an approach_one onset with Δ = 1e308 e^2 past the floats (ξ itself
+        ordinary, so the disease's own fluxes are too): just after it toy.frac = 1 and its row of S is 0 but for the t column (the ξ
+        column e^(−Δ) dΔ/dξ → 0, not 0 · inf = NaN); every entry finite."""
+        act = replace(APPROACH, value=1e308, intensity_scale=1.0)
+        r = self.walk([self.onset(1.0, 2.0, [act])], t_out=(0.5, 1.0 + 1e-9, 1.5, 3.0))
+        self.assertEqual(r.stopped, [], [x.text() for x in r.stopped])
+        i = C0.index()["toy.frac"]
+        self.assertGreater(float(r.y[1][i]), 1.0 - 1e-9)        # 1e-9 h after the onset
+        self.assertTrue(all(np.all(np.isfinite(S)) for S in r.S))
+        d = basis().shape[1]                                     # starting directions, then t[0], ξ[0]
+        row = r.S[1][i]
+        self.assertTrue(np.all(np.abs(row[:d]) < 1e-6) and abs(row[d + 1]) < 1e-6, row)
+
+    def test_walk_seed_log_into_a_present_cell_far_above(self):
+        """seed_log of ln C0 = 800 into toy.germ at ~0.5 (seeded the hour before): weights e^(z − ln C0) / (1 + ...)
+        with e^(800 − 0.5) past the floats; the walk goes on, toy.germ ≈ 800 just after it, S finite."""
+        first = self.onset(1.0, 0.0, [SEED_ADD])
+        second = replace(self.onset(2.0, 0.0, [replace(SEED_ADD, value=800.0)]), name="z2")
+        r = self.walk([first, second], t_out=(0.5, 1.5, 2.0 + 1e-9, 3.0))
+        self.assertEqual(r.stopped, [], [x.text() for x in r.stopped])
+        i = C0.index()["toy.germ"]
+        self.assertAlmostEqual(float(r.y[2][i]), 800.0, delta=1e-6)    # 1e-9 h after the seed (then it decays)
+        self.assertTrue(all(np.all(np.isfinite(S)) for S in r.S))
+
+    def test_walk_fixed_time_seed_far_above(self):
+        """a fixed-time seed of ln C0 = 800 into toy.germ, present since the onset at 1: S's row scaled by
+        1 / (1 + e^(800 − u)) without raising."""
+        r = self.walk([self.onset(1.0, 0.0, [SEED_ADD])], [Change(2.0, seeds={"toy.germ": 800.0})])
+        self.assertEqual(r.stopped, [], [x.text() for x in r.stopped])
+        self.assertTrue(all(np.all(np.isfinite(S)) for S in r.S))
+
+
 if __name__ == "__main__":
     unittest.main()

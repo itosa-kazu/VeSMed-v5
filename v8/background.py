@@ -464,13 +464,57 @@ def schedule(bg: BackgroundSchema, items: Mapping[str, Item], ref: float, age_t0
 
 # ------------------------------------------------------------ state jumps ---
 
+LN_MAX = math.log(float(np.finfo(float).max))     # e^x is a float for x up to here (math.exp raises above)
+LN_MIN = math.log(float(np.finfo(float).tiny))    # and a normal float from here (below: subnormal, then 0)
+
+
+def times_exp(x, e):
+    """x · e^e, x a number or an array (a row of S).  As written, x * math.exp(e), where e^e is a normal float.
+    Where it is not (math.exp raises above LN_MAX; below LN_MIN it gives a subnormal or 0 while x may be large),
+    the same product as sign(x) · exp(ln|x| + e): a float wherever the product is one, inf where the product itself
+    is past the floats (a cell that gets it stops by name, 1.2), 0 where x is 0 (run9 12-15)."""
+    if LN_MIN <= e <= LN_MAX:
+        return x * math.exp(e)
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        ax = np.abs(x)
+        out = np.sign(x) * np.exp(np.log(ax) + e)
+        if not math.isnan(e):
+            out = np.where(ax == 0.0, 0.0 * x, out)
+    return out if isinstance(x, np.ndarray) else float(out)
+
+
+def one_over_one_plus_exp(u: float) -> float:
+    """1 / (1 + e^u) (seed_log's weights).  As written where e^u is a float; above LN_MAX (math.exp raises) the same
+    number as exp(−ln(1 + e^u)) (run9 12-15)."""
+    if u <= LN_MAX:
+        return 1.0 / (1.0 + math.exp(u))
+    with np.errstate(under="ignore"):
+        return float(np.exp(-np.logaddexp(0.0, u)))
+
+
 def delta(a: Action, xi: float) -> float:
     """7.2: exp -> value * e^(scale ξ); add -> value + scale ξ; none or not written -> value."""
     if a.scaling == "exp":
-        return a.value * math.exp(a.intensity_scale * xi)
+        return times_exp(a.value, a.intensity_scale * xi)
     if a.scaling == "add":
         return a.value + a.intensity_scale * xi
     return a.value
+
+
+def decayed_slope(a: Action, xi: float) -> float:
+    """e^(−Δ) dΔ/dξ (approach_one's ξ column) where e^(−Δ) or Δ is past the floats: for exp scaling (dΔ/dξ = s Δ)
+    s · sign(value) · exp(ln|value| + s ξ − Δ), formed on ln Δ so that a Δ past the floats gives its true value 0,
+    not 0 · inf; for add scaling s · e^(−Δ); none: 0."""
+    d = delta(a, xi)
+    if a.scaling == "exp":
+        if a.value == 0.0:
+            return 0.0
+        with np.errstate(over="ignore", under="ignore"):
+            e = float(np.exp(math.log(abs(a.value)) + a.intensity_scale * xi - d))
+        return a.intensity_scale * math.copysign(e, a.value)
+    if a.scaling == "add":
+        return times_exp(a.intensity_scale, -d)
+    return 0.0
 
 
 def apply_shifts(c: Compiled, y: np.ndarray, present: np.ndarray, shifts: list[Shift],
@@ -480,7 +524,7 @@ def apply_shifts(c: Compiled, y: np.ndarray, present: np.ndarray, shifts: list[S
     for s in shifts:
         i = index[s.target]
         w = s.weight * source(s.source)
-        y[i] = y[i] + w if s.op == "add" else y[i] * math.exp(w)
+        y[i] = y[i] + w if s.op == "add" else times_exp(y[i], w)
     return outside(c, y, present, "baseline_shifts 之后（20 岁起点）")
 
 
@@ -508,12 +552,12 @@ def apply_jump(c: Compiled, y: np.ndarray, present: np.ndarray, jump: Jump) -> l
         elif a.op == "subtract":
             y[i] -= d
         elif a.op == "scale_exp":
-            y[i] *= math.exp(d)
+            y[i] = times_exp(y[i], d)
         elif d < 0:   # approach_one needs delta >= 0 (6.3.2, 7.2)
             problems.append(Problem(a.place.file, a.place.line, a.place.where,
                                     f"approach_one 的 Δ = {d!r} < 0（约定 7.2 要 Δ ≥ 0）"))
         else:
-            y[i] = 1.0 - (1.0 - y[i]) * math.exp(-d)
+            y[i] = 1.0 - times_exp(1.0 - y[i], -d)
     return problems + outside(c, y, present, f"t = {jump.t:.10g} h {jump.trigger} 的 events 之后")
 
 

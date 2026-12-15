@@ -60,7 +60,7 @@ from scipy.optimize import brentq
 from scipy.sparse.linalg import splu
 
 from . import absent, guard, native
-from .background import Jump, apply_jump, delta
+from .background import LN_MAX, LN_MIN, Jump, apply_jump, decayed_slope, delta, one_over_one_plus_exp, times_exp
 from .background_schema import Action
 from .flux_compile import Compiled
 from .integrate import ATOL, GMRES_MAXITER, GMRES_RESTART, GMRES_RTOL, RTOL, Change, min_step, set_inputs
@@ -806,17 +806,20 @@ class Walk:
             elif a.op == "subtract":
                 z[i] -= d
                 S[i, cx] -= dd
-            elif a.op == "scale_exp":
-                S[i] *= math.exp(d)
-                S[i, cx] += z[i] * math.exp(d) * dd
-                z[i] *= math.exp(d)
+            elif a.op == "scale_exp":         # e^Δ past the floats: on the log scale (background.times_exp)
+                S[i] = times_exp(S[i], d)
+                S[i, cx] += times_exp(z[i], d) * dd
+                z[i] = times_exp(z[i], d)
             elif a.op == "approach_one":
-                S[i] *= math.exp(-d)
-                S[i, cx] += (1.0 - z[i]) * math.exp(-d) * dd
-                z[i] = 1.0 - (1.0 - z[i]) * math.exp(-d)
+                S[i] = times_exp(S[i], -d)
+                if LN_MIN <= -d <= LN_MAX and math.isfinite(dd):
+                    S[i, cx] += (1.0 - z[i]) * math.exp(-d) * dd
+                else:                           # e^(−Δ) dΔ/dξ on ln Δ: Δ past the floats gives 0, not 0 · inf
+                    S[i, cx] += (1.0 - z[i]) * decayed_slope(a, on.xi)
+                z[i] = 1.0 - times_exp(1.0 - z[i], -d)
             elif a.op == "seed_log":
                 if present[i]:
-                    wy, wd = 1.0 / (1.0 + math.exp(d - z[i])), 1.0 / (1.0 + math.exp(z[i] - d))
+                    wy, wd = one_over_one_plus_exp(d - z[i]), one_over_one_plus_exp(z[i] - d)
                     S[i] *= wy
                     S[i, cx] += wd * dd
                     z[i] = float(np.logaddexp(z[i], d))
@@ -841,7 +844,7 @@ class Walk:
         for name in sorted(ch.seeds):
             i = cells.get(name)
             if i is not None and self.present[i]:
-                S[i] *= 1.0 / (1.0 + math.exp(ch.seeds[name] - y[i]))
+                S[i] *= one_over_one_plus_exp(ch.seeds[name] - y[i])
             elif i is not None:
                 S[i] = 0.0
             found = absent.seed(self.c, y, self.present, name, ch.seeds[name])
