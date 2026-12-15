@@ -78,6 +78,12 @@ TOL = 1e-4             # DESIGN §10 搜索停止容差 (hypotheses.TOL is this 
                        # accuracy of the one quadrature in the boundary evidence
 ONSET_BEFORE_WALK_START = "ONSET_BEFORE_WALK_START"   # the name a forward stops by on an onset before its start
 ONSET_BOUNDARY_HIT = "onset_boundary_hit"   # the note on a peak whose onset time sits on the walk's start (7.1)
+# Why ``evaluate`` turns a trial point down, counted on the forward's ``tally`` (a Counter) when it carries one (run8 2):
+TALLY_STOPPED = "前推走不下去"
+TALLY_JACOBIAN = "前推因 J 或灵敏度不是有限数走不下去"      # integrate_sens.JACOBIAN_NONFINITE / SENS_NONFINITE
+TALLY_VALUE = "似然或先验不是有限值"
+TALLY_SLOPES = "梯度、精度或灵敏度不是有限值"
+NONFINITE = (TALLY_JACOBIAN, TALLY_SLOPES)   # the kinds a value-only check let through before run8
 
 
 @dataclass
@@ -244,13 +250,29 @@ class Peak:
     boundary: tuple[str, ...] = ()   # onsets whose time is held on the walk's start (onset_boundary_hit)
 
 
+def tally(forward, what: str) -> None:
+    counter = getattr(forward, "tally", None)
+    if counter is not None:
+        counter[what] += 1
+
+
+def stopped_by_jacobian(stopped) -> bool:
+    return any(integrate_sens.JACOBIAN_NONFINITE in str(getattr(p, "message", p))
+               or integrate_sens.SENS_NONFINITE in str(getattr(p, "message", p)) for p in stopped)
+
+
 def evaluate(theta: np.ndarray, forward: Forward, likelihood: Likelihood, prior: Prior) -> State | None:
+    """The state at θ, or None when the trial point is turned down (counted by why on ``forward.tally``): the walk
+    stops, L is not finite, or the slopes are not (run8 2: before, only L was checked, and a state with a finite L
+    but a non-finite gradient or precision was accepted; its peak's log Z then came out nan)."""
     course = forward(theta)
     if course.stopped:
+        tally(forward, TALLY_JACOBIAN if stopped_by_jacobian(course.stopped) else TALLY_STOPPED)
         return None
     rd = likelihood(course.ys, course.present)
     lp, gp, Ip = prior(theta)
     if not (np.isfinite(rd.logp) and np.isfinite(lp)):
+        tally(forward, TALLY_VALUE)
         return None
     p = len(theta)
     g, A = np.array(gp, dtype=float), np.array(Ip, dtype=float).reshape(p, p)
@@ -259,6 +281,11 @@ def evaluate(theta: np.ndarray, forward: Forward, likelihood: Likelihood, prior:
         g += St.T @ rd.grad[k]
         RS = np.asarray(rd.info[k]).reshape(-1, St.shape[0]) @ St
         A += RS.T @ RS
+    # S, and the reading's own slopes (with no unknowns g and A are empty, and those slopes still feed the deficit)
+    if not (np.all(np.isfinite(g)) and np.all(np.isfinite(A)) and np.all(np.isfinite(course.S))
+            and np.all(np.isfinite(rd.grad)) and all(np.all(np.isfinite(np.asarray(R))) for R in rd.info)):
+        tally(forward, TALLY_SLOPES)
+        return None
     return State(theta.copy(), float(rd.logp + lp), float(rd.logp), float(lp), g, 0.5 * (A + A.T))
 
 
@@ -441,6 +468,8 @@ def combine(peaks: Sequence[Peak]) -> tuple[float | None, list[Peak], list[str]]
         if not any(float((pk.theta - q.theta) @ q.precision @ (pk.theta - q.theta)) < SAME_PEAK for q in distinct):
             distinct.append(pk)
     notes = [f"峰 {k}: {'、'.join(pk.unconstrained)}" for k, pk in enumerate(distinct) if pk.log_evidence is None]
+    notes += [f"峰 {k}: 证据算出来不是有限数（{pk.log_evidence!r}）" for k, pk in enumerate(distinct)
+              if pk.log_evidence is not None and not np.isfinite(pk.log_evidence)]   # run8 2: not summed as if absent
     if not distinct or notes:
         return None, distinct, notes
     ev = np.array([pk.log_evidence for pk in distinct])

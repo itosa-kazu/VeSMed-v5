@@ -32,7 +32,7 @@ import numpy as np
 from scipy.stats import norm
 
 from . import laplace
-from .hypotheses import TOL, Counted, Key, Problem, Search, logsumexp, multistart
+from .hypotheses import TOL, Counted, Key, Problem, Search, logsumexp, multistart, nonfinite_note
 
 
 # ------------------------------------------------------------------ over hypotheses ---
@@ -324,7 +324,8 @@ def drop_one(problem, search: Search, split: Split, i: int, first: Key, second: 
                                      problem.d, key, tol)
         ev.append(z)
         walks += counted.n
-        notes.append(f"{'+'.join(key) or '（无急性病）'}：{why}" + ("；" + "；".join(n) if n else ""))
+        notes.append(f"{'+'.join(key) or '（无急性病）'}：{why}" + ("；" + "；".join(n) if n else "")
+                     + nonfinite_note(counted.tally))
     all_ = search.records[first].log_evidence - search.records[second].log_evidence
     new = None if None in ev else ev[0] - ev[1]
     return Dropped(split.labels[i], new, all_, walks, notes)

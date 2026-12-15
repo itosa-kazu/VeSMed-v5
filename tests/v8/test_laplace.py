@@ -1,6 +1,7 @@
 """laplace: maximum a posteriori point and Laplace evidence, checked on closed forms (no medical content, no cases)."""
 from __future__ import annotations
 
+import collections
 import math
 import unittest
 
@@ -139,6 +140,52 @@ class TwoPeaks(unittest.TestCase):
         exact = math.log(np.sum(dens) * (x[1] - x[0]))
         self.assertAlmostEqual(logZ, exact, places=2)       # Laplace's own error for this curvature (~1e-3)
         self.assertAlmostEqual(logZ - peaks[0].log_evidence, math.log(2.0), places=8)
+
+
+class NonFinite(unittest.TestCase):
+    """run8 2: a trial point whose L is finite but whose slopes are not (here S made nan in a ball; no medical content).
+    Before: laplace.evaluate checked L only, the fit took such a point, and the peak's log Z came out nan, which the
+    sums downstream dropped as if the hypothesis were not there.  Now the point is turned down and counted by why,
+    and a peak whose evidence is not a finite number is named and gives no evidence (as one nothing bounds)."""
+
+    def setUp(self):
+        self.M, self.b, self.z, self.mu0, self.cov0 = toy(0)
+        self.mean = analytic(self.M, self.b, self.z, 0.3, self.mu0, self.cov0)[0]
+        self.like = Gaussian(range(2), range(4), self.z, 0.3)
+        self.prior = lp.gaussian(self.mu0, self.cov0)
+
+    def forward(self, bad):
+        lin = linear_forward(self.M, self.b)
+
+        def forward(theta):
+            c = lin(theta)
+            if bad(theta):
+                c.S[0, 0, 0] = np.nan
+            return c
+        forward.tally = collections.Counter()
+        return forward
+
+    def test_finite_value_with_non_finite_slopes_is_turned_down_and_counted(self):
+        f = self.forward(lambda th: True)
+        self.assertIsNone(lp.evaluate(self.mu0, f, self.like, self.prior))
+        self.assertEqual(dict(f.tally), {lp.TALLY_SLOPES: 1})
+
+    def test_a_fit_whose_peak_has_non_finite_slopes_gives_no_nan(self):
+        f = self.forward(lambda th: np.linalg.norm(th - self.mean) < 0.05)
+        logZ, peaks, problems = lp.laplace([self.mu0], f, self.like, self.prior, ["v0", "v1", "v2"])
+        self.assertFalse(logZ is not None and not math.isfinite(logZ), logZ)
+        self.assertTrue(all(pk.log_evidence is None or math.isfinite(pk.log_evidence) for pk in peaks))
+        self.assertGreater(f.tally[lp.TALLY_SLOPES], 0)
+
+    def test_a_peak_whose_evidence_is_not_finite_is_named(self):
+        import dataclasses
+        logZ, peaks, problems = evidence(self.M, self.b, self.z, 0.3, self.mu0, self.cov0)
+        far = dataclasses.replace(peaks[0], theta=peaks[0].theta + 100.0, log_evidence=math.nan)
+        got, distinct, notes = lp.combine([peaks[0], far])
+        self.assertEqual(len(distinct), 2)
+        self.assertIsNone(got)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("不是有限数", notes[0])
 
 
 class ThroughTheWalk(unittest.TestCase):

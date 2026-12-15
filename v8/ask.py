@@ -80,7 +80,8 @@ def jsonable(x: Any):
 def record_row(r: hypotheses.Record) -> dict:
     return {"key": label(r.key), "level": r.level, "catchall": r.catchall, "log_evidence": r.log_evidence,
             "approx": r.approx, "bound": r.bound, "why": list(r.why), "walks": dict(r.walks),
-            "seconds": dict(r.seconds), "peaks": len(r.peaks), "clamped": dict(r.clamped)}
+            "seconds": dict(r.seconds), "peaks": len(r.peaks), "clamped": dict(r.clamped),
+            "rejected": {k: dict(v) for k, v in r.rejected.items()}}
 
 
 def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0, 72.0, 168.0),
@@ -307,6 +308,8 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         res["search"] = {"stop": search.stop, "walks": search.walks, "seconds": search.seconds,
                          "omitted": search.omitted, "tol": search.tol, "records": len(search.records),
                          "unassessed": [label(k) for k in search.unassessed], "late": [label(k) for k in search.late],
+                         # run8 1, 2: hypotheses with trial points turned down for non-finite J, S or slopes
+                         "nonfinite": {label(k): r.nonfinite for k, r in search.records.items() if r.nonfinite},
                          "rows": [record_row(r) for r in search.records.values()]}
         steps.done(row)
 

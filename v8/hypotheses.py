@@ -41,6 +41,7 @@ is the same mass at another point and is added (laplace.combine merges it when i
 """
 from __future__ import annotations
 
+import collections
 import itertools
 import math
 import time
@@ -109,6 +110,13 @@ class Record:
     walks: dict[str, int] = field(default_factory=dict)
     seconds: dict[str, float] = field(default_factory=dict)
     why: list[str] = field(default_factory=list)            # per pass: why it stopped, problems by name
+    rejected: dict[str, dict[str, int]] = field(default_factory=dict)   # per pass: trial points laplace.evaluate turned
+                                           # down, by why (laplace.TALLY_*; run8 2)
+
+    @property
+    def nonfinite(self) -> int:
+        """Trial points turned down because a walk's J or S, or the slopes at them, were not finite (run8 1, 2)."""
+        return sum(n for counts in self.rejected.values() for what, n in counts.items() if what in laplace.NONFINITE)
 
     @property
     def total_walks(self) -> int:
@@ -144,9 +152,11 @@ class Search:
 class Counted:
     """A forward that counts its walks.  What laplace.fit reads off a forward is passed on: ``t0`` and ``d`` (the
     walk's start, for the stop at the start) and ``final`` (the walk one notch tighter for the evidence step, counted
-    with this one).  Without them the fit inside the search never saw the start and never took the tighter walk."""
+    with this one).  Without them the fit inside the search never saw the start and never took the tighter walk.
+    ``tally``: the trial points laplace.evaluate turned down on this forward (and its ``final``), by why."""
     def __init__(self, f: laplace.Forward, owner: "Counted | None" = None):
         self.f, self.n, self.owner = f, 0, owner
+        self.tally = owner.tally if owner is not None else collections.Counter()   # laplace.evaluate's turn-downs
         for name in ("t0", "d"):
             if hasattr(f, name):
                 setattr(self, name, getattr(f, name))
@@ -252,6 +262,12 @@ def usable(peaks: Sequence[Peak]) -> list[Peak]:
     return [pk for pk in finite if pk.converged] or finite
 
 
+def nonfinite_note(tally: Mapping[str, int]) -> str:
+    """The pass's trial points turned down for non-finite numbers (run8 1, 2), said in its why when there are any."""
+    got = [f"{what} {tally[what]} 个" for what in laplace.NONFINITE if tally.get(what)]
+    return "；试点因不是有限数被拒：" + "，".join(got) if got else ""
+
+
 def peak_notes(peaks: Sequence[Peak]) -> list[str]:
     return [f"峰 {k}：{'收敛' if pk.converged else '未收敛'}，{pk.iterations} 次试步" + (f"，{pk.message}" if pk.message else "")
             for k, pk in enumerate(peaks)]
@@ -279,7 +295,8 @@ def first_pass(problem: Problem, cand: Candidate, tol: float) -> Record:
     starts = cand.starts if cand.key else (np.zeros(0),)
     z, distinct, notes, used, why = multistart(starts, fwd, problem.likelihood, prior, names, 0, cand.key, tol)
     r.approx_peaks = distinct
-    r.why.append(f"第一遍：{why}" + ("；" + "；".join(notes) if notes else ""))
+    r.rejected["第一遍"] = dict(fwd.tally)
+    r.why.append(f"第一遍：{why}" + ("；" + "；".join(notes) if notes else "") + nonfinite_note(fwd.tally))
     for pk in distinct:
         course, reading = look(fwd, problem.likelihood, pk.theta)
         r.courses.append(course)
@@ -368,11 +385,14 @@ def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, me
     bounds = getattr(problem, "bounds", None)      # (lo, hi) per cell: each cell's own stated domain
     over: dict[int, float] = {}
     starts, fwds = [], []
+    tally = collections.Counter()   # laplace.evaluate's turn-downs over every expansion point's fit
     for combo in itertools.product(*parts_for):
         if any(c.stopped for c, _ in combo) or any(o is not None and o.stopped for o in owns):
             continue
         star = np.concatenate([s for _, s in combo])
-        fwds.append((star, superpose(pair_base, combo, owns, bounds, over)))
+        f = superpose(pair_base, combo, owns, bounds, over)
+        f.tally = tally
+        fwds.append((star, f))
     prior = laplace.joint(no_prior, 0, cand.hypothesis)
     names = laplace.names_of(0, cand.hypothesis)
     perms = exchangeable(cand.key)
@@ -382,13 +402,14 @@ def superposition(problem: Problem, cand: Candidate, r: Record, base: Record, me
         peaks += distinct
     z, distinct, notes = laplace.combine(peaks + [mirror(q, p, 0) for q in peaks for p in perms]) if peaks else (None, [], [])
     r.approx, r.approx_peaks, r.approx_how = z, distinct, "叠加"
+    r.rejected["叠加"] = dict(tally)
     r.level = "approx"
     cells = getattr(problem, "cell_names", None)
     r.clamped = {(cells[i] if cells is not None else str(i)): x for i, x in sorted(over.items())}
     r.why.append(f"叠加：{len(fwds)} 个展开点" + ("；" + "；".join(notes) if notes else "")
                  + ("；叠出来出了格自己的定义域、取回边上：" + "，".join(f"{k} 最多越 {x:.3g}" for k, x in r.clamped.items())
                     if r.clamped else "")
-                 + ("" if z is not None else "；没有有限的近似证据"))
+                 + ("" if z is not None else "；没有有限的近似证据") + nonfinite_note(tally))
     r.walks["叠加"] = 0
     r.seconds["叠加"] = time.perf_counter() - t0
 
@@ -409,7 +430,9 @@ def second_pass(problem: Problem, cand: Candidate, r: Record, tol: float,
     z, distinct, notes, used, why = multistart(starts, fwd, problem.likelihood, prior, names, problem.d, cand.key, tol)
     r.peaks, r.log_evidence = distinct, z
     r.level = "full" if z is not None else "failed"
-    r.why.append(f"第二遍：{why}" + ("；" + "；".join(notes) if notes else "") + "；" + "；".join(peak_notes(distinct)))
+    r.rejected["第二遍"] = dict(fwd.tally)
+    r.why.append(f"第二遍：{why}" + ("；" + "；".join(notes) if notes else "") + "；" + "；".join(peak_notes(distinct))
+                 + nonfinite_note(fwd.tally))
     r.walks["第二遍"] = fwd.n
     r.seconds["第二遍"] = time.perf_counter() - t0
 
