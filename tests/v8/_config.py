@@ -1,5 +1,5 @@
-"""A model_config.yaml for the toy models of the tests (写法约定 t6h 0.1: every model directory has one; without it the
-model is not read).  Given numbers: the values of t6h's file, comments left out.  ``write(root)`` puts it at the top
+"""A model_config.yaml for the toy models of the tests (写法约定 t6j 0.1: every model directory has one; without it the
+model is not read).  Given numbers: the values of t6i's file (t6j's is the same file), comments left out.  ``write(root)`` puts it at the top
 of a model directory unless the test wrote its own."""
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ model_config:
   young_pretreatment_lookback_h: 168.0
   adult_chronic_med_lookback_years: 1.0
 inference_config:
+  ode_max_steps_acute: 50000
+  ode_max_steps_chronic: 100000
   coarse_intensity_grid: [-1.0, 0.0, 1.0, 2.0]
   coarse_lag_tail_prob: 0.01
   coarse_max_lag_h: 8766.0

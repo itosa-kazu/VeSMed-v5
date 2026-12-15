@@ -1,15 +1,19 @@
-"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6h 0.1).
+"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6j 0.1).
 
 0.1, literally: the file has two top-level sections; 「缺段、缺键、多出未识别键、类型错误或超出下方定义域均在加载时按
 `文件:行号: 键名: 哪里不对` 报错停下」.  ``model_config``: five keys, each 「必写有限正实数（> 0）」.  ``inference_config``:
-section 12's numbers, each key's type and range as 0.1 lists them (two lists; fifteen 「正整数类（int >= 1）」, three of
-them also min <= max; two reals in (0, 0.5) and (0, 1]; two reals >= 0; every other real > 0).
+section 12's numbers (and 2.4's two step limits of one ODE walk), each key's type and range as 0.1 lists them (two
+lists; seventeen 「正整数类（int >= 1，严格须为 YAML 整数类型，不收 `2.0` 这类浮点数及布尔值）」, three of them also
+min <= max; two reals in (0, 0.5) and (0, 1]; two reals >= 0; every other real > 0).  t6i added
+``ode_max_steps_acute`` and ``ode_max_steps_chronic`` (q11 R9): 44 keys in ``inference_config``; 0.1 writes no relation
+between the two, so none is checked.
 
 ``KEYS`` below is the one place in the program where these names, types and ranges are written: copied from 0.1
 key by key, nothing added.  A key added to 0.1 later is added there and nowhere else.  No key has a default: a key
 the file does not write is a problem, the model is not read (the old search as much as the new one: 0.1 says the
 loading stops), and nothing in the program stands in for it.  t6g's seventeen ``absent_*`` keys are not in 0.1 any
-more (t6h, q10 Q11): written in the file they are keys 0.1 does not know.
+more (t6h, q10 Q11): written in the file they are keys 0.1 does not know.  t6h's file (42 keys, without the two
+step limits) is not read any more.
 
 Types follow 0.3 and the loader (``yaml_load``: YAML 1.2 core schema): a real is an int or a float written as a
 number (``105`` and ``1e-3`` both), never a boolean; ``.inf`` / ``.nan`` are not finite and fail every range; an
@@ -45,7 +49,7 @@ POS_INT = "正整数（int >= 1）"
 REAL_LIST = "非空有限实数列表（允许负值与 0.0）"
 QUANTILE_LIST = "非空实数列表，每项 0 < q < 1"
 
-# 写法约定 t6h 0.1, section by section, key by key, in 0.1's order.
+# 写法约定 t6j 0.1 (t6i's keys; t6j only adds the words on the integer type), section by section, key by key, in 0.1's order.
 KEYS: dict[str, dict[str, str]] = {
     MODEL: {
         "presentation_window_h": POS_REAL,
@@ -59,6 +63,8 @@ KEYS: dict[str, dict[str, str]] = {
         "coarse_intensity_grid": REAL_LIST,
         "coarse_fallback_lag_quantiles": QUANTILE_LIST,
         # 正整数类（int >= 1）
+        "ode_max_steps_acute": POS_INT,
+        "ode_max_steps_chronic": POS_INT,
         "coarse_lag_grid_points": POS_INT,
         "lm_max_evals": POS_INT,
         "lm_fd_polish_max_evals": POS_INT,

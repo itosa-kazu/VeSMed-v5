@@ -1,7 +1,8 @@
-"""model/model_config.yaml (写法约定 t6h 0.1): the two sections read key by key; a missing file / section / key, a key 0.1
+"""model/model_config.yaml (写法约定 t6j 0.1): the two sections read key by key; a missing file / section / key, a key 0.1
 does not know, a wrong type or a value outside 0.1's range is reported at load as ``file:line: key: what is wrong``
 and the model is not read; every problem of the file at once.  ``ask --search s12`` stops by name after reading the
-model.  Given small YAML texts only (the fixture is t6h's numbers), no patient (s12 card 1)."""
+model.  Given small YAML texts only (the fixture is t6i's numbers, 44 keys: t6i added the two step limits of one ODE walk),
+no patient (s12 cards 1 and 2)."""
 from __future__ import annotations
 
 import json
@@ -57,9 +58,11 @@ class Reads(unittest.TestCase):
         problems, m = load(_config.CONFIG_YAML)
         self.assertEqual(problems, [])
         self.assertIsNotNone(m.compiled)
-        self.assertEqual((len(m.config.model), len(m.config.inference)), (5, 42))
+        self.assertEqual((len(m.config.model), len(m.config.inference)), (5, 44))
         self.assertEqual(m.config.model["presentation_window_h"], 168.0)
         self.assertEqual(m.config.inference["coarse_fallback_lag_quantiles"], (0.15, 0.50, 0.85))
+        self.assertEqual((m.config.inference["ode_max_steps_acute"], m.config.inference["ode_max_steps_chronic"]),
+                         (50000, 100000))
         self.assertIs(m.background.config, m.config)
         self.assertIs(m.treatments.config, m.config)
 
@@ -73,9 +76,9 @@ class Reads(unittest.TestCase):
         for section in MC.KEYS.values():
             for kind in section.values():
                 kinds[kind] = kinds.get(kind, 0) + 1
-        self.assertEqual((len(MC.KEYS["model_config"]), len(MC.KEYS["inference_config"])), (5, 42))
+        self.assertEqual((len(MC.KEYS["model_config"]), len(MC.KEYS["inference_config"])), (5, 44))
         self.assertEqual(kinds, {MC.POS_REAL: 26, MC.NONNEG_REAL: 2, MC.OPEN_HALF: 1, MC.OPEN_ONE_CLOSED: 1,
-                                 MC.POS_INT: 15, MC.REAL_LIST: 1, MC.QUANTILE_LIST: 1})
+                                 MC.POS_INT: 17, MC.REAL_LIST: 1, MC.QUANTILE_LIST: 1})
 
     def test_a_real_may_be_written_as_an_integer(self):
         problems, m = load(setting("presentation_window_h", "168"))
@@ -97,7 +100,7 @@ class Stops(unittest.TestCase):
 
     def test_a_section_missing(self):
         text = _config.CONFIG_YAML.split("inference_config:")[0]
-        self.one(text, f"{F}:1: inference_config: 缺这一段（要写 42 个键）{RULE}")
+        self.one(text, f"{F}:1: inference_config: 缺这一段（要写 44 个键）{RULE}")
 
     def test_a_key_missing(self):
         text = without("lm_f_tol")
@@ -156,6 +159,29 @@ class Stops(unittest.TestCase):
         text = setting(q, "[0.0, 0.5]")
         self.one(text, f"{F}:{line_of(text, q)}: inference_config.{q}: 第 0 项要满足 0 < q < 1，读到的是 0.0（非空实数列表，每项 0 < q < 1）{RULE}")
 
+    def test_the_two_step_limits(self):
+        """t6i 0.1 (q11 R9): ode_max_steps_acute and ode_max_steps_chronic, 正整数类 like the other fifteen; a file without
+        them (t6h's) is not read any more."""
+        text = without("ode_max_steps_acute")
+        self.one(text, f"{F}:{line_of(text, 'inference_config')}: inference_config.ode_max_steps_acute: "
+                       f"缺这个键（正整数（int >= 1））{RULE}")
+        for value, words in (("0", "读到的是整数 0，不 >= 1"), ("1.5", "读到的是实数 1.5"),
+                             ("100000.0", "读到的是实数 100000.0"), ("false", "读到的是真假值 false")):
+            with self.subTest(value=value):
+                text = setting("ode_max_steps_chronic", value)
+                self.one(text, f"{F}:{line_of(text, 'ode_max_steps_chronic')}: inference_config.ode_max_steps_chronic: "
+                               f"要写正整数（int >= 1），{words}{RULE}")
+        text = without("ode_max_steps_chronic", without("ode_max_steps_acute"))     # t6h's 42 keys
+        problems = [p for p in self.one(text) if p.startswith(F)]
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_the_two_step_limits_have_no_order(self):
+        """0.1 writes no relation between the two (q11 HANDBACK line 9): acute above chronic reads."""
+        problems, m = load(setting("ode_max_steps_acute", "200000"))
+        self.assertEqual(problems, [])
+        self.assertEqual((m.config.inference["ode_max_steps_acute"], m.config.inference["ode_max_steps_chronic"]),
+                         (200000, 100000))
+
     def test_min_above_max(self):
         for key, value, op, other, a, b in (("dual_path_a_min_single", "9", "<=", "dual_path_a_top_single", 9, 8),
                                             ("single_max_refined", "10", ">=", "single_min_refined", 10, 12),
@@ -195,7 +221,7 @@ class Standalone(unittest.TestCase):
             self.assertEqual(len(e.exception.problems), 2, str(e.exception))
             (root / "model_config.yaml").write_bytes(_config.CONFIG_YAML.encode())
             cfg = MC.load(root)
-        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 42))
+        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 44))
 
 
 class SearchSwitch(unittest.TestCase):
@@ -214,11 +240,11 @@ class SearchSwitch(unittest.TestCase):
         s = res["s12"]
         self.assertEqual(rc, 4)
         self.assertEqual((s["exit_code"], s["counts"], s["built"], s["stopped_at"]), (4, {"not_built": 1}, [], "12.1 第 1 条"))
-        self.assertEqual(s["stop"], "新路（约定 t6h 第 12 节）没搭完：已搭的步骤：无；停在：12.1 第 1 条")
+        self.assertEqual(s["stop"], "新路（约定 t6j 第 12 节）没搭完：已搭的步骤：无；停在：12.1 第 1 条")
         want = json.loads(json.dumps({k: list(v) if isinstance(v, tuple) else v
                                       for k, v in _config.config().inference.items()}))
         self.assertEqual(s["inference_config"], want)
-        self.assertEqual([r["step"] for r in res["steps"]], ["0 读模型", "s12 新路（约定 t6h 第 12 节）"])
+        self.assertEqual([r["step"] for r in res["steps"]], ["0 读模型", "s12 新路（约定 t6j 第 12 节）"])
         self.assertEqual([r["stops"] for r in res["steps"]], [[], [s["stop"]]])
         self.assertNotIn("search", res)
         self.assertIn(s["stop"], explained)
