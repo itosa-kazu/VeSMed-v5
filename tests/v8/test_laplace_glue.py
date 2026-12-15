@@ -84,6 +84,19 @@ class Glue(unittest.TestCase):
         slope = np.asarray(pred.slope, dtype=float)
         self.assertTrue(np.array_equal(G.information_row(o, pred, r, slope), math.sqrt(G.fisher(o, pred, r)) * slope))
 
+    def test_a_relative_spread_of_a_huge_prediction_is_not_squared_past_the_floats(self):
+        """The mirror of the case above: a linear-noise reading with scale_rel at a predicted value near 1e160
+        ((scale_rel mu)² beyond the floats: OverflowError) has spread scale_rel |mu| and a finite log-likelihood."""
+        o, i = OB["n_lin"], C.cells.index("a.x")
+        y, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
+        y[i] = 1e160
+        rd = G.Findings(C, [(o, 0.0, 2.0, None)])(np.array([y]), np.array([present]))
+        self.assertTrue(np.isfinite(rd.logp))
+        self.assertTrue(np.all(np.isfinite(rd.info[0][0])) and np.all(np.isfinite(rd.grad)))
+        mu = 1e165
+        self.assertEqual(lk._sigma(o, mu)[0], math.hypot(o.noise.scale, o.noise.scale_rel * mu))
+        self.assertEqual(lk._sigma(o, 3.0)[0], math.sqrt(o.noise.scale ** 2 + (o.noise.scale_rel * 3.0) ** 2))
+
     def test_a_disease_with_fluxes_carries_its_system(self):
         m = obs_model()
         m.files["diseases/a.yaml"] = TOY + ("variables_written: [a.x, a.y]\nfluxes:\n"

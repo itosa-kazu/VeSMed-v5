@@ -353,7 +353,10 @@ def _sigma(o: Observation, mu: float) -> tuple[float, float]:
     """(spread on the noise's own scale, its derivative by mu)."""
     n = o.noise
     if n.on == "linear" and n.scale_rel:
-        s = math.sqrt(n.scale ** 2 + (n.scale_rel * mu) ** 2)
+        t = n.scale_rel * mu
+        # as written where (scale_rel mu)² is a number; a far trial point (a log cell carried up and read through
+        # exp(...)) squares it past the floats (Python raises): there the same length without the square
+        s = math.sqrt(n.scale ** 2 + t ** 2) if math.isfinite(t * t) else math.hypot(n.scale, t)
         return s, n.scale_rel ** 2 * mu / s
     return n.scale, 0.0
 
