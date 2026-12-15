@@ -36,7 +36,12 @@ from . import curves, expr
 from .names import closest
 from .observe import Noise, Observation
 
-_LN_MAX = math.log(float(np.finfo(float).max))     # e^x is a float for x up to here
+
+
+def sigmoid_slope(x):
+    """σ'(x) written as exp(ln σ(x) + ln σ(−x)): the same number as σ(x)(1 − σ(x)), without the digits 1 − σ(x)
+    loses once σ(x) is near 1 (x above ~18; s12 card 1 step 0, 12-15)."""
+    return np.exp(log_expit(x) + log_expit(-x))
 
 
 # ------------------------------------------------------------------ state ---
@@ -270,7 +275,7 @@ def predict(o: Observation, st: State, slopes: bool = True) -> Prediction:
         if o.kind == "binary":
             s = float(expit(eta))
             span = o.p_max - o.p_min
-            return Prediction(o.kind, o.p_min + span * s, None if d is None else span * s * (1.0 - s) * d)
+            return Prediction(o.kind, o.p_min + span * s, None if d is None else span * float(sigmoid_slope(eta)) * d)
         return Prediction(o.kind, eta, d, tuple(float(math.exp(x)) for x in level_logprobs(o, eta)))
     except _Stop as exc:
         return Prediction(o.kind, math.nan, None, problem=str(exc))
@@ -456,14 +461,11 @@ def level_loglik(o: Observation, eta: float, k: int) -> tuple[float, float]:
     else:
         la, lb = log_expit(a), log_expit(b)
     lp = float(la + np.log1p(-np.exp(lb - la)))
-    sa, sb = float(expit(a)), float(expit(b))
-    if sa < 1.0 and sb < 1.0 and -lp <= _LN_MAX:
-        dp = -sa * (1.0 - sa) + sb * (1.0 - sb)
-        return lp, float(dp * np.exp(-lp))
-    # As written above where it is a number.  Where sigma(x) rounds to 1, 1 - sigma(x) has lost every digit (the slope
-    # came out 0 with eta far below the cut points, where it is about 1); where e^(-ln p) is past the floats, dp had
-    # underflowed to 0 against it (0 * inf, NaN).  The same quotient as sigma'(b) / p - sigma'(a) / p with
-    # ln sigma'(x) = ln sigma(x) + ln sigma(-x): each term an ordinary number (run9 12-15).
+    # d ln p / d eta = sigma'(b) / p - sigma'(a) / p with ln sigma'(x) = ln sigma(x) + ln sigma(-x), each term an
+    # ordinary number.  Written as sigma(x)(1 - sigma(x)) the slope lost digits once sigma(x) neared 1 (eta 18 to 37
+    # below the cut points: about 1e-16 e^x relative), all of them where it rounded to 1 (slope 0 where it is about
+    # 1), and dp * e^(-ln p) was 0 * inf where ln p is below about -709 (run9 12-15; one writing everywhere since
+    # s12 card 1 step 0).
     lsa = float(log_expit(a) + log_expit(-a))
     lsb = float(log_expit(b) + log_expit(-b))
     return lp, math.exp(lsb - lp) - math.exp(lsa - lp)

@@ -69,13 +69,13 @@ class Ordinal(unittest.TestCase):
             self.assertAlmostEqual(d, -1.0, delta=1e-12, msg=f"eta {eta}")
 
     def test_ordinary_range_as_written(self):
+        """since s12 card 1 step 0 the ordinary range is written the same way as far away (test_sigmoid_slope checks
+        it against 60 digits)."""
         eta = 0.3
         a, b = 1.0 - eta, -eta
         la, lb = special.log_expit(a), special.log_expit(b)
         lp = float(la + np.log1p(-np.exp(lb - la)))
-        sa, sb = float(special.expit(a)), float(special.expit(b))
-        dp = -sa * (1.0 - sa) + sb * (1.0 - sb)
-        self.assertEqual(lk.level_loglik(self.O, eta, 1), (lp, float(dp * np.exp(-lp))))
+        self.assertEqual(lk.level_loglik(self.O, eta, 1), (lp, self.slope_by_hand(eta)))
 
 
 class AuditProposal(unittest.TestCase):
