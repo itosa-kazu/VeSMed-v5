@@ -59,7 +59,7 @@ import scipy.sparse as sp
 from scipy.optimize import brentq
 from scipy.sparse.linalg import splu
 
-from . import absent, guard, native
+from . import absent, guard, native, ode_halt
 from .background import LN_MAX, LN_MIN, Jump, apply_jump, decayed_slope, delta, one_over_one_plus_exp, times_exp
 from .background_schema import Action
 from .flux_compile import Compiled
@@ -133,6 +133,7 @@ class SensResult:
     switches: list[tuple[float, str, str]]
     snaps: dict[str, tuple[int, float]]      # cell -> (times put back on its bound, largest overshoot)
     stats: dict[str, int]
+    halt: ode_halt.Halt | None = None        # how it stopped (None: it arrived); s12 card 2
 
 
 def gmres_columns(A, d: np.ndarray, B: np.ndarray, rtol: float = GMRES_RTOL, kmax: int = GMRES_RESTART,
@@ -347,8 +348,10 @@ class Step:
 
 
 class Walk:
-    def __init__(self, c: Compiled, rtol: float, atol, linear: str, m: int, dfdp):
+    def __init__(self, c: Compiled, rtol: float, atol, linear: str, m: int, dfdp, max_steps: int | None = None):
         self.c, self.rtol, self.m, self.dfdp = c, rtol, m, dfdp
+        self.max_steps = max_steps          # the caller's limit on accepted + rejected steps (None: none); s12 card 2
+        self.halt: ode_halt.Halt | None = None
         self.atol = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,)).copy()
         self.rhs = Rhs(c)
         self.jac = AnalyticJacobian(c, self.rhs)
@@ -622,6 +625,8 @@ class Walk:
                     self.h = min(h0, t_b - t)
                     if tape is not None:
                         tape.first(t, h0, self.h)
+            if self.max_steps is not None and self.stats["steps"] + self.stats["rejected"] >= self.max_steps:
+                return t, y, S, self.too_many(t, y)       # 2.4: the limit, before another step is tried
             ahead = min([o for o in outs if o > t], default=math.inf)
             land = min(t_b, ahead)
             h_free = self.h
@@ -631,15 +636,17 @@ class Walk:
             try:
                 st = self.attempt(t, y, f0, J, T, h)
             except LinearMiss as miss:
-                return t, y, S, self.unsolved(t, h, miss, "这一步")
+                return t, y, S, self.halted(ode_halt.LINEAR_UNSOLVED, t, h, self.unsolved(t, h, miss, "这一步"))
             if st is None or st.err > 1.0:
                 self.stats["rejected"] += 1
                 cut = SHRINK if st is None else max(SHRINK, SAFETY * st.err ** (-1.0 / 3.0))
                 self.h = h * cut
                 rejected = True
                 if self.h < min_step(t):
-                    return t, y, S, self.stuck(t, y, h, JACOBIAN_NONFINITE if self.m and not np.all(np.isfinite(J.data))
-                                               else "误差估计或线性方程不收敛")
+                    bad_j = bool(self.m) and not np.all(np.isfinite(J.data))
+                    return t, y, S, self.halted(ode_halt.JACOBIAN_NONFINITE if bad_j else ode_halt.STEP_TOO_SMALL, t, h,
+                                                self.stuck(t, y, h, JACOBIAN_NONFINITE if bad_j
+                                                           else "误差估计或线性方程不收敛"))
                 continue
             t_new = land if h == land - t else t + h
             y_new = st.y.copy()
@@ -647,12 +654,15 @@ class Walk:
             small, big = self.settle(y_new)
             if big:
                 if self.real_crossing(t_new, y_new, big):
-                    return t_new, y_new, S, self.crossed(sol, t, t_new, y, big) + \
-                        guard.check(self.c, self.rhs.view(t_new, y_new), y_new, self.present)
+                    return t_new, y_new, S, self.halted(ode_halt.STATE_OUT_OF_DOMAIN, t, h,
+                                                        self.crossed(sol, t, t_new, y, big) +
+                                                        guard.check(self.c, self.rhs.view(t_new, y_new), y_new,
+                                                                    self.present))
                 self.stats["rejected"] += 1
                 self.h = h / 2
                 if self.h < min_step(t):
-                    return t, y, S, self.stuck(t, y, h, "数值上出界，步长减半到底仍出界")
+                    return t, y, S, self.halted(ode_halt.STATE_OUT_OF_DOMAIN, t, h,
+                                                self.stuck(t, y, h, "数值上出界，步长减半到底仍出界"))
                 continue
             for i, amount in small:
                 y_new[i] = 0.0 if self.c.domain[i] >= 1 and y_new[i] < 0 else 1.0
@@ -661,12 +671,13 @@ class Walk:
                 self.stats["rejected"] += 1
                 self.h = h / 2
                 if self.h < min_step(t):
-                    return t, y, S, self.stuck(t, y, h, "试探点读到定义域外") + found
+                    return t, y, S, self.halted(ode_halt.READS_OUT_OF_DOMAIN, t, h,
+                                                self.stuck(t, y, h, "试探点读到定义域外") + found)
                 continue
             try:
                 S_new, K1, K2 = self.sens(st, y, S, J) if self.m else (S, None, None)
             except LinearMiss as miss:
-                return t, y, S, self.unsolved(t, h, miss, "这一步的灵敏度")
+                return t, y, S, self.halted(ode_halt.LINEAR_UNSOLVED, t, h, self.unsolved(t, h, miss, "这一步的灵敏度"))
             if self.m and not np.all(np.isfinite(S_new[self.present])):
                 # J at the step's midpoint or ∂f/∂p not finite there: the step's S cannot be formed (run8 1)
                 self.stats["rejected"] += 1
@@ -674,7 +685,7 @@ class Walk:
                 self.h = h * SHRINK
                 rejected = True
                 if self.h < min_step(t):
-                    return t, y, S, self.stuck(t, y, h, SENS_NONFINITE)
+                    return t, y, S, self.halted(ode_halt.SENS_NONFINITE, t, h, self.stuck(t, y, h, SENS_NONFINITE))
                 continue
             for i, amount in small:
                 n, top = self.snaps.get(self.c.cells[i], (0, 0.0))
@@ -716,6 +727,19 @@ class Walk:
     def record(self, t: float, y: np.ndarray, S: np.ndarray) -> None:
         self.out.append((t, np.where(self.present, y, np.nan), np.where(self.present[:, None], S, 0.0),
                          self.present.copy()))
+
+    def halted(self, kind: str, t: float, h: float | None, problems: list[Problem]) -> list[Problem]:
+        """The stop's record (``ode_halt.Halt``: s_fail = t, the last good time) next to its words, unchanged."""
+        self.halt = ode_halt.Halt(kind, t, h, self.stats["steps"], self.stats["rejected"], self.max_steps)
+        return problems
+
+    def too_many(self, t: float, y: np.ndarray) -> list[Problem]:
+        """2.4 / 12.2 第 4 条: the limit reached at (t, y), the last accepted state: by name, with the stiffest cell
+        (this point's own J, ``ode_halt.READING``)."""
+        here = ode_halt.stiffest(self.c, self.jac(t, y, stand_in=False), self.rhs.evaluate(t, y), self.present)
+        self.halt = ode_halt.Halt(ode_halt.ODE_MAX_STEPS, t, self.h, self.stats["steps"], self.stats["rejected"],
+                                  self.max_steps, here)
+        return [ode_halt.max_steps_problem(self.c, self.halt)]
 
     def stuck(self, t: float, y: np.ndarray, h: float, why: str) -> list[Problem]:
         ev = self.rhs.evaluate(t, y)
@@ -859,7 +883,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), onsets: tuple[Onset, ...] = (),
         S0: np.ndarray | None = None, dfdp: Callable | None = None, t_out=(),
         rtol: float = RTOL, atol=ATOL, linear: str = LINEAR, sens: bool = True, steps: bool = False,
-        ckpt=None, rest: bool = False) -> SensResult:
+        ckpt=None, rest: bool = False, max_steps: int | None = None) -> SensResult:
     """Integrate (y, S) from t0 to t_stop.  Breakpoints: ``changes`` (fixed) and ``onsets`` (their t).
 
     At one time: changes first, then onsets by ``Onset.name``, then in the order given.  An output at a breakpoint
@@ -875,11 +899,15 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     byte for byte.
     ``rest``: the state was held (not walked) up to t0 (写法约定 t6d 6.2 的保持; ``laplace.walk(hold_until=...)``): an
     onset at t0 jumps from rest, f- = 0 in its t column (nothing moved before it).
+    ``max_steps`` (s12 card 2; 写法约定 t6j 2.4): the caller's limit on this walk's adaptive steps, accepted + rejected,
+    counted from t0 to t_stop across every change and onset (``stats["steps"] + stats["rejected"]``); when it is
+    reached before the next step is tried the walk stops by name (``ode_halt.ODE_MAX_STEPS``).  None: no limit (the
+    old path).  ``halt``: how the walk stopped (``ode_halt.Halt``, s_fail and the counts), None when it arrived.
     """
     d0 = 0 if (S0 is None or not sens) else np.asarray(S0).reshape(c.n, -1).shape[1]
     m = d0 + 2 * len(onsets) if sens else 0
     columns = ([f"v{k}" for k in range(d0)] + [f"{w}[{k}]" for k in range(len(onsets)) for w in ("t", "xi")]) if sens else []
-    w = Walk(c, rtol, atol, linear, m, dfdp if sens else None)
+    w = Walk(c, rtol, atol, linear, m, dfdp if sens else None, max_steps)
     w.every = steps
     w.rest = t0 if rest else None
     w.rhs.present = np.array(present0, dtype=bool).copy()
@@ -900,7 +928,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     if ckpt is not None and not stopped:
         key = (id(c), id(dfdp), w.rtol, w.atol.tobytes(), linear, sens, steps, repr(sorted((inputs0 or {}).items())),
                repr(changes), t0, t_stop, tuple(outs), m, tuple(sorted(w.known)), y.tobytes(), S.tobytes(),
-               w.present.tobytes(), w.rest)
+               w.present.tobytes(), w.rest, w.max_steps)
         first = min([mk[0] for mk in marks if mk[1] == 1], default=math.inf)
         at = ckpt.start(w, key, [mk[0] for mk in marks], first, t_stop)
     while not stopped:
@@ -931,6 +959,9 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
         at = None
     if ckpt is not None:
         ckpt.finish(w)
+    if stopped and w.halt is None:       # at the start, a change, an onset, or the state at a jump
+        w.halt = ode_halt.Halt(ode_halt.AT_BREAKPOINT, float(t), None, w.stats["steps"], w.stats["rejected"],
+                               w.max_steps)
     n_out = len(w.out)
     return SensResult(
         t=np.array([o[0] for o in w.out]), y=np.array([o[1] for o in w.out]).reshape(n_out, c.n),
@@ -938,4 +969,4 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
                                                                                     dtype=bool).reshape(n_out, c.n),
         columns=columns, t_end=float(t), y_end=np.where(w.present, y, np.nan),
         S_end=np.where(w.present[:, None], S, 0.0), present_end=w.present.copy(), stopped=stopped,
-        switches=w.switches, snaps=dict(w.snaps), stats=dict(w.stats))
+        switches=w.switches, snaps=dict(w.snaps), stats=dict(w.stats), halt=w.halt)

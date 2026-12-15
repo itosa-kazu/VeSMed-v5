@@ -48,6 +48,8 @@ MEMO = "evaluations kept by their exact inputs: recomputing gives the same bytes
 FACTOR = "the step's factorization: every trial factors W before anything solves with it"
 SHARED = "the walk's own stats dict (the same object), kept with the walk"
 TAPE = "the recorder of checkpoints itself"
+HALT = ("how the walk stopped (ode_halt.Halt): written only when it stops, and a walk goes no further after that, so "
+        "no checkpoint is taken after it is written; a walk taken up from a checkpoint starts with none")
 OBJECT = "the walk's object, never replaced before an onset; its own fields are listed under its class"
 NATIVE = ("the machine-code plan (native.attach, None with VESMED_V8_NATIVE off): tables made once from the compiled "
           "model when the object is made and only read after; the kernel makes its work arrays afresh on every call "
@@ -56,12 +58,12 @@ NATIVE = ("the machine-code plan (native.attach, None with VESMED_V8_NATIVE off)
 LAYOUT = ("sparse layouts by the (row, column) pattern they are made from (jacobian.CscLayout / ShiftLayout): "
           "made again from the same pattern they are the same arrays, so they only save time")
 
-# Not kept, with the reason.  Reasons other than MEMO, FACTOR, SHARED, TAPE and LAYOUT promise that a walk before its first
-# onset does not write the attribute (the test holds every attribute to that).
+# Not kept, with the reason.  Reasons other than MEMO, FACTOR, SHARED, TAPE, LAYOUT and HALT promise that a walk before
+# its first onset does not write the attribute (the test holds every attribute to that).
 NOT_STORED: dict[str, dict[str, str]] = {
     "Walk": {"c": ONSET, "reads": ONSET, "rhs": ONSET, "jac": ONSET, "feeds": ONSET, "linear": OBJECT,
              "rtol": FIXED, "atol": FIXED, "m": FIXED, "dfdp": FIXED, "every": FIXED, "known": FIXED, "tape": TAPE,
-             "rest": FIXED},
+             "rest": FIXED, "max_steps": FIXED, "halt": HALT},
     "Rhs": {name: BUILT for name in ("c", "n", "part_groups", "factor_groups", "prod_order", "prod_starts",
                                      "prod_owner", "add", "parts_per_factor", "transfer", "eq", "rate", "eq_convert",
                                      "algebra")} | {"memo": MEMO, "native": NATIVE},
@@ -72,7 +74,7 @@ NOT_STORED: dict[str, dict[str, str]] = {
     "Linear": {"kind": FIXED, "stats": SHARED, "lu": FACTOR, "W": FACTOR, "d": FACTOR, "fac": FACTOR},
     "Feeds": {"c": BUILT, "k_flux": BUILT, "k_cell": BUILT},
 }
-WRITTEN = (MEMO, FACTOR, SHARED, TAPE, LAYOUT)   # reasons under which a walk may write an attribute it does not keep
+WRITTEN = (MEMO, FACTOR, SHARED, TAPE, LAYOUT, HALT)   # reasons under which a walk may write an attribute it does not keep
 
 
 def parts(w) -> dict[str, object]:

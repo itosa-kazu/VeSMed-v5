@@ -48,7 +48,7 @@ from scipy.integrate import BDF
 from scipy.optimize import brentq
 from scipy.sparse.linalg import LinearOperator, gmres
 
-from . import absent, guard, rounding
+from . import absent, guard, ode_halt, rounding
 from .fdjac import GroupedDifference
 from .jacobian import AnalyticJacobian
 from .flux_compile import Compiled
@@ -94,11 +94,16 @@ class Result:
     switches: list[tuple[float, str, str]]   # (t, cell, "seeded" | "absent" | "activated")
     stats: dict[str, int]
     snapped: dict = field(default_factory=dict)   # rounding tally: cell -> [times, largest distance, atol]
+    halt: ode_halt.Halt | None = None              # how it stopped (None: it arrived); s12 card 2
 
 
 def min_step(t: float) -> float:
     """scipy BDF's own smallest step at time t (10 spacings of float64 there)."""
     return 10 * abs(np.nextafter(t, np.inf) - t)
+
+
+class MaxSteps(Exception):
+    """The run's step limit is reached and scipy is about to try another step (``Run.segment`` stops by name)."""
 
 
 class Solver(BDF):
@@ -115,7 +120,14 @@ class Solver(BDF):
     GMRES.
     """
 
-    def __init__(self, *args, stats: dict, linear: str, **kwargs):
+    def __init__(self, *args, stats: dict, linear: str, limit: int | None = None, **kwargs):
+        # s12 card 2: every step scipy tries is counted.  scipy retries a rejected step inside one step() call
+        # (_step_impl's loop: Newton not converging, or the error test failing); those are counted here as they
+        # begin.  scipy reads ``self.newton_tol`` once for every Newton solve it starts and nowhere else in a step
+        # (tests/v8/test_ode_max_steps.py holds scipy's source to that); a solve that follows a fresh Jacobian (njev
+        # moved since the last read) retries the same step, any other begins a new one.  ``limit``: the run's
+        # max_steps; a new step that would pass it raises MaxSteps before it is tried.
+        self._stats, self._limit, self._tried, self._njev_seen = stats, limit, 0, None
         super().__init__(*args, **kwargs)
         from .integrate_sens import Linear
         krylov = linear == "gmres"
@@ -148,11 +160,40 @@ class Solver(BDF):
 
         self.lu, self.solve_lu = lu, solve_lu
 
+    @property
+    def newton_tol(self) -> float:
+        if self._njev_seen is None or self.njev == self._njev_seen:     # not a retry after a fresh J: a new step
+            st = self._stats
+            if self._limit is not None and \
+                    st["steps"] + st["rejected"] + st["bdf_rejected"] + self._tried >= self._limit:
+                raise MaxSteps
+            self._tried += 1
+        self._njev_seen = self.njev
+        return self._newton_tol
+
+    @newton_tol.setter
+    def newton_tol(self, value: float) -> None:
+        self._newton_tol = value
+
+    def _step_impl(self):
+        """scipy's step; the steps it tried and did not keep go to ``stats["bdf_rejected"]``."""
+        self._tried, self._njev_seen = 0, None
+        try:
+            ok, message = super()._step_impl()
+        except BaseException:
+            self._stats["bdf_rejected"] += self._tried
+            raise
+        self._stats["bdf_rejected"] += self._tried - (1 if ok else 0)
+        return ok, message
+
 
 class Run:
-    def __init__(self, c: Compiled, rtol: float, atol, solver: str = "lu", jacobian: str = "difference"):
+    def __init__(self, c: Compiled, rtol: float, atol, solver: str = "lu", jacobian: str = "difference",
+                 max_steps: int | None = None):
         if solver not in ("lu", "gmres"):
             raise ValueError(f"solver must be 'lu' or 'gmres', not {solver!r}")
+        self.max_steps = max_steps          # s12 card 2
+        self.halt: ode_halt.Halt | None = None
         self.c, self.rtol, self.atol, self.solver = c, rtol, atol, solver
         self.atol_cell = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,)).astype(float)
         self.snapped: dict = {}
@@ -167,7 +208,7 @@ class Run:
             raise ValueError(f"jacobian must be 'difference' or 'analytic', not {jacobian!r}")
         self.stats = {"steps": 0, "rejected": 0, "solver_starts": 0, "nfev": 0, "njev": 0, "nlu": 0,
                       "linear_solves": 0, "gmres_not_converged": 0, "nonfinite_newton_matrix": 0,
-                      "step_errors": 0}
+                      "step_errors": 0, "bdf_rejected": 0}
         if solver == "lu":   # integrate_sens.Linear counts its columns; a singular LU is a failed Newton iteration
             self.stats.update(linear_columns=0, singular_newton_matrix=0)
         self.switches: list[tuple[float, str, str]] = []
@@ -179,7 +220,24 @@ class Run:
     def solver_at(self, t: float, y: np.ndarray, t_bound: float, first_step: float | None):
         self.stats["solver_starts"] += 1
         kw = dict(rtol=self.rtol, atol=self.atol, jac=self.jac, first_step=first_step)
-        return Solver(self.watch, t, y, t_bound, stats=self.stats, linear=self.solver, **kw)
+        return Solver(self.watch, t, y, t_bound, stats=self.stats, linear=self.solver, limit=self.max_steps, **kw)
+
+    def halted(self, kind: str, t: float, h: float | None, problems: list[Problem]) -> list[Problem]:
+        """The stop's record (``ode_halt.Halt``, s_fail = t) next to its words, unchanged."""
+        st = self.stats
+        self.halt = ode_halt.Halt(kind, t, h, st["steps"], st["rejected"] + st["bdf_rejected"], self.max_steps)
+        return problems
+
+    def too_many(self, t: float, y: np.ndarray, h: float) -> list[Problem]:
+        """2.4 / 12.2 第 4 条: the limit reached at the last accepted state (t, y): by name, with the stiffest cell (its
+        own J there; for the grouped difference its J as it gives it).  ``h``: the step scipy began this step()
+        with (the size of a step it retried inside it is scipy's own)."""
+        J = self.jac(t, y, stand_in=False) if isinstance(self.jac, AnalyticJacobian) else self.jac(t, y)
+        here = ode_halt.stiffest(self.c, J, self.rhs.evaluate(t, y), self.rhs.present)
+        st = self.stats
+        self.halt = ode_halt.Halt(ode_halt.ODE_MAX_STEPS, t, h, st["steps"], st["rejected"] + st["bdf_rejected"],
+                                  self.max_steps, here)
+        return [ode_halt.max_steps_problem(self.c, self.halt)]
 
     def watch(self, t: float, y: np.ndarray) -> np.ndarray:
         """The right-hand side as the solver calls it; remembers the last trial point that read outside a domain."""
@@ -212,9 +270,13 @@ class Run:
             try:
                 message = s.step()
                 failed = s.status == "failed"
+            except MaxSteps:             # 2.4: the caller's limit, before another step is tried
+                self.keep(s)
+                return t_prev, y_prev, self.too_many(t_prev, y_prev, h_try)
             except LinearMiss as miss:   # the LU's residual above GMRES's line: stop here by name, nothing else tried
                 self.keep(s)
-                return t_prev, y_prev, self.unsolved(t_prev, h_try, miss)
+                return t_prev, y_prev, self.halted(ode_halt.LINEAR_UNSOLVED, t_prev, h_try,
+                                                   self.unsolved(t_prev, h_try, miss))
             except (RuntimeError, np.linalg.LinAlgError) as exc:   # e.g. a non-finite Jacobian -> singular LU
                 message, failed = f"{type(exc).__name__}: {exc}", True
                 self.stats["step_errors"] += 1
@@ -230,7 +292,8 @@ class Run:
                 if not self.overshoot(s.t, s.y):
                     rounding.note(self.snapped, self.c, placed, self.atol_cell)
                     self.keep(s)
-                    return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
+                    return s.t, s.y, self.halted(ode_halt.STATE_OUT_OF_DOMAIN, t_prev, h_try,
+                                                 self.crossed(s, t_prev, y_prev) + found)
             self.keep(s)
             if self.fail_h is None:
                 self.fail_h = h_try
@@ -238,8 +301,12 @@ class Run:
                 s = self.solver_at(t_prev, y_prev, t_b, h_try / 2)
                 continue
             if found:
-                return s.t, s.y, self.crossed(s, t_prev, y_prev) + found
-            return t_prev, y_prev, self.explain(t_prev, y_prev, h_try, message)
+                kind = ode_halt.STATE_OUT_OF_DOMAIN if self.out_of_range(s.y) else ode_halt.READS_OUT_OF_DOMAIN
+                return s.t, s.y, self.halted(kind, t_prev, h_try, self.crossed(s, t_prev, y_prev) + found)
+            words = self.explain(t_prev, y_prev, h_try, message)
+            named = words and words[0].message.startswith(f"t = {t_prev:.10g} h: 步长缩到不能再缩，解法走不下去（")
+            return t_prev, y_prev, self.halted(ode_halt.READS_OUT_OF_DOMAIN if named else ode_halt.STEP_TOO_SMALL,
+                                               t_prev, h_try, words)
 
     def unsolved(self, t: float, h: float, miss) -> list[Problem]:
         return [Problem("(积分)", None, "", f"t = {t:.10g} h（试的 h = {h:.3g} h）：牛顿迭代的线性方程用稀疏 LU 解出来，"
@@ -435,13 +502,20 @@ def set_inputs(c: Compiled, rhs: Rhs, t: float, given: Mapping, first: bool) -> 
 
 def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: float,
         inputs0: Mapping | None = None, changes: tuple[Change, ...] = (), t_out=(),
-        rtol: float = RTOL, atol=ATOL, solver: str = "lu", jacobian: str = "difference") -> Result:
+        rtol: float = RTOL, atol=ATOL, solver: str = "lu", jacobian: str = "difference",
+        max_steps: int | None = None) -> Result:
     """Integrate from (t0, y0) to t_stop.
 
     An output at a change time shows the state just before the change; an output
     at t0 shows the state after the changes at t0.
+
+    s12 card 2 (写法约定 t6j 2.4, 第 4 节 derived): every step scipy tries is counted, accepted (``stats["steps"]``)
+    and rejected (``stats["rejected"]``: kept by scipy, rejected here by the domain check; ``stats["bdf_rejected"]``:
+    rejected inside scipy).  ``max_steps``: the caller's limit on their sum over this run (a caller that walks one
+    forward in several runs passes what is left); reached before the next step is tried, the run stops by name
+    (``ode_halt.ODE_MAX_STEPS``).  None: no limit (the old path).  ``halt``: how it stopped.
     """
-    r = Run(c, rtol, atol, solver, jacobian)
+    r = Run(c, rtol, atol, solver, jacobian, max_steps)
     r.rhs.present = present0.copy()
     y = np.array(y0, dtype=float)
     stopped = set_inputs(c, r.rhs, t0, dict(inputs0 or {}), first=True)
@@ -473,7 +547,10 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
         if t_next <= t:
             break
         t, y, stopped = r.segment(t, t_next, y, outs)
+    if stopped and r.halt is None:       # at the start, a change, or the state at a breakpoint
+        r.halt = ode_halt.Halt(ode_halt.AT_BREAKPOINT, float(t), None, r.stats["steps"],
+                               r.stats["rejected"] + r.stats["bdf_rejected"], r.max_steps)
     n_out = len(r.out_t)
     return Result(np.array(r.out_t), np.array(r.out_y).reshape(n_out, c.n),
                   np.array(r.out_p, dtype=bool).reshape(n_out, c.n), float(t), np.where(r.rhs.present, y, np.nan),
-                  r.rhs.present.copy(), stopped, r.switches, dict(r.stats), r.snapped)
+                  r.rhs.present.copy(), stopped, r.switches, dict(r.stats), r.snapped, r.halt)
