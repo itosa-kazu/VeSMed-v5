@@ -36,6 +36,8 @@ from . import curves, expr
 from .names import closest
 from .observe import Noise, Observation
 
+_LN_MAX = math.log(float(np.finfo(float).max))     # e^x is a float for x up to here
+
 
 # ------------------------------------------------------------------ state ---
 
@@ -455,5 +457,13 @@ def level_loglik(o: Observation, eta: float, k: int) -> tuple[float, float]:
         la, lb = log_expit(a), log_expit(b)
     lp = float(la + np.log1p(-np.exp(lb - la)))
     sa, sb = float(expit(a)), float(expit(b))
-    dp = -sa * (1.0 - sa) + sb * (1.0 - sb)
-    return lp, float(dp * np.exp(-lp))
+    if sa < 1.0 and sb < 1.0 and -lp <= _LN_MAX:
+        dp = -sa * (1.0 - sa) + sb * (1.0 - sb)
+        return lp, float(dp * np.exp(-lp))
+    # As written above where it is a number.  Where sigma(x) rounds to 1, 1 - sigma(x) has lost every digit (the slope
+    # came out 0 with eta far below the cut points, where it is about 1); where e^(-ln p) is past the floats, dp had
+    # underflowed to 0 against it (0 * inf, NaN).  The same quotient as sigma'(b) / p - sigma'(a) / p with
+    # ln sigma'(x) = ln sigma(x) + ln sigma(-x): each term an ordinary number (run9 12-15).
+    lsa = float(log_expit(a) + log_expit(-a))
+    lsb = float(log_expit(b) + log_expit(-b))
+    return lp, math.exp(lsb - lp) - math.exp(lsa - lp)
