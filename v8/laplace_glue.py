@@ -86,6 +86,46 @@ def fisher(o, pred: lk.Prediction, r: lk.Reading) -> float:
     return (dg / s) ** 2 + 2.0 * (ds / s) ** 2
 
 
+def information_row(o, pred: lk.Prediction, r: lk.Reading, slope: np.ndarray) -> np.ndarray:
+    """R = sqrt(Fisher information about the predicted value) × slope (d predicted value / d cells): the reading's
+    curvature row.
+
+    A continuous reading on the log scale informs g = ln mu; about mu its information carries g'² = 1/mu² (a value:
+    c (g'/s)²; a "<x" / ">x": (f dz/dmu)² / (F (1 - F)), dz/dmu ∝ 1/mu).  A point of the fit that predicts a value near
+    0 (a log-stored cell walked far down and read back through exp(...)) makes that square leave the floating-point
+    range (Python raises OverflowError on it; a 0 in F (1 - F) raises ZeroDivisionError), while R itself, the
+    information about g times dg/d cells = slope / mu, is an ordinary number.  Where the information about mu is a
+    number, R is formed as before (``fisher``).  Where it is not, nothing is squared on the scale of mu: the
+    information about g (for "<x" / ">x" the ratio f / sqrt(F (1 - F)) taken from the log density and the log tails)
+    times g' · slope, with the reciprocal of mu meeting the slope first."""
+    if o.kind != "continuous":
+        return math.sqrt(fisher(o, pred, r)) * slope
+    log = o.noise.on == "log"
+    mu, dist = pred.value, lk._dist(o.noise)
+    s, ds = lk._sigma(o, mu)
+    if r.kind in ("below", "above"):
+        z, dz = lk._z(o, r.value, mu)
+        F = float(dist.cdf(z))
+        num, den = float(dist.pdf(z) * dz), F * (1.0 - F)
+        if den > 0.0 and math.isfinite(num * num / den):
+            return math.sqrt(fisher(o, pred, r)) * slope
+        ds_g = ds * mu if log else ds                             # ds/dg = ds/dmu · dmu/dg
+        dz_g = -1.0 / s - z * ds_g / s
+        ratio = math.exp(float(dist.logpdf(z)) - 0.5 * (float(dist.logcdf(z)) + float(dist.logsf(z))))
+        return ratio * abs(dz_g) * (np.asarray(slope, dtype=float) / mu if log else np.asarray(slope, dtype=float))
+    if not log:
+        return math.sqrt(fisher(o, pred, r)) * slope
+    q, w = 1.0 / mu / s, ds / s
+    if math.isfinite(q * q) and math.isfinite(w * w):
+        return math.sqrt(fisher(o, pred, r)) * slope
+    if o.noise.family == "student_t":
+        nu = o.noise.df
+        info_g = (nu + 1.0) / (nu + 3.0) * (1.0 / s) ** 2 + 2.0 * nu / (nu + 3.0) * (ds * mu / s) ** 2
+    else:
+        info_g = (1.0 / s) ** 2 + 2.0 * (ds * mu / s) ** 2
+    return math.sqrt(info_g) * (np.asarray(slope, dtype=float) / mu)
+
+
 class Findings:
     """``laplace.Likelihood`` from the checkup files and a case's readings; also a ``posterior.Split``: ``labels`` (one
     per reading, observation id @ case hour, in the readings' order), ``each`` (every reading's own log-likelihood in
@@ -129,7 +169,7 @@ class Findings:
                 if slopes:
                     slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
                     grad[k] += d * slope
-                    rows[k].append(math.sqrt(fisher(o, pred, r)) * slope)
+                    rows[k].append(information_row(o, pred, r, slope))
         return each, total, grad, rows
 
     def __call__(self, ys: np.ndarray, present: np.ndarray) -> laplace.Reading:

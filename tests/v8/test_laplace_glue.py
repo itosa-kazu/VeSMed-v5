@@ -62,6 +62,28 @@ class Glue(unittest.TestCase):
             want -= p * d2            # E[-∂² ln P] = Σ P_k (∂ ln P_k)²
         self.assertAlmostEqual(G.fisher(o, pred, lk.reading(o, "1+")), want, places=5)
 
+    def test_a_log_scale_reading_of_a_value_near_zero_gives_a_finite_row(self):
+        """run6 case2 (12-15 10:18, serum_ast at a superposition trial, mu = 7.8e-192): on the log scale the
+        information about mu is c/(s mu)², beyond the floats there (OverflowError); the row is the information
+        about ln mu times d ln mu / d cells = slope / mu, an ordinary number.  Above that, rows as before."""
+        o, i = OB["t_log"], C.cells.index("a.x")
+        for x in (1e-170, 1e-300):
+            y, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
+            y[i] = x
+            f = G.Findings(C, [(o, 0.0, 2.0, None)])
+            rd = f(np.array([y]), np.array([present]))
+            self.assertTrue(np.isfinite(rd.logp))
+            row = rd.info[0][0]
+            self.assertTrue(np.all(np.isfinite(row)))
+            nu = o.noise.df
+            self.assertAlmostEqual(row[i] * x * o.noise.scale, math.sqrt((nu + 1) / (nu + 3)), places=12)
+        y, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
+        st = lk.State(C, y, present)
+        pred = lk.predict(o, st)
+        r = lk.reading(o, 2.0)
+        slope = np.asarray(pred.slope, dtype=float)
+        self.assertTrue(np.array_equal(G.information_row(o, pred, r, slope), math.sqrt(G.fisher(o, pred, r)) * slope))
+
     def test_a_disease_with_fluxes_carries_its_system(self):
         m = obs_model()
         m.files["diseases/a.yaml"] = TOY + ("variables_written: [a.x, a.y]\nfluxes:\n"
