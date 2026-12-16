@@ -508,6 +508,11 @@ class Walk:
             (small.append((i, float(y[i]) - 1.0)) if y[i] - 1.0 <= self.atol[i] else big.append((i, 1.0, +1)))
         return small, big
 
+    def note_snaps(self, placed) -> None:
+        for i, amount in placed:
+            n, top = self.snaps.get(self.c.cells[i], (0, 0.0))
+            self.snaps[self.c.cells[i]] = (n + 1, max(top, amount))
+
     def real_crossing(self, t: float, y: np.ndarray, big) -> bool:
         """True when a cell past its bound, placed on the bound, is still pushed outward (DESIGN §3)."""
         for i, bound, sign in big:
@@ -692,9 +697,7 @@ class Walk:
                 if self.h < min_step(t):
                     return t, y, S, self.halted(ode_halt.SENS_NONFINITE, t, h, self.stuck(t, y, h, SENS_NONFINITE))
                 continue
-            for i, amount in small:
-                n, top = self.snaps.get(self.c.cells[i], (0, 0.0))
-                self.snaps[self.c.cells[i]] = (n + 1, max(top, amount))
+            self.note_snaps(small)
             self.stats["steps"] += 1
             grow = GROW if not rejected else 1.0
             self.h = h * min(grow, SAFETY * st.err ** (-1.0 / 3.0) if st.err > 0 else grow)
@@ -739,7 +742,7 @@ class Walk:
         return problems
 
     def too_many(self, t: float, y: np.ndarray) -> list[Problem]:
-        """2.4 / 12.2 第 4 条: the limit reached at (t, y), the last accepted state: by name, with the stiffest cell
+        """2.4 / 12.2 第 5 条: the limit reached at (t, y), the last accepted state: by name, with the stiffest cell
         (this point's own J, ``ode_halt.READING``)."""
         here = ode_halt.stiffest(self.c, self.jac(t, y, stand_in=False), self.rhs.evaluate(t, y), self.present)
         self.halt = ode_halt.Halt(ode_halt.ODE_MAX_STEPS, t, self.h, self.stats["steps"], self.stats["rejected"],
@@ -857,7 +860,10 @@ class Walk:
                     S[i, cx] = dd
                     z[i], present[i] = d, True
         if on.actions:
-            problems += apply_jump(self.c, y, self.present, Jump(t, on.trigger, on.xi, tuple(on.actions)))
+            placed: list[tuple[int, float]] = []
+            problems += apply_jump(self.c, y, self.present, Jump(t, on.trigger, on.xi, tuple(on.actions)),
+                                   self.atol, placed)
+            self.note_snaps(placed)
         self.at_once(t, y, S)
         S[:, ct] -= self.f(t, y)
         S[~self.present] = 0.0
@@ -904,7 +910,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     byte for byte.
     ``rest``: the state was held (not walked) up to t0 (写法约定 t6d 6.2 的保持; ``laplace.walk(hold_until=...)``): an
     onset at t0 jumps from rest, f- = 0 in its t column (nothing moved before it).
-    ``max_steps`` (s12 card 2; 写法约定 t6j 2.4): the caller's limit on this walk's adaptive steps, accepted + rejected,
+    ``max_steps`` (s12 card 2; 写法约定 t6l 2.4): the caller's limit on this walk's adaptive steps, accepted + rejected,
     counted from t0 to t_stop across every change and onset (``stats["steps"] + stats["rejected"]``); when it is
     reached before the next step is tried the walk stops by name (``ode_halt.ODE_MAX_STEPS``).  None: no limit (the
     old path).  ``own_jacobian``: no stand-in J without sensitivities either (第 4 节 derived): a non-finite J rejects

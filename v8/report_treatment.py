@@ -181,7 +181,7 @@ def start_at_reference(m: Model, reported: dict, n: int, seed: int) -> Start:
     for k in range(n):
         (y, present, sch), _, found = w.prepare(people, k)
         for jump in (j for j in sch.jumps if j.t == sch.t_start) if not found else ():
-            found = found or background.apply_jump(m.compiled, y, present, jump)
+            found = found or background.apply_jump(m.compiled, y, present, jump)   # 旧路 --at-start：此处不往下走、无约定 2.4 逐格 atol，不接贴边
         if found:
             out.stopped[k] = ensemble.texts(k, found)
             continue

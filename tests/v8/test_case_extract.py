@@ -3,13 +3,19 @@ called once with v7's model and a new session, and that a result that does not p
 not retried.  No model is called."""
 from __future__ import annotations
 
+import contextlib
+import importlib
+import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from test_case_io import N
+from test_case_names import model as case_model
 from v8 import case_extract as X
 
 
@@ -36,7 +42,9 @@ class Session(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         work = Path(tmp.name) / "抽取"
-        return X.extract("原文", N, work, run=runner), work
+        app_dir = Path(tmp.name) / "localappdata"
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(app_dir)}):
+            return X.extract("原文", N, work, run=runner), work
 
     def test_directory_and_command(self):
         r = Runner(GOOD)
@@ -49,6 +57,7 @@ class Session(unittest.TestCase):
         self.assertEqual((work / X.CASE_FILE).read_text(encoding="utf-8"), "原文")
         self.assertEqual(len(r.calls), 1)
         cmd, cwd, _ = r.calls[0]
+        self.assertEqual(cmd[0], str(work.parent / "localappdata" / "agy" / "bin" / "agy.exe"))
         self.assertEqual(cwd, str(work))
         self.assertEqual(cmd[cmd.index("--model") + 1], X.AGY_MODEL)
         self.assertEqual(cmd[cmd.index("--settings") + 1], X.AGY_DENY)
@@ -79,6 +88,50 @@ class Session(unittest.TestCase):
         got, _ = self.run_with(broken)
         self.assertFalse(got.ok)
         self.assertIn("FileNotFoundError", got.why)
+
+    def test_missing_localappdata_stops_command_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "抽取"
+            r = Runner(GOOD)
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("LOCALAPPDATA", None)
+                with self.assertRaises(RuntimeError) as ctx:
+                    X.command(work)
+                msg = str(ctx.exception)
+                self.assertIn("LOCALAPPDATA", msg)
+                self.assertIn("没设", msg)
+                self.assertIn("找不到 agy", msg)
+                with self.assertRaises(RuntimeError) as ctx2:
+                    X.extract("原文", N, work, run=r)
+                self.assertIn("LOCALAPPDATA", str(ctx2.exception))
+                self.assertEqual(r.calls, [])
+                os.environ["LOCALAPPDATA"] = "   "
+                with self.assertRaises(RuntimeError) as ctx3:
+                    X.command(work)
+                self.assertIn("LOCALAPPDATA", str(ctx3.exception))
+
+    def test_structured_entry_runs_without_localappdata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            case_model().write(root)
+            structured = Path(tmp) / "case.json"
+            structured.write_text(GOOD, encoding="utf-8")
+            out_dir = Path(tmp) / "out"
+            raw_txt = Path(tmp) / "raw.txt"
+            raw_txt.write_text("原文", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("LOCALAPPDATA", None)
+                importlib.reload(X)
+                self.assertFalse(hasattr(X, "AGY"))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = X.main([str(root), "--structured", str(structured), "--out", str(out_dir)])
+                self.assertEqual(rc, 0)
+                checked = json.loads((out_dir / "核对.json").read_text(encoding="utf-8"))
+                self.assertEqual(checked["counts"]["findings"], 1)
+                self.assertTrue((out_dir / "读到了什么.txt").is_file())
+                with self.assertRaises(RuntimeError) as ctx:
+                    X.main([str(root), "--case-file", str(raw_txt), "--out", str(Path(tmp) / "out_raw")])
+                self.assertIn("LOCALAPPDATA", str(ctx.exception))
 
 
 if __name__ == "__main__":

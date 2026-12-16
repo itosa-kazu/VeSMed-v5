@@ -46,7 +46,7 @@ def first_checks(w: Walker, people, k: int, tally: dict | None = None) -> list[P
         return found
     t = sch.t_start
     for jump in (j for j in sch.jumps if j.t == t):
-        found = background.apply_jump(w.c, y, present, jump)
+        found = background.apply_jump(w.c, y, present, jump)   # 旧路：无约定 2.4 逐格 atol（下行 integrate.run 用旧常数 integrate.ATOL），不接贴边
         if found:
             return found
     r = integrate.run(w.c, y, present, t, t, inputs0=sch.inputs_at(w.c, t), changes=sch.changes(w.c, t, t),
