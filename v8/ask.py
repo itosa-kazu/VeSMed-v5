@@ -94,7 +94,7 @@ def run(case_path: Path, root: Path, people: int = 8, seed: int = 0, ahead=(24.0
     what a worker of the pool builds).  ``given`` (a worker of the pool): the model ("dm"), the group ("group") and
     the starts ("starts": states, input notes, seconds) the entry already has; steps 0, 2 and 4/6 take them as they
     are instead of loading and walking.  ``search``: "old" (the search of hypotheses.search, as before) or "s12" (写法约定
-    t6j section 12, ``s12``: after step 0 it stops by name at the first step not built)."""
+    t6k section 12, ``s12``: after step 0 it stops by name at the first step not built)."""
     if search not in ("old", "s12"):
         raise ValueError(f"--search 只认 old / s12，读到 {search!r}")
     pool = None
@@ -137,8 +137,8 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
     res["observations"] = {oid: {"ja": o.name_ja, "en": o.name_en, "unit": o.unit, "kind": o.kind}
                            for oid, o in os_.entries.items()}
     steps.done(row)
-    if search == "s12":   # 写法约定 t6j section 12: built only as far as s12.BUILT says
-        row = steps("s12 新路（约定 t6j 第 12 节）")
+    if search == "s12":   # 写法约定 t6k section 12: built only as far as s12.BUILT says
+        row = steps("s12 新路（约定 t6k 第 12 节）")
         steps.stop(row, s12.run(m, res, case_path, names, os_.entries))
         return finish()
 
@@ -452,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit-s", type=float, default=None)
     ap.add_argument("--workers", type=int, default=1, help="processes for the search's passes and steps 8-11's walks (same numbers)")
     ap.add_argument("--search", choices=("old", "s12"), default="old",
-                    help="old: the search as before; s12: 写法约定 t6j section 12 (stops by name where it is not built)")
+                    help="old: the search as before; s12: 写法约定 t6k section 12 (stops by name where it is not built)")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     res: dict = {}

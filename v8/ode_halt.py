@@ -1,20 +1,20 @@
 """How one ODE walk stopped, in one form for every reason, for the caller to deal with by scenario (s12 card 2).
 
-写法约定 t6j 2.4 「单次 ODE 前推的确定性步数上限」: a walk counts its adaptive steps, accepted and rejected, and stops
-at the limit; 「超过步数上限与状态越界、derived 非有限/越界同级，统一按 12.2 第 4 条五类场景处置」 (q11 R9 = 甲, R6,
+写法约定 t6k 2.4 「单次 ODE 前推的确定性步数上限」: a walk counts its adaptive steps, accepted and rejected, and stops
+at the limit; 「超过步数上限与状态越界、derived 非有限/越界同级，统一按 12.2 第 5 条五类场景处置」 (q11 R9 = 甲, R6,
 补 1).  The two walks (``integrate_sens.run``, ``integrate.run``) take the limit as ``max_steps`` from their caller
 (None: no limit; they read no model_config key themselves: which of ``ode_max_steps_chronic`` / ``_acute`` applies
 is the caller's to say, COMMON 「一次前推的步数上限」).  At the limit they do not raise and do not hang: they stop by
 name and hand back a ``Halt``; every stop that was there already (state past its bound, a flux or derived quantity
 read outside its domain, a non-finite Jacobian or sensitivity, a step that cannot shrink further, a linear solve
 above GMRES's line, problems at a breakpoint) hands back the same record, so that the caller deals with all of them
-in one place (A / B stop, C −∞, D trial_invalid, E sample_invalid; 12.2 第 4 条).
+in one place (A / B stop, C −∞, D trial_invalid, E sample_invalid; 12.2 第 5 条).
 
 ``Halt.t`` is s_fail: the walk's last good time.  Every output the walk recorded is at or before it, and its state
 there is ``y_end`` (for a state found past its bound, ``t_end`` / ``y_end`` stay where the walk saw the crossing, as
 before; ``Halt.t`` is the last accepted time before it).
 
-The stiffest pathway at the limit (12.2 第 4 条 「超步数上限时的当前时刻、步长与最刚性通路」) is not defined by the
+The stiffest pathway at the limit (12.2 第 5 条 「超步数上限时的当前时刻、步长与最刚性通路」) is not defined by the
 convention (OPEN_QUESTIONS_v3 ④); it is read here as: the present cell whose Jacobian diagonal |∂f_i/∂x_i| at the
 stopping point is largest (a non-finite one counts as largest; ties to the first cell), with every pathway that
 writes it, each as ``file:line``.  ``READING`` says so in every report.
@@ -90,6 +90,6 @@ def max_steps_problem(c: Compiled, halt: Halt) -> Problem:
     place = c.cell_places[i]
     return Problem(place.file, place.line, s.cell,
                    f"{ODE_MAX_STEPS}：t = {halt.t:.10g} h（步长 h = {halt.h:.3g} h）：这一次前推的自适应步数到了上限 "
-                   f"{halt.limit}（接受 {halt.accepted} + 拒绝 {halt.rejected}），按名停在这里（约定 2.4、12.2 第 4 条）；"
+                   f"{halt.limit}（接受 {halt.accepted} + 拒绝 {halt.rejected}），按名停在这里（约定 2.4、12.2 第 5 条）；"
                    f"最刚性的格 {s.cell}，∂f/∂x 对角元 = {guard.fmt(s.diagonal)}/h；写它的通路："
                    f"{'；'.join(s.writers) or '没有'}。{READING}")

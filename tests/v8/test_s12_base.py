@@ -1,4 +1,4 @@
-"""s12 card 2b: 写法约定 t6j 12.1 第 1 条 (μ_pre, P_H0, J_ax), scenario B of 12.2 第 4 条 (q10 Q9, Q10, Q12, 补 3, Q13;
+"""s12 card 2b: 写法约定 t6k 12.1 第 1 条 (μ_pre, P_H0, J_ax), scenario B of 12.2 第 5 条 (q10 Q9, Q10, Q12, 补 3, Q13;
 q11 R6, R9, 补 1).  Given numbers only: the small background table of test_background_schema (the same priors), and a
 small system with one axis; no patient."""
 from __future__ import annotations
@@ -9,11 +9,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from unittest import mock
+
 import numpy as np
 
 import _config
 from test_background_schema import model as bg_model
-from v8 import background_schema, ensemble, fdjac, integrate_sens, ode_halt, s12_base as SB
+from v8 import background_schema, ensemble, fdjac, integrate_sens, ode_halt, s12_base as SB, s12_tol
 from v8.background_schema import Link, Term
 from v8.flux_schema import CLOCK
 
@@ -106,15 +108,21 @@ CASE = dict(age_years=20.5, reported={"bg.sex_female": {"present": True},
             treatments=[], t_obs=[-10.0, 24.0, 3000.0])
 
 
-def small(chronic=100000, acute=50000):
+def small(chronic=100000, acute=50000, rtol_chronic=1.0e-6, rtol_acute=1.0e-5, atol_zero=1.0e-6):
     m = bg_model().mech(MECH, ["d.s"])
     load = {"d.hb": "loadings: {ax_a: 1.0}", "d.cap": "loadings: {ax_a: 0.5}", "d.s": "loadings: {ax_a: 0.2}"}
     m.pops = [p.replace(", sd: 0.0}", f", sd: 0.0, {load[n]}}}") if (n := p.split("name: ")[1].split(",")[0]) in load
               else p for p in m.pops]
     m.pops = [("    - {name: d.scar, distribution: logit_normal, mean: -1.0, sd: 0.0, loadings: {ax_a: 0.3}}\n"
                if "d.scar" in p else p) for p in m.pops]
-    m.files["model_config.yaml"] = (_config.CONFIG_YAML.replace("ode_max_steps_acute: 50000", f"ode_max_steps_acute: {acute}")
-                                    .replace("ode_max_steps_chronic: 100000", f"ode_max_steps_chronic: {chronic}"))
+    m.files["model_config.yaml"] = (
+        _config.CONFIG_YAML
+        .replace("ode_max_steps_acute: 50000", f"ode_max_steps_acute: {acute}")
+        .replace("ode_max_steps_chronic: 100000", f"ode_max_steps_chronic: {chronic}")
+        .replace("ode_rtol_chronic: 1.0e-6", f"ode_rtol_chronic: {rtol_chronic!r}")
+        .replace("ode_rtol_acute: 1.0e-5", f"ode_rtol_acute: {rtol_acute!r}")
+        .replace("ode_atol_zero: 1.0e-6", f"ode_atol_zero: {atol_zero!r}")
+    )
     loaded = m.load_all()
     assert not loaded.problems, [p.text() for p in loaded.problems]
     return loaded
@@ -235,6 +243,89 @@ class Limits(unittest.TestCase):
         self.assertGreater(h.t, 0.0)
         self.assertIn("ODE_MAX_STEPS", e.exception.problems[0].message)
         base(small(chronic=n_c, acute=n_a))
+
+
+class Tolerances(unittest.TestCase):
+    """2.4 lines 302-303: both segments of 12.1 第 1 条 pass ode_rtol_chronic and s12_tol.atol on the 20-year start
+    before baseline_shifts; no s12 module reads the old path's tolerance constants or function."""
+
+    def test_both_segments_pass_rtol_and_atol_from_the_three_keys(self):
+        rtol_c, rtol_a, atol_z = 2.5e-6, 7.5e-5, 4.2e-7
+        loaded = small(rtol_chronic=rtol_c, rtol_acute=rtol_a, atol_zero=atol_z)
+        c = loaded.compiled
+        idx = c.index()
+        y_ref, _, _, _, problems = SB.start_state(c, loaded.loaded.schema)
+        self.assertEqual(problems, [])
+        want_atol = s12_tol.atol(c, y_ref, rtol_c, atol_z)
+        s_scar = 1.0 / (1.0 + math.exp(1.0))
+        self.assertEqual(want_atol[idx["d.hb"]], rtol_c * 14.0)           # before baseline_shifts (not 14 * e^-0.1)
+        self.assertAlmostEqual(want_atol[idx["d.scar"]], rtol_c * s_scar, places=20)
+        self.assertEqual(want_atol[idx["d.cap"]], rtol_c * 1.0)
+        self.assertEqual(want_atol[idx["d.germ"]], rtol_c * 1.0)
+        self.assertEqual(want_atol[idx["d.load"]], atol_z)
+        self.assertEqual(want_atol[idx["d.s"]], atol_z)
+
+        calls = []
+        real_run = integrate_sens.run
+
+        def spy(*args, **kwargs):
+            calls.append((kwargs["rtol"], np.array(kwargs["atol"], copy=True), kwargs.get("sens", True),
+                          kwargs["t0"], kwargs["t_stop"]))
+            return real_run(*args, **kwargs)
+
+        reported_with_start_jump = {
+            "bg.sex_female": {"present": True},
+            "bg.old_mi": {"present": True, "years_ago": 0.5},             # at 20.0 years (t0w = 0): exercises at_start
+            "bg.allergen": {"present": True, "hours_before_presentation": 5.0},
+        }
+        with mock.patch.object(integrate_sens, "run", side_effect=spy):
+            b = base(loaded, reported=reported_with_start_jump)
+            b.mu_pre(-500.0)
+            b.p_h0(12.0)
+            b.trajectory([CLOCK, "bg.smoke"])
+
+        self.assertGreaterEqual(len(calls), 6)                            # at_start, chronic, acute, mu_pre, p_h0, trajectory
+        self.assertTrue(any(sens and t_stop > t0 for _, _, sens, t0, t_stop in calls))
+        self.assertTrue(any((not sens) and t0 == 0.0 and t_stop == 3000.0 for _, _, sens, t0, t_stop in calls))
+        for got_rtol, got_atol, _, _, _ in calls:
+            self.assertEqual(got_rtol, rtol_c)
+            np.testing.assert_array_equal(got_atol, want_atol)
+
+    def test_boundary_rounding_uses_the_same_atol_vector(self):
+        loaded_wide = small(rtol_chronic=2.5e-6, atol_zero=5.0e-7)
+        loaded_tight = small(rtol_chronic=2.5e-6, atol_zero=1.0e-7)
+        load_cell = loaded_wide.compiled.index()["d.load"]
+        real_attempt = integrate_sens.Walk.attempt
+        nudged = []
+
+        def nudge_once(walk, t, y, f0, J, T, h):
+            st = real_attempt(walk, t, y, f0, J, T, h)
+            if st is not None and not nudged:
+                nudged.append(True)
+                st.y[load_cell] = -3.0e-7              # within 5.0e-7 (placed back on 0), past 1.0e-7 (rejected)
+            return st
+
+        case_no_allergen = dict(reported={"bg.sex_female": {"present": True}}, t_obs=[24.0])
+        with mock.patch.object(integrate_sens.Walk, "attempt", nudge_once):
+            b_wide = base(loaded_wide, **case_no_allergen)
+        self.assertEqual(b_wide.at_t0.y[load_cell], 0.0)
+        self.assertEqual(b_wide.stats["chronic"]["rejected"], 0)
+
+        nudged.clear()
+        with mock.patch.object(integrate_sens.Walk, "attempt", nudge_once):
+            b_tight = base(loaded_tight, **case_no_allergen)
+        self.assertGreaterEqual(b_tight.stats["chronic"]["rejected"], 1)
+
+    def test_s12_sources_do_not_mention_old_tolerances(self):
+        v8_dir = Path(__file__).resolve().parents[2] / "v8"
+        s12_files = sorted(v8_dir.glob("s12*.py"))
+        self.assertGreaterEqual({p.name for p in s12_files}, {"s12.py", "s12_base.py", "s12_tol.py"})
+        forbidden = ("integrate" + ".RTOL", "integrate" + ".ATOL", "ensemble" + ".tolerances")
+        for path in s12_files:
+            src = path.read_text(encoding="utf-8")
+            for token in forbidden:
+                with self.subTest(file=path.name, token=token):
+                    self.assertNotIn(token, src)
 
 
 if __name__ == "__main__":

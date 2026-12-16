@@ -1,23 +1,23 @@
-"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6j 0.1).
+"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6k 0.1).
 
 0.1, literally: the file has two top-level sections; 「缺段、缺键、多出未识别键、类型错误或超出下方定义域均在加载时按
 `文件:行号: 键名: 哪里不对` 报错停下」.  ``model_config``: five keys, each 「必写有限正实数（> 0）」.  ``inference_config``:
-section 12's numbers (and 2.4's two step limits of one ODE walk), each key's type and range as 0.1 lists them (two
-lists; seventeen 「正整数类（int >= 1，严格须为 YAML 整数类型，不收 `2.0` 这类浮点数及布尔值）」, three of them also
-min <= max; two reals in (0, 0.5) and (0, 1]; two reals >= 0; every other real > 0).  t6i added
-``ode_max_steps_acute`` and ``ode_max_steps_chronic`` (q11 R9): 44 keys in ``inference_config``; 0.1 writes no relation
-between the two, so none is checked.
+section 12's 54 scalar numbers (and 2.4's two step limits and three ODE tolerance keys; no list items), each key's type
+and range as 0.1 lists them: 28 「正整数类（int >= 1，严格须为 YAML 整数类型，不收 `2.0` 这类浮点数及布尔值）」, three of
+them also min <= max; 1 「非负整数类（int >= 0，严格须为 YAML 整数类型）」 (``refine_plateau_max_extra_cells``); 25 reals
+(``ax_refine_mass_cover`` in (0, 1.0]; ``dual_prop_prior_mix`` in (0, 1.0); ``refine_plateau_gap_nats`` and
+``dual_skip_high_residual_item_nats`` >= 0; the other 21 strictly > 0).  0.1 writes no order relation between the two
+step limits or among the three ODE tolerances, so none is checked.
 
 ``KEYS`` below is the one place in the program where these names, types and ranges are written: copied from 0.1
 key by key, nothing added.  A key added to 0.1 later is added there and nowhere else.  No key has a default: a key
 the file does not write is a problem, the model is not read (the old search as much as the new one: 0.1 says the
-loading stops), and nothing in the program stands in for it.  t6g's seventeen ``absent_*`` keys are not in 0.1 any
-more (t6h, q10 Q11): written in the file they are keys 0.1 does not know.  t6h's file (42 keys, without the two
-step limits) is not read any more.
+loading stops), and nothing in the program stands in for it.  t6j's 19 removed keys (and t6g's 17 ``absent_*`` keys)
+are not in 0.1 any more: written in the file they are keys 0.1 does not know, and t6j's 44-key file is not read.
 
 Types follow 0.3 and the loader (``yaml_load``: YAML 1.2 core schema): a real is an int or a float written as a
 number (``105`` and ``1e-3`` both), never a boolean; ``.inf`` / ``.nan`` are not finite and fail every range; an
-integer is an int as written (``2.0`` and ``2.5`` are reals, not integers).  A list is a YAML sequence.
+integer is an int as written (``2.0`` and ``2.5`` are reals, not integers).
 
 The check reads the file from the model tree as it was loaded (the same parser and line numbers as every other
 file; a key written twice is the loader's problem with both lines).  ``check(tree)`` gives the ``Config`` (None when
@@ -43,13 +43,12 @@ MODEL, INFERENCE = "model_config", "inference_config"
 # The kinds 0.1 gives (the words are 0.1's).
 POS_REAL = "有限正实数（> 0）"
 NONNEG_REAL = "有限实数（>= 0）"
-OPEN_HALF = "实数，0 < p < 0.5"
-OPEN_ONE_CLOSED = "实数，0 < r <= 1.0"
+OPEN_ONE = "实数，0 < p < 1.0"
+OPEN_ONE_CLOSED = "实数，0 < p <= 1.0"
 POS_INT = "正整数（int >= 1）"
-REAL_LIST = "非空有限实数列表（允许负值与 0.0）"
-QUANTILE_LIST = "非空实数列表，每项 0 < q < 1"
+NONNEG_INT = "非负整数（int >= 0）"
 
-# 写法约定 t6j 0.1 (t6i's keys; t6j only adds the words on the integer type), section by section, key by key, in 0.1's order.
+# 写法约定 t6k 0.1, section by section, key by key, in 0.1's order (5 + 54 keys).
 KEYS: dict[str, dict[str, str]] = {
     MODEL: {
         "presentation_window_h": POS_REAL,
@@ -59,16 +58,23 @@ KEYS: dict[str, dict[str, str]] = {
         "adult_chronic_med_lookback_years": POS_REAL,
     },
     INFERENCE: {
-        # 列表类
-        "coarse_intensity_grid": REAL_LIST,
-        "coarse_fallback_lag_quantiles": QUANTILE_LIST,
-        # 正整数类（int >= 1）
+        # 正整数类（int >= 1，共 28 项）
         "ode_max_steps_acute": POS_INT,
         "ode_max_steps_chronic": POS_INT,
-        "coarse_lag_grid_points": POS_INT,
-        "lm_max_evals": POS_INT,
-        "lm_fd_polish_max_evals": POS_INT,
-        "refine_max_starts": POS_INT,
+        "coarse_u_points": POS_INT,
+        "coarse_xi_points": POS_INT,
+        "coarse_fallback_u_points": POS_INT,
+        "coarse_fallback_xi_points": POS_INT,
+        "refine_single_cells": POS_INT,
+        "refine_sub_u": POS_INT,
+        "refine_sub_xi": POS_INT,
+        "refine_zoom_sub_u": POS_INT,
+        "refine_zoom_sub_xi": POS_INT,
+        "refine_chronic_tail_cells": POS_INT,
+        "ax_gn_steps": POS_INT,
+        "ax_gn_backtrack_max": POS_INT,
+        "ax_refine_max_nodes": POS_INT,
+        "dual_is_samples": POS_INT,
         "dual_path_a_top_single": POS_INT,
         "dual_path_a_min_single": POS_INT,
         "dual_path_a_top_partners": POS_INT,
@@ -80,24 +86,27 @@ KEYS: dict[str, dict[str, str]] = {
         "dual_min_refined": POS_INT,
         "dual_max_refined": POS_INT,
         "dual_stop_consecutive": POS_INT,
-        # 实数类
-        "coarse_lag_tail_prob": OPEN_HALF,
-        "student_t_prior_precision_floor_ratio": OPEN_ONE_CLOSED,
-        "refine_secondary_peak_gap_nats": NONNEG_REAL,
+        "post_rollout_samples": POS_INT,
+        # 非负整数类（int >= 0，1 项）
+        "refine_plateau_max_extra_cells": NONNEG_INT,
+        # 实数类（共 25 项）
+        "ax_refine_mass_cover": OPEN_ONE_CLOSED,
+        "dual_prop_prior_mix": OPEN_ONE,
+        "refine_plateau_gap_nats": NONNEG_REAL,
         "dual_skip_high_residual_item_nats": NONNEG_REAL,
+        "ode_rtol_chronic": POS_REAL,
+        "ode_rtol_acute": POS_REAL,
+        "ode_atol_zero": POS_REAL,
+        "quad_u_half_width": POS_REAL,
+        "quad_xi_half_width": POS_REAL,
         "coarse_max_lag_h": POS_REAL,
         "active_axis_min_info": POS_REAL,
         "active_axis_min_grad": POS_REAL,
-        "lm_f_tol": POS_REAL,
-        "lm_grad_tol": POS_REAL,
-        "lm_max_damping": POS_REAL,
-        "fd_grad_step": POS_REAL,
-        "lm_fd_accept_grad_tol": POS_REAL,
-        "refine_peak_min_log_lag_sep": POS_REAL,
-        "refine_peak_min_xi_sep": POS_REAL,
-        "peak_merge_tol": POS_REAL,
-        "saddle_escape_step": POS_REAL,
-        "saddle_escape_min_gain_nats": POS_REAL,
+        "dual_prop_scale": POS_REAL,
+        "dual_prop_min_sd": POS_REAL,
+        "dual_path_b_prop_sd": POS_REAL,
+        "dual_is_min_ess": POS_REAL,
+        "dual_is_adapt_gap_nats": POS_REAL,
         "dual_skip_max_residual_nats": POS_REAL,
         "dual_skip_sum_residual_nats": POS_REAL,
         "dual_path_a_evidence_gap_nats": POS_REAL,
@@ -118,7 +127,7 @@ ORDER = (
 
 @dataclass(frozen=True)
 class Config:
-    """The two sections as read (numbers as written: an int stays an int; a list is a tuple)."""
+    """The two sections as read (numbers as written: an int stays an int)."""
     model: dict[str, Any]
     inference: dict[str, Any]
     file: str = ""                     # the file as displayed (model/model_config.yaml)
@@ -160,8 +169,8 @@ def _real_in(kind: str, x: float) -> bool:
         return x > 0
     if kind == NONNEG_REAL:
         return x >= 0
-    if kind == OPEN_HALF:
-        return 0 < x < 0.5
+    if kind == OPEN_ONE:
+        return 0 < x < 1.0
     if kind == OPEN_ONE_CLOSED:
         return 0 < x <= 1.0
     raise KeyError(kind)
@@ -169,24 +178,11 @@ def _real_in(kind: str, x: float) -> bool:
 
 def _one(kind: str, v: Any, line: int | None) -> list[tuple[int | None, str]]:
     """What is wrong with one value of this kind: (line, words) each; empty when it is right."""
-    if kind == POS_INT:
+    if kind in (POS_INT, NONNEG_INT):
+        low = 1 if kind == POS_INT else 0
         if not (isinstance(v, int) and not isinstance(v, bool)):
             return [(line, f"要写{kind}，读到的是{_shown(v)}")]
-        return [] if v >= 1 else [(line, f"要写{kind}，读到的是整数 {v}，不 >= 1")]
-    if kind in (REAL_LIST, QUANTILE_LIST):
-        if not isinstance(v, YSeq):
-            return [(line, f"要写{kind}，读到的是{_shown(v)}")]
-        if not v:
-            return [(line, f"要写{kind}，读到的是空列表")]
-        out = []
-        for i, (item_line, x) in enumerate(zip(v.item_lines, v)):
-            if not is_real(x):
-                out.append((item_line, f"第 {i} 项要写实数，读到的是{_shown(x)}"))
-            elif not math.isfinite(x):
-                out.append((item_line, f"第 {i} 项要写有限数，读到的是 {x!r}"))
-            elif kind == QUANTILE_LIST and not 0 < x < 1:
-                out.append((item_line, f"第 {i} 项要满足 0 < q < 1，读到的是 {x!r}"))
-        return [(ln, f"{words}（{kind}）") for ln, words in out]
+        return [] if v >= low else [(line, f"要写{kind}，读到的是整数 {v}，不 >= {low}")]
     if not is_real(v):
         return [(line, f"要写{kind}，读到的是{_shown(v)}")]
     return [] if _real_in(kind, float(v)) else [(line, f"要写{kind}，读到的是 {v!r}，超出定义域")]
@@ -234,7 +230,7 @@ def check_doc(doc: Any, display: str) -> tuple[Config | None, list[Problem]]:
             for ln, words in bad:
                 report(ln, where, words)
             if not bad:
-                values[key] = tuple(v) if isinstance(v, YSeq) else v
+                values[key] = v
     for section, key, op, other in ORDER:
         vals = got.get(section, {})
         if key in vals and other in vals:
@@ -279,7 +275,5 @@ def lines_for_report(cfg: Config) -> list[str]:
     for section, values in ((MODEL, cfg.model), (INFERENCE, cfg.inference)):
         out.append(f"{section}（{len(values)} 个键）：")
         for key in KEYS[section]:
-            v = values[key]
-            shown = "[" + ", ".join(repr(x) for x in v) + "]" if isinstance(v, tuple) else repr(v)
-            out.append(f"  {cfg.file}:{cfg.lines[where_join(section, key)]}: {key} = {shown}（{KEYS[section][key]}）")
+            out.append(f"  {cfg.file}:{cfg.lines[where_join(section, key)]}: {key} = {values[key]!r}（{KEYS[section][key]}）")
     return out

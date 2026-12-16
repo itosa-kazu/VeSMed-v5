@@ -1,11 +1,11 @@
-"""The new search of 写法约定 t6j section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
+"""The new search of 写法约定 t6k section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
 (``model_config``) and hung them on the Model.  Built: 12.1 第 1 条 (``s12_base``: μ_pre, P_H0, J_ax; card 2b).  The new
 path copies inference_config into the result as read, reads the case, walks the baseline and writes its summary, says
 which steps are built and where it stops (12.1 第 2 条), and stops there by name with its own exit code.  A baseline
-that cannot be walked (12.2 第 4 条 scenario B) stops the new path by name, the reason and the counts in the section.
+that cannot be walked (12.2 第 5 条 scenario B) stops the new path by name, the reason and the counts in the section.
 The old search (``--search old``, the default) does not come here.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 EXIT_NOT_BUILT = 4          # ask's exit code when the new path stops at a step not built yet (0 done, 1 crash, 3 time)
-EXIT_SCENARIO_B = 5         # ask's exit code when 12.1 第 1 条's walk stops by name (12.2 第 4 条 scenario B)
+EXIT_SCENARIO_B = 5         # ask's exit code when 12.1 第 1 条's walk stops by name (12.2 第 5 条 scenario B)
 BUILT: tuple[str, ...] = ("12.1 第 1 条",)  # the steps of section 12 built so far, in order
 NEXT = "12.1 第 2 条"         # the first step not built: where the new path stops
 
@@ -106,7 +106,7 @@ def run(model, res: dict, case_path=None, names=None, observations=None) -> str:
     out["built"] = list(BUILT)
     out["pre_base"] = summary(base, model, [o for o, _, _, _ in readings])
     out["pre_base"]["seconds_total"] = time.perf_counter() - clock
-    words = f"新路（约定 t6j 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
+    words = f"新路（约定 t6k 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
     return stop(out, words, EXIT_NOT_BUILT, {"not_built": 1}, NEXT)
 
 

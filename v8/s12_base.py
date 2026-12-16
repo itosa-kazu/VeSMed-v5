@@ -1,4 +1,4 @@
-"""写法约定 t6j 12.1 第 1 条: the deterministic pre-onset baseline μ_pre(t), the whole disease-free course P_H0(t) and
+"""写法约定 t6k 12.1 第 1 条: the deterministic pre-onset baseline μ_pre(t), the whole disease-free course P_H0(t) and
 the axes' Jacobian J_ax(t), once per case (s12 card 2b).
 
 Background (12.1 第 1 条第一款; q10 Q9, Q10 r1, 补 3 r2): a background item the case does not report is absent / 0.0
@@ -19,15 +19,17 @@ dropped: neither moves with z).  Entries at the walk's start act before it (a wa
 checkpoints are not cut there.  This walk counts its steps against ``inference_config.ode_max_steps_chronic`` (2.4;
 q11 补 1 r2).  After t0 the same course goes on without an acute disease to the case's last finding t_obs,max, values
 only, every bg.* held at its t0 value, the clock going on, the case's treatments after presentation applied; that walk
-counts from 0 against ``ode_max_steps_acute`` (12.1 第 1 条 899 行).  Both walks take no stand-in Jacobian
-(``own_jacobian``, 第 4 节 derived).  Before the walk's start t_traj_start the state is held at its value there (6.2;
+counts from 0 against ``ode_max_steps_acute`` (12.1 第 1 条 903 行).  Both walks use ``rtol = ode_rtol_chronic`` and
+the per-cell ``atol`` vector from the 20-year deterministic start before ``baseline_shifts`` (``s12_tol.atol`` with
+``ode_atol_zero``; 2.4 lines 302-303), and take no stand-in Jacobian (``own_jacobian``, 第 4 节 derived).  Before the
+walk's start t_traj_start the state is held at its value there (6.2;
 Q13 r2); a time before birth stops by name (6.2).
 
 Times asked of a PreBase are on the case clock (hours from presentation, t0 = 0).  The two walks keep checkpoints
 (``walk_ckpt``'s Tape); a time asked later is walked from the last checkpoint before it (``Replay``), and comes out
 byte for byte as one walk from the start stopping there would give it, step counts included (the same limit's key).
 
-Scenario B (12.2 第 4 条; q11 R6 r1): a state past its bound, a derived quantity or slope not finite / out of domain,
+Scenario B (12.2 第 5 条; q11 R6 r1): a state past its bound, a derived quantity or slope not finite / out of domain,
 a walk past its step limit: the baseline stops by name (``BaseStop``: file, line, cell / quantity, time, pathway, and
 for the step limit the time, step size and stiffest pathway as ``ode_halt`` gives them); nothing is skipped and no
 other value stands in.  The independent residuals' diagonal D is not given (t6i: nobody uses it).
@@ -41,7 +43,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from . import absent, background, ensemble, integrate, integrate_sens, population, treatment, walk_ckpt
+from . import absent, background, integrate_sens, population, s12_tol, treatment, walk_ckpt
 from .background import Item, Schedule
 from .flux_compile import HOURS_PER_YEAR
 from .flux_schema import CLOCK
@@ -49,6 +51,7 @@ from .problems import Problem
 
 SEX = "bg.sex_female"
 CHRONIC, ACUTE = "ode_max_steps_chronic", "ode_max_steps_acute"
+RTOL_CHRONIC, ATOL_ZERO = "ode_rtol_chronic", "ode_atol_zero"
 HELD_UNTIL = 10        # walk_ckpt.Tape's key layout: t_stop and the output times sit at 10 and 11 (integrate_sens.run)
 
 
@@ -366,15 +369,17 @@ def pre_base(model, config, case: CaseInputs) -> PreBase:
         sch.windows[SEX] = [(sch.t_start, sch.t_end, sex_p)]
     source = (lambda n: sex_p if n == SEX else sch.at_reference(n)) if sex_p is not None else sch.at_reference
     y, present, S0, axes, first = start_state(c, model.loaded.schema)
+    y_ref = y.copy()
     found = list(found) + first
     if not found:
         found = background.apply_shifts(c, y, present, bg.shifts, source)
         shift_sens(c, S0, bg.shifts, source)
     if found:
         raise BaseStop("setup", found)
-    atol = ensemble.tolerances(c, np.where(present, y, np.nan)[None, :], integrate.RTOL)
+    rtol = float(config.inference[RTOL_CHRONIC])
+    atol = s12_tol.atol(c, y_ref, rtol, float(config.inference[ATOL_ZERO]))
     t0w, t1w = sch.t_start, sch.t_end
-    common = dict(c=c, inputs0=sch.inputs_at(c, t0w), rtol=integrate.RTOL, atol=atol, linear=integrate_sens.LINEAR,
+    common = dict(c=c, inputs0=sch.inputs_at(c, t0w), rtol=rtol, atol=atol, linear=integrate_sens.LINEAR,
                   own_jacobian=True)
     at_start = tuple(j for j in sch.jumps if j.t == t0w)
     later = onsets_of([j for j in sch.jumps if j.t > t0w])
@@ -402,7 +407,7 @@ def pre_base(model, config, case: CaseInputs) -> PreBase:
     if t_obs_max > 0.0:
         post_args = dict(c=c, y0=np.where(r.present_end, r.y_end, 0.0), present0=r.present_end.copy(), t0=0.0,
                          inputs0=treatment.after_presentation(c, sch, plan, 0.0),
-                         changes=plan.changes(c, 0.0, t_obs_max), rtol=integrate.RTOL, atol=atol,
+                         changes=plan.changes(c, 0.0, t_obs_max), rtol=rtol, atol=atol,
                          linear=integrate_sens.LINEAR, sens=False, max_steps=limits[ACUTE], own_jacobian=True)
         replay_post = Replay()
         rp = integrate_sens.run(**post_args, t_stop=t_obs_max, ckpt=replay_post)
