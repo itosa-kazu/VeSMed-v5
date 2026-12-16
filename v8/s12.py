@@ -2,8 +2,9 @@
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
-(``model_config``) and hung them on the Model.  Built: 12.1 第 1 条 (``s12_base``: μ_pre, P_H0, J_ax; card 2b).  The new
-path copies inference_config into the result as read, reads the case, walks the baseline and writes its summary, says
+(``model_config``) and hung them on the Model.  Built: 12.1 第 1 条 (``s12_base``: μ_pre, P_H0, J_ax; card 2b) and 12.1 第 3 条 (``s12_sweep``: level-1 coarse quadrature).  The new
+path copies inference_config into the result as read, reads the case, walks the baseline and writes its summary, runs
+the level-1 coarse quadrature across all diseases, says
 which steps are built and where it stops (12.1 第 2 条), and stops there by name with its own exit code.  A baseline
 that cannot be walked (12.2 第 5 条 scenario B) stops the new path by name, the reason and the counts in the section.
 The old search (``--search old``, the default) does not come here.
@@ -17,7 +18,7 @@ import numpy as np
 
 EXIT_NOT_BUILT = 4          # ask's exit code when the new path stops at a step not built yet (0 done, 1 crash, 3 time)
 EXIT_SCENARIO_B = 5         # ask's exit code when 12.1 第 1 条's walk stops by name (12.2 第 5 条 scenario B)
-BUILT: tuple[str, ...] = ("12.1 第 1 条",)  # the steps of section 12 built so far, in order
+BUILT: tuple[str, ...] = ("12.1 第 1 条", "12.1 第 3 条")  # the steps of section 12 built so far, in order
 NEXT = "12.1 第 2 条"         # the first step not built: where the new path stops
 
 
@@ -76,13 +77,19 @@ def summary(base, model, observations) -> dict:
     }
 
 
-def run(model, res: dict, case_path=None, names=None, observations=None) -> str:
-    """Fill ``res["s12"]`` from the loaded model (``background_schema.Model``) and the case; give the words it stops
-    with.  ``observations``: the model's observation entries by id (to read the case's findings)."""
-    from . import case_io, s12_base
+def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
+    """Fill ``res["s12"]`` from the loaded disease model (``disease.DiseaseModel``) and the case; give the words it
+    stops with.  ``observations``: the model's observation entries by id (to read the case's findings)."""
+    from . import case_io, disease, s12_base, s12_sweep
+    if not isinstance(dm, disease.DiseaseModel):
+        raise TypeError(f"s12.run 第一个参数须为 disease.DiseaseModel，读到 {type(dm).__name__}")
+    model = dm.model
     cfg = model.config
     out = res["s12"] = {"inference_config": dict(cfg.inference), "config_file": cfg.file, "built": [],
                         "counts": {}}
+    if dm.ds.problems:
+        words = "；".join(p.text() for p in dm.ds.problems)
+        return stop(out, f"病文件读核没过：{words}", EXIT_SCENARIO_B, {"disease_problems": len(dm.ds.problems)})
     if case_path is None:
         return stop(out, "没给病例", EXIT_NOT_BUILT, {"not_built": 1})
     ci, err = case_io.read_file(Path(case_path), names)
@@ -103,9 +110,13 @@ def run(model, res: dict, case_path=None, names=None, observations=None) -> str:
                             "seconds": time.perf_counter() - clock}
         kind = "setup" if h is None else h.kind
         return stop(out, f"12.1 第 1 条按名停（场景 B，{e.segment}）：{e}", EXIT_SCENARIO_B, {f"base_stop_{kind}": 1})
-    out["built"] = list(BUILT)
     out["pre_base"] = summary(base, model, [o for o, _, _, _ in readings])
     out["pre_base"]["seconds_total"] = time.perf_counter() - clock
+    clock_sweep = time.perf_counter()
+    sw = s12_sweep.sweep(dm, base, readings, cfg)
+    out["coarse_sweep"] = s12_sweep.summary(sw)
+    out["coarse_sweep"]["seconds_total"] = time.perf_counter() - clock_sweep
+    out["built"] = list(BUILT)
     words = f"新路（约定 t6k 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
     return stop(out, words, EXIT_NOT_BUILT, {"not_built": 1}, NEXT)
 

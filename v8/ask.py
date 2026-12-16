@@ -139,7 +139,7 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
     steps.done(row)
     if search == "s12":   # 写法约定 t6k section 12: built only as far as s12.BUILT says
         row = steps("s12 新路（约定 t6k 第 12 节）")
-        steps.stop(row, s12.run(m, res, case_path, names, os_.entries))
+        steps.stop(row, s12.run(dm, res, case_path, names, os_.entries))
         return finish()
 
     # 1. the case
