@@ -398,8 +398,11 @@ class SearchSwitch(unittest.TestCase):
         s = res["s12"]
         self.assertEqual(rc, 4)
         self.assertEqual((s["exit_code"], s["counts"], s["built"], s["stopped_at"]),
-                         (4, {"not_built": 1}, ["12.1 第 1 条"], "12.1 第 2 条"))
-        self.assertEqual(s["stop"], "新路（约定 t6k 第 12 节）没搭完：已搭的步骤：12.1 第 1 条；停在：12.1 第 2 条")
+                         (4, {"not_built": 1}, ["12.1 第 1 条", "12.1 第 3 条"], "12.1 第 2 条"))
+        self.assertEqual(s["stop"], "新路（约定 t6k 第 12 节）没搭完：已搭的步骤：12.1 第 1 条、12.1 第 3 条；停在：12.1 第 2 条")
+        cs = s["coarse_sweep"]
+        self.assertEqual(set(cs["diseases"]), {"toy_a", "toy_b"})
+        self.assertEqual(cs["all_failed"], [])
         pb = s["pre_base"]
         self.assertEqual(sorted(pb["steps"]["chronic"])[:2], ["accepted", "jacobian_nonfinite"])
         self.assertEqual(pb["steps"]["chronic"]["limit"], 100000)
@@ -433,6 +436,19 @@ class SearchSwitch(unittest.TestCase):
             ask.main(["c.json", "model", "--out", "o", "--search", "new"])
         with self.assertRaises(ValueError):
             ask.run(Path("c.json"), Path("model"), search="new")
+
+    def test_s12_run_takes_disease_model_directly(self):
+        from test_ask import toy_root
+        from v8 import disease, s12
+        self.assertFalse(hasattr(s12, "_disease_model"))
+        with tempfile.TemporaryDirectory() as tmp:
+            dm = disease.load(toy_root(tmp))
+        res: dict = {}
+        words = s12.run(dm, res)
+        self.assertEqual(res["s12"]["exit_code"], s12.EXIT_NOT_BUILT)
+        self.assertIn("没给病例", words)
+        with self.assertRaises(TypeError):
+            s12.run(dm.model, {})
 
 
 if __name__ == "__main__":
