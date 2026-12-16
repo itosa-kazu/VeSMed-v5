@@ -201,7 +201,9 @@ class Walker:
                     return r.y_end, r.present_end, r.stopped
                 y, present, t = np.where(r.present_end, r.y_end, 0.0), r.present_end.copy(), t_j
             for jump in (j for j in sch.jumps if j.t == t_j):
-                found = background.apply_jump(self.c, y, present, jump)
+                placed: list[tuple[int, float]] = []
+                found = background.apply_jump(self.c, y, present, jump, atol, placed)
+                rounding.note(tally, self.c, placed, atol)
                 if found:
                     return y, present, found
         return y, present, []

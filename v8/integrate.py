@@ -250,7 +250,7 @@ class Run:
         return problems
 
     def too_many(self, t: float, y: np.ndarray, h: float) -> list[Problem]:
-        """2.4 / 12.2 第 4 条: the limit reached at the last accepted state (t, y): by name, with the stiffest cell (its
+        """2.4 / 12.2 第 5 条: the limit reached at the last accepted state (t, y): by name, with the stiffest cell (its
         own J there; for the grouped difference its J as it gives it).  ``h``: the step scipy began this step()
         with (the size of a step it retried inside it is scipy's own)."""
         J = self.jac(t, y, stand_in=False) if isinstance(self.jac, AnalyticJacobian) else self.jac(t, y)
@@ -534,7 +534,7 @@ def run(c: Compiled, y0: np.ndarray, present0: np.ndarray, t0: float, t_stop: fl
     An output at a change time shows the state just before the change; an output
     at t0 shows the state after the changes at t0.
 
-    s12 card 2 (写法约定 t6j 2.4, 第 4 节 derived): every step scipy tries is counted, accepted (``stats["steps"]``)
+    s12 card 2 (写法约定 t6l 2.4, 第 4 节 derived): every step scipy tries is counted, accepted (``stats["steps"]``)
     and rejected (``stats["rejected"]``: kept by scipy, rejected here by the domain check; ``stats["bdf_rejected"]``:
     rejected inside scipy).  ``max_steps``: the caller's limit on their sum over this run (a caller that walks one
     forward in several runs passes what is left); reached before the next step is tried, the run stops by name

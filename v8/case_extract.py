@@ -25,14 +25,15 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from . import case_io, manifest, report_case
 from .case_names import Names, load, render
 from .problems import render as render_problems
 
-# The same command line as v7/ask.py (AGY, AGY_MODEL, AGY_DENY there), written again so that v8 does not import v7.
-AGY = Path(os.environ.get("LOCALAPPDATA", r"C:\Users\wangw\AppData\Local")) / "agy" / "bin" / "agy.exe"
+# The same command line as v7/ask.py (AGY_MODEL, AGY_DENY there), written again so that v8 does not import v7.
+AGY_ENV = "LOCALAPPDATA"
+AGY_REL = Path("agy") / "bin" / "agy.exe"
 AGY_MODEL = "gemini-4-neon-high"
 AGY_DENY = '{"permissions":{"deny":["read_url(*)","download_url(*)","execute_url(*)","command(*)"]}}'
 PRINT_TIMEOUT_S = 900          # as v7: agy's own time limit for the turn
@@ -121,18 +122,29 @@ def prepare(work: Path, case_text: str, names: Names) -> None:
         (work / name).write_bytes(body.encode("utf-8"))
 
 
-def command(work: Path) -> list[str]:
-    return [str(AGY), "-p", PROMPT, "--model", AGY_MODEL, "--mode", "auto", "--settings", AGY_DENY,
+def agy_path(env: Mapping[str, str] | None = None) -> Path:
+    """Locate agy from ``LOCALAPPDATA`` when agy is needed; stop by name when unset."""
+    src = os.environ if env is None else env
+    base = src.get(AGY_ENV)
+    if not base or not base.strip():
+        raise RuntimeError(f"环境变量 {AGY_ENV} 没设，找不到 agy（{AGY_REL}）")
+    return Path(base) / AGY_REL
+
+
+def command(work: Path, env: Mapping[str, str] | None = None) -> list[str]:
+    return [str(agy_path(env)), "-p", PROMPT, "--model", AGY_MODEL, "--mode", "auto", "--settings", AGY_DENY,
             "--output-format", "json", "--print-timeout", f"{PRINT_TIMEOUT_S}s", "--log-file", str(work / "agy.cli.log")]
 
 
-def extract(case_text: str, names: Names, work: Path, run: Callable = subprocess.run) -> Extraction:
+def extract(case_text: str, names: Names, work: Path, run: Callable = subprocess.run,
+            env: Mapping[str, str] | None = None) -> Extraction:
     """One extraction session; the result as found, never retried."""
     work = Path(work)
+    cmd = command(work, env=env)
     prepare(work, case_text, names)
     t0 = time.perf_counter()
     try:
-        proc = run(command(work), cwd=str(work), capture_output=True, text=True, encoding="utf-8",
+        proc = run(cmd, cwd=str(work), capture_output=True, text=True, encoding="utf-8",
                    errors="replace", timeout=WAIT_S)
     except (OSError, subprocess.TimeoutExpired) as err:
         got = Extraction(False, str(work), round(time.perf_counter() - t0, 1), why=f"没起来或没等到：{type(err).__name__}: {err}")

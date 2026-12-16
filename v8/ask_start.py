@@ -42,13 +42,17 @@ def traj_start(schedules: Sequence) -> float | None:
     return min((sch.t_start - sch.t_end for sch in schedules), default=None)
 
 
-def held_state(w: ensemble.Walker, plan) -> tuple[tuple[np.ndarray, np.ndarray] | None, list[str]]:
+def held_state(w: ensemble.Walker, plan, atol: np.ndarray) -> tuple[tuple[np.ndarray, np.ndarray] | None, list[str]]:
     """One person's state at their walk's start, after the events the schedule puts there (as ``walk_to`` gives a
-    state: absent cells nan), for the hold before it (t6d 6.2); (None, why) when an event there cannot be applied."""
+    state: absent cells nan), for the hold before it (t6d 6.2); (None, why) when an event there cannot be applied.
+
+    ``atol`` settles those ``t_start`` jumps so this state follows the same path as ``ensemble.Walker.walk_one``
+    (same start, same jumps, same ``Group.atol``); placement counts live in ``walk_one``'s tally (``Walker.snapped`` /
+    ``Group.snapped``) and are not counted again here."""
     from . import background
     y, present, sch = plan[0].copy(), plan[1].copy(), plan[2]
     for jump in (j for j in sch.jumps if j.t == sch.t_start):
-        found = background.apply_jump(w.c, y, present, jump)
+        found = background.apply_jump(w.c, y, present, jump, atol)
         if found:
             return None, [str(p) for p in found]
     return (np.where(present, y, np.nan), present.copy()), []
@@ -171,7 +175,7 @@ class Starts:
                     why[t].append(f"早于出生（就诊前 {-birth:.10g} h）：约定 6.2 细则「早于出生的所见」：属物理不可能的病例"
                                   "时间输入，停下报错")
                 elif tg < sch.t_start:       # t6d 6.2: held at the person's walk start
-                    held = held or held_state(w, plan)
+                    held = held or held_state(w, plan, self.g.atol)
                     if held[0] is None:
                         why[t].append(f"第 {k} 人轨迹起点上的事件施加不了：" + "；".join(held[1]))
                     else:
@@ -232,7 +236,12 @@ class Starts:
 
 def walk_to(w: ensemble.Walker, plan, atol: np.ndarray, times: Sequence[float]):
     """One person's walk as ``Walker.walk_one`` does it (pieces between the schedule's jumps, the jumps at their
-    times), stopped after the last of ``times`` (group clock) and read at each of them: ({t: (y, present)}, stops)."""
+    times), stopped after the last of ``times`` (group clock) and read at each of them: ({t: (y, present)}, stops).
+
+    ``Starts`` re-walks ``co.people`` up to ``last < sch.t_end`` with the same walker settings and ``Group.atol`` as
+    ``ensemble.Walker.walk_one`` (same start, same jumps up to ``last``, same ``atol``; ``t_out`` only reads
+    ``dense_output``): ``atol`` settles jumps and steps so the path matches ``walk_one``, while placement counts live
+    in ``walk_one``'s tally (``Walker.snapped`` / ``Group.snapped``) and are not counted again here."""
     y, present, sch = plan[0].copy(), plan[1].copy(), plan[2]
     want = sorted(t for t in times if t >= sch.t_start)
     if not want:
@@ -254,7 +263,7 @@ def walk_to(w: ensemble.Walker, plan, atol: np.ndarray, times: Sequence[float]):
             y, present, t = np.where(r.present_end, r.y_end, 0.0), r.present_end.copy(), t_j
         for jump in (j for j in sch.jumps if j.t == t_j):
             from . import background
-            found = background.apply_jump(w.c, y, present, jump)
+            found = background.apply_jump(w.c, y, present, jump, atol)
             if found:
                 return outs, [str(p) for p in found]
     return outs, []

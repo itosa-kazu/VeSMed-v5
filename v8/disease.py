@@ -470,6 +470,7 @@ def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_st
     onsets = tuple(sorted(onsets, key=lambda o: (o.t, o.name)))
     found = problems_of(dm, onsets, t0)
     y, present = np.array(y0, dtype=float), np.array(present0, dtype=bool)
+    atol_cell = np.broadcast_to(np.asarray(atol, dtype=float), (len(y),)).astype(float)
     ts, ys, ps, switches, stats, snapped = [], [], [], [], {}, {}
     if found or dm.model.compiled is None:
         found = found or list(dm.problems)
@@ -498,7 +499,11 @@ def walk(dm: DiseaseModel, y0: np.ndarray, present0: np.ndarray, t0: float, t_st
             y, present, t, first = np.where(r.present_end, r.y_end, 0.0), r.present_end.copy(), t_k, False
         for o in (o for o in onsets if o.t == t_k):
             c = compiled_for(dm, active)
-            found = background.apply_jump(c, y, present, background.Jump(o.t, o.name, o.xi, dm.diseases[o.disease].on_onset))
+            placed: list[tuple[int, float]] = []
+            found = background.apply_jump(c, y, present,
+                                          background.Jump(o.t, o.name, o.xi, dm.diseases[o.disease].on_onset),
+                                          atol_cell, placed)
+            rounding.note(snapped, c, placed, atol_cell)
             switches.append((o.t, o.name, "onset"))
             if found:
                 return Course(np.array(ts), np.array(ys).reshape(len(ts), len(y)),

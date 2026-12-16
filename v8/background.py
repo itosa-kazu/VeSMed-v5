@@ -57,7 +57,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from . import absent, curves
+from . import absent, curves, rounding
 from .background_schema import Action, BackgroundSchema, BgInput, Dist, Link, Shift
 from .flux_compile import HOURS_PER_YEAR, Compiled
 from .flux_schema import CLOCK, Factor
@@ -527,13 +527,16 @@ def apply_shifts(c: Compiled, y: np.ndarray, present: np.ndarray, shifts: list[S
     return outside(c, y, present, "baseline_shifts 之后（20 岁起点）")
 
 
-def apply_jump(c: Compiled, y: np.ndarray, present: np.ndarray, jump: Jump) -> list[Problem]:
+def apply_jump(c: Compiled, y: np.ndarray, present: np.ndarray, jump: Jump,
+               atol: np.ndarray | None = None, placed: list[tuple[int, float]] | None = None) -> list[Problem]:
     """6.3.2 / 7.2: one event's actions on the state, in the order written.
 
     add / subtract act on the stored value (u ± Δ) of any cell that is there; on
     an absent log cell they stop the person by name (7.2: activate with seed_log).
     seed_log activates an absent log cell at Δ, or adds physical amounts to one
-    that is there (1.3).
+    that is there (1.3).  With ``atol`` (约定 2.4): once the actions have acted,
+    rounding-level crossings (at most that cell's ``atol``) are placed back on the
+    bound by ``rounding.settle`` before the strict domain check.
     """
     index, problems = c.index(), []
     for a in jump.actions:
@@ -557,6 +560,11 @@ def apply_jump(c: Compiled, y: np.ndarray, present: np.ndarray, jump: Jump) -> l
                                     f"approach_one 的 Δ = {d!r} < 0（约定 7.2 要 Δ ≥ 0）"))
         else:
             y[i] = 1.0 - times_exp(1.0 - y[i], -d)
+    if atol is not None:
+        atol_vec = np.broadcast_to(np.asarray(atol, dtype=float), (c.n,))
+        got = rounding.settle(c, y, present, atol_vec)
+        if placed is not None:
+            placed.extend(got)
     return problems + outside(c, y, present, f"t = {jump.t:.10g} h {jump.trigger} 的 events 之后")
 
 
