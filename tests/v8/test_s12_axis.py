@@ -1,6 +1,8 @@
-"""12.2 第 2 条: active-axis selection, 0-step linear estimate, and fixed-step strictly positive-definite
-Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and dual-disease nodes), plus scenario D
-(12.2 第 5 条) and LOO findings subsets (12.4 第 5 条).  Small given matrices and toy systems only; no patient."""
+"""12.2 第 2 条 (lines 941-963): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
+fixed-step strictly positive-definite Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and
+dual-disease nodes), plus t_m / t_obs,max horizon (line 903), scenario D & clock-shift rounding rule (12.2 第 5 条
+lines 988-989), and LOO findings subsets (12.4 第 5 条 lines 1042-1046).  Small given matrices and toy systems only;
+no patient."""
 from __future__ import annotations
 
 import dataclasses
@@ -81,7 +83,9 @@ def load_dm(m: Model, axes_yaml: str = AXES_2, cfg_overrides: dict | None = None
 
 def build_linear_model(rates: bool = True, cfg_overrides: dict | None = None,
                        extra_diseases: dict[str, str] | None = None,
-                       extra_obs: str = "", with_tx: bool = False):
+                       extra_obs: str = "", with_tx: bool = False,
+                       extra_mech: tuple[str, list[str]] | None = None,
+                       extra_files: dict[str, str] | None = None):
     """3-cell, 2-axis linear toy model with linear-Gaussian observations and linear/nonlinear toy diseases."""
     m = Model()
     m.cells.append("  - {name: d.x, name_ja: X, name_en: X, unit: u, scale: signed, category: balance}\n")
@@ -118,6 +122,11 @@ def build_linear_model(rates: bool = True, cfg_overrides: dict | None = None,
             "  - {target: d.y, role: signed_rate, source: d.y, kernel: linear, weight: -0.03}\n",
             ["d.x", "d.y"],
         )
+    if extra_mech is not None:
+        m.mech(extra_mech[0], extra_mech[1], file="mechanisms/extra_m.yaml")
+    if extra_files:
+        for rel, text in extra_files.items():
+            m.files[rel] = text
     if with_tx:
         m.files["treatments/tx.yaml"] = TREATMENTS_YAML
     obs_yaml = (
@@ -159,7 +168,7 @@ def build_linear_model(rates: bool = True, cfg_overrides: dict | None = None,
 
 
 class ActiveFiltering(unittest.TestCase):
-    """12.2 第 2 条 line 947: A_jj >= active_axis_min_info or |b_j| >= active_axis_min_grad."""
+    """12.2 第 2 条 lines 949-951: A_jj >= active_axis_min_info or |b_j| >= active_axis_min_grad."""
 
     def test_both_thresholds_on_the_boundary(self):
         cfg = _config.config()
@@ -210,7 +219,7 @@ class ActiveFiltering(unittest.TestCase):
 
 
 class InitTimeBranches(unittest.TestCase):
-    """12.2 第 2 条 line 942: t_init = min({t0 - lag_i} U {max(t_traj_start, t_obs_min), t0})."""
+    """12.2 第 2 条 lines 942-948: t_init = min({t0 - lag_i} U {max(t_traj_start, t_obs_min), t0})."""
 
     def test_all_branches_of_t_init_and_held_findings_before_t_traj_start(self):
         dm, obs = build_linear_model(rates=True)
@@ -242,10 +251,12 @@ class InitTimeBranches(unittest.TestCase):
         self.assertAlmostEqual(SA.init_time(base, dm, (), f_early), base.t_traj_start, places=10)
         r_early = SA.marginalize_h0(base, dm, cfg, f_early)
         self.assertTrue(r_early.valid)
-        # Held finding at -200.0 reads P_pre(t_traj_start; z*) = mu_pre(t_traj_start) + J_ax(t_traj_start) z*
+        # Held finding at -200.0 reads P_pre(t_traj_start; z*) = Φ(mu_pre(t_traj_start), J_ax(t_traj_start) z*)
         # with no ODE stepping before t_traj_start (float64 dot-product roundoff -> 1e-12).
         pt_hold = base.mu_pre(base.t_traj_start)
-        want_y_hold = pt_hold.y + pt_hold.J[:, list(r_early.active.indices)] @ r_early.z_star
+        delta_hold = (pt_hold.J[:, list(r_early.active.indices)] @ r_early.z_star
+                      if r_early.active.d_ax else np.zeros(base.c.n, dtype=float))
+        want_y_hold, _ = SA._phi_inject(base.c, pt_hold.y, pt_hold.present, delta_hold)
         np.testing.assert_allclose(r_early.trajectory.point(-200.0).y, want_y_hold, rtol=1e-12, atol=1e-12)
 
         # 5. k = 1, onset (-10 h) earlier than post-t0 finding -> t_init = -10.0 (closed-form exp(0) -> places=12)
@@ -265,13 +276,16 @@ class InitTimeBranches(unittest.TestCase):
         inst_two = (SA.Instance("lin_d", u_deep, 0.0), SA.Instance("lin_d", 0.0, 0.5))
         # Closed-form -median_h * exp(log_sd * u_tilde) in float64 (~1e-14 -> places=12).
         self.assertAlmostEqual(SA.init_time(base, dm, inst_two, f_early), want_onset, places=12)
-        r_deep = SA.marginalize_node(base, dm, cfg, inst_two, f_early, None)
+        z_deep = SA.eval_zero(base, dm, cfg, inst_two, f_early)
+        self.assertTrue(z_deep.valid)
+        act_deep = SA.select_active(base, z_deep.trajectory, f_early, cfg)
+        r_deep = SA.marginalize_node(base, dm, cfg, inst_two, f_early, act_deep)
         self.assertTrue(r_deep.valid)
         self.assertAlmostEqual(r_deep.t_init, want_onset, places=12)
 
 
 class ZeroActiveAxes(unittest.TestCase):
-    """12.2 第 2 条 lines 947, 951: d_ax = 0 -> Δ^act = 0 and ln Z^NL = ln Z^lin = F(0)."""
+    """12.2 第 2 条 lines 951, 955: d_ax = 0 -> Δ^act = 0 and ln Z^NL = ln Z^lin = F(0)."""
 
     def test_d_ax_zero_for_h0_and_single_disease(self):
         dm, obs = build_linear_model(rates=True)
@@ -295,7 +309,9 @@ class ZeroActiveAxes(unittest.TestCase):
         inst = (SA.Instance("lin_d", -0.5, 0.4),)
         zero = SA.eval_zero(base, dm, cfg, inst, findings)
         self.assertTrue(zero.valid)
-        res_d = SA.marginalize_node(base, dm, cfg, inst, findings, None)
+        act_d = SA.select_active(base, zero.trajectory, findings, cfg)
+        self.assertEqual(act_d.d_ax, 0)
+        res_d = SA.marginalize_node(base, dm, cfg, inst, findings, act_d)
         self.assertTrue(res_d.valid)
         self.assertEqual(res_d.active.d_ax, 0)
         self.assertEqual(res_d.ln_z_nl, zero.f0)
@@ -525,7 +541,7 @@ class LinearGaussianExact(unittest.TestCase):
 
 
 class PositiveDefinitePrecision(unittest.TestCase):
-    """12.2 第 2 条 line 955: H_ax = I + sum S^T H_obs^GN S >= I (propensity curvature omitted)."""
+    """12.2 第 2 条 lines 958-959: H_ax = I + sum S^T H_obs^GN S >= I (propensity curvature omitted)."""
 
     def test_negative_propensity_curvature_leaves_h_ax_strictly_above_identity(self):
         convex_prop = (
@@ -544,7 +560,11 @@ class PositiveDefinitePrecision(unittest.TestCase):
         base = SB.pre_base(dm.model, dm.model.config, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         # True -d²F/dz_a² at z=0 is 1 + (1.2 / 0.5)^2 - 3.0 * (2.0 * 1.2)^2 = -10.52 < 0 (indefinite Hessian!).
         findings = SA.make_findings(base, [(obs["obs_x"], 1.0, 0.0, None)])
-        res = SA.marginalize_node(base, dm, dm.model.config, (SA.Instance("convex_d", 0.0, 0.0),), findings, None)
+        inst_c = (SA.Instance("convex_d", 0.0, 0.0),)
+        zero_c = SA.eval_zero(base, dm, dm.model.config, inst_c, findings)
+        self.assertTrue(zero_c.valid)
+        act_c = SA.select_active(base, zero_c.trajectory, findings, dm.model.config)
+        res = SA.marginalize_node(base, dm, dm.model.config, inst_c, findings, act_c)
         self.assertTrue(res.valid)
         eigs = np.linalg.eigvalsh(res.H_ax)
         # H_ax = I + R^T R >= I up to float64 symmetric eigensolver roundoff (1e-12).
@@ -557,8 +577,8 @@ class PositiveDefinitePrecision(unittest.TestCase):
 
 
 class BacktrackingAndFullRounds(unittest.TestCase):
-    """12.2 第 2 条 line 956 & 第 5 条 scenario D: backtracking up to ax_gn_backtrack_max, early exit vs full rounds,
-    and per-round trace (F_start, ‖g_ax‖, tried α outcomes, accepted α, endpoint F(z*) & ‖g_ax(z*)‖)."""
+    """12.2 第 2 条 line 960 & 第 5 条 scenario D line 988: backtracking up to ax_gn_backtrack_max, early exit vs full
+    rounds, and per-round trace (F_start, ‖g_ax‖, tried α outcomes, accepted α, endpoint F(z*) & ‖g_ax(z*)‖)."""
 
     def test_exhausting_backtrack_max_stops_early_without_extra_sens_walk(self):
         sharp_prop = (
@@ -606,17 +626,30 @@ class BacktrackingAndFullRounds(unittest.TestCase):
         self.assertIsNone(dumped["rounds"][0]["accepted_alpha"])
 
     def test_backtracking_halves_across_domain_invalid_trial_points(self):
-        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4})
+        # Under domain-preserving Φ (lines 942-948), t_init injection on d.pos (mean 2.0, loading 0.5) stays strictly
+        # positive even at α=1 (z_a ≈ -7.10 -> d.pos(0) ≈ 0.339 > 0, zero INIT_OUT_OF_DOMAIN).
+        # 1) Non-negative derived drv.margin = 3.0 + 0.5 * d.x crosses < 0 at α=1 (d.x ≈ -8.52 -> drv.margin ≈ -1.26)
+        #    and triggers scenario D halving; α=0.5 (d.x ≈ -4.26 -> drv.margin ≈ +0.87 >= 0) is valid and accepted.
+        drv_yaml = (
+            "module_id: drv_toy\n"
+            "derived:\n"
+            "  - {name: drv.margin, name_ja: 余裕, name_en: Margin, unit: u, category: concentration,\n"
+            "     expr: \"3.0 + 0.5 * d.x\"}\n"
+        )
+        dm, obs = build_linear_model(
+            rates=False,
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4},
+            extra_files={"mechanisms/drv.yaml": drv_yaml},
+        )
         base = SB.pre_base(dm.model, dm.model.config, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
-        # d.pos starts at 2.0 with loading 0.5 on ax_a (so d.pos < 0 when z_a < -4.0 -> INIT_OUT_OF_DOMAIN).
-        # Reading -10.0 on d.x pulls full step α=1 to z_a < -4 (invalid), while α=0.5 stays >= 0 and improves F.
         findings = SA.make_findings(base, [(obs["obs_x"], 1.0, -10.0, None)])
         res = SA.marginalize_node(base, dm, dm.model.config, (), findings, ("ax_a",))
         self.assertTrue(res.valid)
         self.assertEqual(res.stats["gn_steps"], 1)
         self.assertEqual(res.stats["backtracks"], 1)
         self.assertEqual(res.stats["line_search_trials"], 2)
-        self.assertGreaterEqual(res.stats["trial_failures"].get(SA.INIT_OUT_OF_DOMAIN, 0), 1)
+        self.assertEqual(res.stats["trial_failures"].get(SA.INIT_OUT_OF_DOMAIN, 0), 0)
+        self.assertGreaterEqual(res.stats["trial_failures"].get(ode_halt.AT_BREAKPOINT, 0), 1)
         self.assertGreater(res.f_star, res.f0)
 
         rnd = res.rounds[0]
@@ -625,10 +658,10 @@ class BacktrackingAndFullRounds(unittest.TestCase):
         self.assertEqual(t0_rec["alpha"], 1.0)
         self.assertEqual(t0_rec["outcome"], SA.OUTCOME_INVALID)
         self.assertIsNone(t0_rec["f_trial"])
-        self.assertEqual(t0_rec["failure_reason"], SA.INIT_OUT_OF_DOMAIN)
-        # First named failure detail records the offending cell, out-of-domain value, and domain boundary (JSON str).
+        self.assertEqual(t0_rec["failure_reason"], ode_halt.AT_BREAKPOINT)
+        # First named failure detail records the offending derived quantity, negative value, and domain boundary.
         self.assertIsInstance(t0_rec["failure_detail"], str)
-        self.assertIn("d.pos = -", t0_rec["failure_detail"])
+        self.assertIn("drv.margin = -", t0_rec["failure_detail"])
         self.assertIn("不为负", t0_rec["failure_detail"])
         self.assertEqual(rnd["trials"][1]["alpha"], 0.5)
         self.assertEqual(rnd["trials"][1]["outcome"], SA.OUTCOME_ACCEPTED)
@@ -636,6 +669,26 @@ class BacktrackingAndFullRounds(unittest.TestCase):
         self.assertIsNone(rnd["trials"][1]["failure_detail"])
         dumped_bt = json.loads(json.dumps(res.to_dict(), allow_nan=False))
         self.assertEqual(dumped_bt["rounds"][0]["trials"][0]["failure_detail"], t0_rec["failure_detail"])
+
+        # 2) Subsequent ODE crossing (d(d.pos)/dt = d.x): Φ keeps d.pos(0) ≈ 0.339 > 0 at α=1, then ODE walk over
+        #    [0, 0.1] crosses d.pos < 0 (STATE_OUT_OF_DOMAIN) and halves to α=0.5 where d.pos(0.1) ≈ 0.397 > 0.
+        dm_ode, obs_ode = build_linear_model(
+            rates=False,
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4},
+            extra_mech=("  - {target: d.pos, role: signed_rate, source: d.x, kernel: linear, weight: 1.0}\n", ["d.pos"]),
+        )
+        base_ode = SB.pre_base(dm_ode.model, dm_ode.model.config,
+                               SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [0.1]))
+        f_ode = SA.make_findings(base_ode, [(obs_ode["obs_x"], 0.1, -10.0, None)])
+        res_ode = SA.marginalize_node(base_ode, dm_ode, dm_ode.model.config, (), f_ode, ("ax_a",))
+        self.assertTrue(res_ode.valid)
+        self.assertEqual(res_ode.stats["gn_steps"], 1)
+        self.assertEqual(res_ode.stats["backtracks"], 1)
+        self.assertEqual(res_ode.stats["trial_failures"].get(SA.INIT_OUT_OF_DOMAIN, 0), 0)
+        self.assertEqual(res_ode.stats["trial_failures"].get(ode_halt.STATE_OUT_OF_DOMAIN, 0), 1)
+        self.assertEqual(res_ode.rounds[0]["trials"][0]["failure_reason"], ode_halt.STATE_OUT_OF_DOMAIN)
+        self.assertEqual(res_ode.rounds[0]["accepted_alpha"], 0.5)
+        self.assertGreater(res_ode.f_star, res_ode.f0)
 
     def test_running_full_gn_steps_adds_one_final_sensitivity_walk(self):
         dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 3, "ax_gn_backtrack_max": 4})
@@ -865,6 +918,840 @@ class BaseIntegrandLooAndSensitivity(unittest.TestCase):
             bad_cfg = dataclasses.replace(cfg, inference=bad_inf)
             with self.assertRaises(KeyError):
                 SA.marginalize_h0(base, dm, bad_cfg, findings)
+
+
+class DomainPreservingPhiInjection(unittest.TestCase):
+    """12.2 第 2 条 lines 942-948 & line 957: C¹ domain-preserving Φ(μ, J z) and diagonal chain factor D_Φ across all
+    1.2 cell classes (unbounded log / log_capacity / signed, absent log, non-negative linear at μ > 0 and μ = 0,
+    [0, 1] proportion at μ ∈ {0, 0.6, 1}) and all three injection sites (t_init, pre-t_traj_start hold, propensity)."""
+
+    def test_phi_and_d_phi_across_all_cell_domains_and_all_three_sites(self):
+        m = Model()
+        m.cells.extend([
+            "  - {name: d.abs_lg, name_ja: 空対数, name_en: AbsLog, unit: u, scale: log, category: load,"
+            " absent_by_default: true}\n",
+            "  - {name: d.cap, name_ja: 容量, name_en: Cap, unit: u, scale: log_capacity, category: capacity}\n",
+            "  - {name: d.frac, name_ja: 比率, name_en: Frac, unit: u, scale: linear, category: fraction}\n",
+            "  - {name: d.frac_one, name_ja: 満比率, name_en: FracOne, unit: u, scale: linear, category: occupancy}\n",
+            "  - {name: d.frac_zero, name_ja: 零比率, name_en: FracZero, unit: u, scale: linear, category: fraction}\n",
+            "  - {name: d.lg, name_ja: 対数, name_en: LogC, unit: u, scale: log, category: concentration}\n",
+            "  - {name: d.pos, name_ja: 非負, name_en: Pos, unit: u, scale: linear, category: concentration}\n",
+            "  - {name: d.pos_zero, name_ja: 零非負, name_en: PosZero, unit: u, scale: linear, category: concentration}\n",
+            "  - {name: d.sig, name_ja: 符号, name_en: Sig, unit: u, scale: signed, category: balance}\n",
+        ])
+        m.pops.extend([
+            "    - {name: d.cap, mean: 0.1, sd: 0.0, loadings: {ax_a: 0.6}}\n",
+            "    - {name: d.frac, mean: 0.6, sd: 0.0, loadings: {ax_a: 0.8}}\n",
+            "    - {name: d.frac_one, mean: 1.0, sd: 0.0, loadings: {ax_a: 0.5}}\n",
+            "    - {name: d.frac_zero, mean: 0.0, sd: 0.0, loadings: {ax_a: 0.5}}\n",
+            "    - {name: d.lg, mean: 0.4, sd: 0.0, loadings: {ax_a: -0.8}}\n",
+            "    - {name: d.pos, mean: 2.0, sd: 0.0, loadings: {ax_a: 1.0}}\n",
+            "    - {name: d.pos_zero, mean: 0.0, sd: 0.0, loadings: {ax_a: 0.7}}\n",
+            "    - {name: d.sig, mean: -0.5, sd: 0.0, loadings: {ax_a: 1.2}}\n",
+        ])
+        m.bg(
+            "background_inputs:\n"
+            "  - {name: bg.sex_female, name_ja: 女, name_en: F, kind: binary,"
+            " prior: {link: constant, probability: 0.5}}\n",
+            "background_mechanisms/00_in.yaml",
+        )
+        m.files["observations/obs.yaml"] = (
+            "module_id: obs_phi\n"
+            "observations:\n"
+            "  - {observation_id: obs_sig, name_ja: 観S, name_en: S, kind: continuous, reads: d.sig, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 0.5}}\n"
+            "  - {observation_id: obs_pos, name_ja: 観P, name_en: P, kind: continuous, reads: d.pos, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 1.0}}\n"
+            "  - {observation_id: obs_pos_zero, name_ja: 観P0, name_en: P0, kind: continuous, reads: d.pos_zero, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 1.0}}\n"
+            "  - {observation_id: obs_frac, name_ja: 観F, name_en: F, kind: continuous, reads: d.frac, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 1.0}}\n"
+            "  - {observation_id: obs_frac_zero, name_ja: 観F0, name_en: F0, kind: continuous, reads: d.frac_zero, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 1.0}}\n"
+            "  - {observation_id: obs_frac_one, name_ja: 観F1, name_en: F1, kind: continuous, reads: d.frac_one, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 1.0}}\n"
+            "  - {observation_id: obs_lg, name_ja: 観L, name_en: L, kind: continuous, reads: d.lg, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 1.0}}\n"
+            "  - {observation_id: obs_cap, name_ja: 観C, name_en: C, kind: continuous, reads: d.cap, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 1.0}}\n"
+        )
+        m.files["diseases/phi_d.yaml"] = (
+            "disease_id: phi_d\n"
+            "name_ja: 保域病\n"
+            "name_en: Phi Disease\n"
+            "propensity:\n"
+            "  form: log_hazard_per_year\n"
+            "  intercept: -2.0\n"
+            "  terms:\n"
+            "    - {var: d.pos, kernel: linear, weight: 1.5}\n"
+            "    - {var: d.frac, kernel: linear, weight: 2.0}\n"
+            "    - {var: d.pos_zero, kernel: linear, weight: 0.8}\n"
+            "    - {var: d.frac_one, kernel: linear, weight: 0.6}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 10.0, log_sd: 0.5}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+        )
+        dm, obs = load_dm(m, cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4})
+        cfg = dm.model.config
+        # age = 20.01 -> t_traj_start = -87.66 h: finding at -200.0 h sits in the pre-t_traj_start held segment,
+        # t_init = -87.66 h, propensity is read at t_onset = -10.0 h, and findings at 2.0 h read the walked state.
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [-200.0, 2.0]))
+        idx = base.c.index()
+        inst = (SA.Instance("phi_d", 0.0, 0.0),)
+
+        # Exact z = 0 restoration on all cells including μ = 0 and μ = 1 boundary cells (δ = 0 -> d_Φ = 1 on present).
+        pt0 = base.mu_pre(base.t_traj_start)
+        p_zero, d_zero = SA._phi_inject(base.c, pt0.y, pt0.present, np.zeros(base.c.n, dtype=float))
+        np.testing.assert_array_equal(p_zero, np.where(pt0.present, pt0.y, 0.0))
+        np.testing.assert_array_equal(d_zero, np.where(pt0.present, 1.0, 0.0))
+
+        # Analytical closed-form Φ and d_Φ for zero-drift system as a function of scalar z_a:
+        specs_meta = {
+            "d.cap": ("unb", 0.1, 0.6),
+            "d.frac": ("unit", 0.6, 0.8),
+            "d.frac_one": ("unit", 1.0, 0.5),
+            "d.frac_zero": ("unit", 0.0, 0.5),
+            "d.lg": ("unb", 0.4, -0.8),
+            "d.pos": ("nonneg", 2.0, 1.0),
+            "d.pos_zero": ("nonneg", 0.0, 0.7),
+            "d.sig": ("unb", -0.5, 1.2),
+        }
+
+        def exact_cell_phi(name: str, z_a: float) -> tuple[float, float]:
+            kind, mu, j = specs_meta[name]
+            delta = j * z_a
+            if kind == "unb":
+                return mu + delta, j
+            if kind == "nonneg":
+                if delta >= 0.0:
+                    return mu + delta, j
+                if mu > 0.0:
+                    e = math.exp(delta / mu)
+                    return mu * e, e * j
+                return 0.0, 0.0
+            if delta == 0.0:
+                return mu, j
+            if delta < 0.0:
+                if mu > 0.0:
+                    e = math.exp(delta / mu)
+                    return mu * e, e * j
+                return 0.0, 0.0
+            if mu < 1.0:
+                rem = 1.0 - mu
+                e = math.exp(-delta / rem)
+                return 1.0 - rem * e, e * j
+            return 1.0, 0.0
+
+        dt_pres = cfg.model["presentation_window_h"]
+        prop_weights = [("d.pos", 1.5), ("d.frac", 2.0), ("d.pos_zero", 0.8), ("d.frac_one", 0.6)]
+
+        def exact_f_g_H(z_a: float, items_spec: list[tuple[str, float, float]]) -> tuple[float, float, float]:
+            f_val = -2.0 + math.log(dt_pres) - math.log(H) - 0.5 * z_a * z_a
+            g_val = -z_a
+            h_val = 1.0
+            for cname, w in prop_weights:
+                p_c, s_c = exact_cell_phi(cname, z_a)
+                f_val += w * p_c
+                g_val += w * s_c
+            for cname, y_read, sig in items_spec:
+                p_c, s_c = exact_cell_phi(cname, z_a)
+                f_val += float(stats.norm.logpdf(y_read, loc=p_c, scale=sig))
+                g_val += ((y_read - p_c) / (sig * sig)) * s_c
+                h_val += (s_c / sig) ** 2
+            return f_val, g_val, h_val
+
+        # Zero-drift verification: zero compiled fluxes and zero onset actions/fluxes -> state & S are constant in t.
+        self.assertEqual(len(base.c.x_role), 0)
+        self.assertEqual(dm.diseases["phi_d"].on_onset, ())
+        self.assertEqual(dm.diseases["phi_d"].fluxes, ())
+
+        # Case A: negative step z_neg pushes naive linear μ + J·z_neg strictly < 0 on all bounded cells, while Φ stays
+        # strictly inside 1.2 domains and matches exact closed-form (F, g_ax, H_ax) to float64 roundoff (places=13).
+        neg_readings = [
+            (obs["obs_pos"], -200.0, 0.1, None),
+            (obs["obs_frac"], -200.0, 0.1, None),
+            (obs["obs_sig"], 2.0, -5.3, None),
+            (obs["obs_pos_zero"], 2.0, 0.2, None),
+            (obs["obs_frac_zero"], 2.0, 0.2, None),
+            (obs["obs_frac_one"], 2.0, 0.3, None),
+            (obs["obs_lg"], 2.0, 1.0, None),
+            (obs["obs_cap"], 2.0, -0.5, None),
+        ]
+        neg_spec = [
+            ("d.pos", 0.1, 1.0), ("d.frac", 0.1, 1.0), ("d.sig", -5.3, 0.5),
+            ("d.pos_zero", 0.2, 1.0), ("d.frac_zero", 0.2, 1.0), ("d.frac_one", 0.3, 1.0),
+            ("d.lg", 1.0, 1.0), ("d.cap", -0.5, 1.0),
+        ]
+        f_neg = SA.make_findings(base, neg_readings)
+        res_neg = SA.marginalize_node(base, dm, cfg, inst, f_neg, ("ax_a",))
+        self.assertTrue(res_neg.valid)
+        self.assertEqual(res_neg.stats["trial_failures"], {})
+        z_neg = float(res_neg.z_star[0])
+        for cname in ("d.pos", "d.pos_zero", "d.frac", "d.frac_zero", "d.frac_one"):
+            naive_lin = float(pt0.y[idx[cname]] + pt0.J[idx[cname], 0] * z_neg)
+            self.assertLess(naive_lin, 0.0, f"{cname}: naive μ + J·z_neg = {naive_lin} did not cross < 0")
+
+        pt_held_neg = res_neg.trajectory.point(-200.0)
+        pt_walk_neg = res_neg.trajectory.point(2.0)
+        self.assertFalse(bool(pt_held_neg.present[idx["d.abs_lg"]]))
+        self.assertTrue(math.isnan(float(pt_held_neg.y[idx["d.abs_lg"]])))
+        for cname in specs_meta:
+            want_p, _ = exact_cell_phi(cname, z_neg)
+            self.assertAlmostEqual(float(pt_held_neg.y[idx[cname]]), want_p, places=13)
+            self.assertAlmostEqual(float(pt_walk_neg.y[idx[cname]]), want_p, places=13)
+        f0_want, _, _ = exact_f_g_H(0.0, neg_spec)
+        fs_want, gs_want, hs_want = exact_f_g_H(z_neg, neg_spec)
+        self.assertAlmostEqual(res_neg.f0, f0_want, places=13)
+        self.assertAlmostEqual(res_neg.f_star, fs_want, places=13)
+        self.assertAlmostEqual(float(res_neg.g_ax[0]), gs_want, places=13)
+        self.assertAlmostEqual(float(res_neg.H_ax[0, 0]), hs_want, places=13)
+
+        # Case B: positive step z_pos pushes naive linear μ + J·z_pos strictly > 1 on all [0, 1] cells, while Φ stays
+        # in [0, 1] and matches exact closed-form (F, g_ax, H_ax) to float64 roundoff (places=13).
+        pos_readings = [
+            (obs["obs_pos"], -200.0, 4.5, None),
+            (obs["obs_frac"], -200.0, 0.95, None),
+            (obs["obs_sig"], 2.0, 5.0, None),
+            (obs["obs_pos_zero"], 2.0, 1.5, None),
+            (obs["obs_frac_zero"], 2.0, 0.8, None),
+            (obs["obs_frac_one"], 2.0, 0.9, None),
+            (obs["obs_lg"], 2.0, -1.5, None),
+            (obs["obs_cap"], 2.0, 1.5, None),
+        ]
+        pos_spec = [
+            ("d.pos", 4.5, 1.0), ("d.frac", 0.95, 1.0), ("d.sig", 5.0, 0.5),
+            ("d.pos_zero", 1.5, 1.0), ("d.frac_zero", 0.8, 1.0), ("d.frac_one", 0.9, 1.0),
+            ("d.lg", -1.5, 1.0), ("d.cap", 1.5, 1.0),
+        ]
+        f_pos = SA.make_findings(base, pos_readings)
+        res_pos = SA.marginalize_node(base, dm, cfg, inst, f_pos, ("ax_a",))
+        self.assertTrue(res_pos.valid)
+        self.assertEqual(res_pos.stats["trial_failures"], {})
+        z_pos = float(res_pos.z_star[0])
+        for cname in ("d.frac", "d.frac_zero", "d.frac_one"):
+            naive_lin = float(pt0.y[idx[cname]] + pt0.J[idx[cname], 0] * z_pos)
+            self.assertGreater(naive_lin, 1.0, f"{cname}: naive μ + J·z_pos = {naive_lin} did not cross > 1")
+
+        pt_held_pos = res_pos.trajectory.point(-200.0)
+        pt_walk_pos = res_pos.trajectory.point(2.0)
+        self.assertEqual(float(pt_walk_pos.y[idx["d.frac_one"]]), 1.0)
+        for cname in specs_meta:
+            want_p, _ = exact_cell_phi(cname, z_pos)
+            self.assertAlmostEqual(float(pt_held_pos.y[idx[cname]]), want_p, places=13)
+            self.assertAlmostEqual(float(pt_walk_pos.y[idx[cname]]), want_p, places=13)
+        fs_pos, gs_pos, hs_pos = exact_f_g_H(z_pos, pos_spec)
+        self.assertAlmostEqual(res_pos.f_star, fs_pos, places=13)
+        self.assertAlmostEqual(float(res_pos.g_ax[0]), gs_pos, places=13)
+        self.assertAlmostEqual(float(res_pos.H_ax[0, 0]), hs_pos, places=13)
+
+        # Fallback INIT_OUT_OF_DOMAIN still triggers when μ_pre itself is non-finite.
+        bad_y = base.at_t0.y.copy()
+        bad_y[idx["d.pos"]] = math.nan
+        bad_base = dataclasses.replace(base, at_t0=dataclasses.replace(base.at_t0, y=bad_y))
+        bad_zero = SA.eval_zero(bad_base, dm, cfg, (), SA.make_findings(bad_base, []))
+        self.assertFalse(bad_zero.valid)
+        self.assertEqual(bad_zero.status, SA.TRIAL_INVALID)
+        self.assertEqual(bad_zero.stats["failure_reason"], SA.INIT_OUT_OF_DOMAIN)
+
+
+class ClockShiftBoundaryClampAndStop(unittest.TestCase):
+    """12.2 第 5 条 line 989: age-to-case clock shift clamps endpoint rounding within
+    16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0) and applies once; larger overshoot raises AxisStop."""
+
+    def test_clock_shift_within_16_eps_clamps_and_applies_once_beyond_stops(self):
+        eps = float(np.finfo(float).eps)
+
+        def calc_tol(t0_a: float, ev_a: float) -> float:
+            return 16.0 * eps * max(abs(float(t0_a)), abs(float(ev_a)), 1.0)
+
+        # 1) Direct unit checks on _shift_event_time across all three max(|t0_age|, |t_ev_age|, 1.0) scales:
+        # 1a) Scale 1.0 (t0_age = 0.0, interval [t_lo, t_hi] = [-0.5, -0.25] -> max(|t0|, |t_ev|, 1.0) == 1.0):
+        t_lo, t_hi = -0.5, -0.25
+        self.assertEqual(SA._shift_event_time(-0.375, 0.0, t_lo, t_hi, "区间内"), -0.375)
+        tol_unit = calc_tol(0.0, t_lo)
+        self.assertEqual(tol_unit, 16.0 * eps)
+
+        ev_lo_1ulp = float(np.nextafter(t_lo, -np.inf))
+        tc_lo_1ulp = float(ev_lo_1ulp - 0.0)
+        self.assertLess(tc_lo_1ulp, t_lo)
+        self.assertLessEqual(float(t_lo - tc_lo_1ulp), calc_tol(0.0, ev_lo_1ulp))
+        self.assertEqual(SA._shift_event_time(ev_lo_1ulp, 0.0, t_lo, t_hi, "左越1ulp"), t_lo)
+
+        ev_lo_eq = float(t_lo - tol_unit)
+        tc_lo_eq = float(ev_lo_eq - 0.0)
+        self.assertEqual(float(t_lo - tc_lo_eq), calc_tol(0.0, ev_lo_eq))
+        self.assertEqual(SA._shift_event_time(ev_lo_eq, 0.0, t_lo, t_hi, "左恰达界"), t_lo)
+
+        ev_lo_over = float(np.nextafter(ev_lo_eq, -np.inf))
+        tc_lo_over = float(ev_lo_over - 0.0)
+        over_lo = float(t_lo - tc_lo_over)
+        allow_lo = calc_tol(0.0, ev_lo_over)
+        self.assertGreater(over_lo, allow_lo)
+        with self.assertRaises(SA.AxisStop) as cm_lo:
+            SA._shift_event_time(ev_lo_over, 0.0, t_lo, t_hi, "左超1ulp")
+        self.assertEqual(cm_lo.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+        for piece in ("左超1ulp", repr(tc_lo_over), repr(t_lo), f"{over_lo:.16g}", f"{allow_lo:.16g}"):
+            self.assertIn(piece, str(cm_lo.exception))
+
+        ev_hi_1ulp = float(np.nextafter(t_hi, np.inf))
+        tc_hi_1ulp = float(ev_hi_1ulp - 0.0)
+        self.assertGreater(tc_hi_1ulp, t_hi)
+        self.assertLessEqual(float(tc_hi_1ulp - t_hi), calc_tol(0.0, ev_hi_1ulp))
+        self.assertEqual(SA._shift_event_time(ev_hi_1ulp, 0.0, t_lo, t_hi, "右越1ulp"), t_hi)
+
+        ev_hi_eq = float(t_hi + tol_unit)
+        tc_hi_eq = float(ev_hi_eq - 0.0)
+        self.assertEqual(float(tc_hi_eq - t_hi), calc_tol(0.0, ev_hi_eq))
+        self.assertEqual(SA._shift_event_time(ev_hi_eq, 0.0, t_lo, t_hi, "右恰达界"), t_hi)
+
+        ev_hi_over = float(np.nextafter(ev_hi_eq, np.inf))
+        tc_hi_over = float(ev_hi_over - 0.0)
+        over_hi = float(tc_hi_over - t_hi)
+        allow_hi = calc_tol(0.0, ev_hi_over)
+        self.assertGreater(over_hi, allow_hi)
+        with self.assertRaises(SA.AxisStop) as cm_hi:
+            SA._shift_event_time(ev_hi_over, 0.0, t_lo, t_hi, "右超1ulp")
+        self.assertEqual(cm_hi.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+        for piece in ("右超1ulp", repr(tc_hi_over), repr(t_hi), f"{over_hi:.16g}", f"{allow_hi:.16g}"):
+            self.assertIn(piece, str(cm_hi.exception))
+
+        # 1b) Large |t0_age| scale (t0_age = 262144.0 = 2^18, interval [-20.0, -10.0] -> max == |t0_age|):
+        t0_big = 262144.0
+        tol_big = calc_tol(t0_big, t0_big - 20.0)
+        ev_big_lo_eq = float((t0_big - 20.0) - tol_big)
+        self.assertEqual(float(-20.0 - (ev_big_lo_eq - t0_big)), calc_tol(t0_big, ev_big_lo_eq))
+        self.assertEqual(SA._shift_event_time(ev_big_lo_eq, t0_big, -20.0, -10.0, "大t0左恰达界"), -20.0)
+        ev_big_lo_over = float(np.nextafter(ev_big_lo_eq, -np.inf))
+        self.assertGreater(float(-20.0 - (ev_big_lo_over - t0_big)), calc_tol(t0_big, ev_big_lo_over))
+        with self.assertRaises(SA.AxisStop) as cm_big_lo:
+            SA._shift_event_time(ev_big_lo_over, t0_big, -20.0, -10.0, "大t0左超1ulp")
+        self.assertEqual(cm_big_lo.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+
+        ev_big_hi_eq = float((t0_big - 10.0) + tol_big)
+        self.assertEqual(float((ev_big_hi_eq - t0_big) - (-10.0)), calc_tol(t0_big, ev_big_hi_eq))
+        self.assertEqual(SA._shift_event_time(ev_big_hi_eq, t0_big, -20.0, -10.0, "大t0右恰达界"), -10.0)
+        ev_big_hi_over = float(np.nextafter(ev_big_hi_eq, np.inf))
+        self.assertGreater(float((ev_big_hi_over - t0_big) - (-10.0)), calc_tol(t0_big, ev_big_hi_over))
+        with self.assertRaises(SA.AxisStop) as cm_big_hi:
+            SA._shift_event_time(ev_big_hi_over, t0_big, -20.0, -10.0, "大t0右超1ulp")
+        self.assertEqual(cm_big_hi.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+
+        # 1c) Large |t_ev_age| scale (t0_age = 0.0, interval [-262144.0, -10.0] -> max == |t_ev_age|):
+        ev_ev_lo_1ulp = float(np.nextafter(-262144.0, -np.inf))
+        self.assertEqual(SA._shift_event_time(ev_ev_lo_1ulp, 0.0, -262144.0, -10.0, "大ev左越1ulp"), -262144.0)
+        with self.assertRaises(SA.AxisStop) as cm_ev_lo:
+            SA._shift_event_time(-262144.0 - 1.0e-6, 0.0, -262144.0, -10.0, "大ev左超界")
+        self.assertEqual(cm_ev_lo.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+
+        # 2) Wiring layer (_pre_t0_schedule) & forward-walk verification with ODE tolerance read from ctx (2.4):
+        dm80, obs80 = build_linear_model(rates=False, with_tx=True)
+        case80 = SB.CaseInputs(
+            80.0,
+            {"bg.sex_female": {"present": False},
+             "bg.hit": {"present": True, "hours_before_presentation": 1.0, "intensity": 0.0}},
+            [],
+            [-5.0, 0.0],
+        )
+        base80 = SB.pre_base(dm80.model, dm80.model.config, case80)
+        self.assertEqual(base80.t_end, 525960.0)
+        idx80 = base80.c.index()
+        ipos80, ix80, iy80 = idx80["d.pos"], idx80["d.x"], idx80["d.y"]
+
+        def analytical_state(dx: float, dy: float) -> np.ndarray:
+            out = np.zeros(base80.c.n, dtype=float)
+            out[ipos80] = 2.0
+            out[ix80] = float(dx)
+            out[iy80] = float(dy)
+            return out
+
+        def assert_within_ode_tol(got: np.ndarray, want: np.ndarray, ctx: SA._NodeContext) -> None:
+            got_a = np.asarray(got, dtype=float)
+            want_a = np.asarray(want, dtype=float)
+            diff = np.abs(got_a - want_a)
+            bound = ctx.cfg.rtol * np.abs(want_a) + ctx.atol
+            self.assertTrue(
+                bool(np.all(diff <= bound)),
+                f"|got - want| = {diff.tolist()} > rtol * |want| + atol = {bound.tolist()}",
+            )
+
+        class _FixedChangesSchedule:
+            def __init__(self, inner, fixed_changes):
+                self._inner = inner
+                self._fixed_changes = tuple(fixed_changes)
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def changes(self, c, t_a, t_b):
+                return self._fixed_changes
+
+        # 2a) Right endpoint Onset: j.t = 525959.0 <= tw_b, while j.t - t_end = -1.0 > t_pre_end; clamps & acts once.
+        t_pre_end = -1.0 - 7.0 * (2.0 ** -37)
+        self.assertEqual(base80.t_end + t_pre_end, 525959.0)
+        self.assertGreater(float(525959.0 - base80.t_end), t_pre_end)
+        self.assertLessEqual(float((525959.0 - base80.t_end) - t_pre_end), calc_tol(base80.t_end, 525959.0))
+        ctx80 = SA._build_context(base80, dm80, dm80.model.config, (),
+                                  SA.make_findings(base80, [(obs80["obs_y"], -5.0, 1.0, None)]))
+        in0_hi, ch_hi, on_hi = SA._pre_t0_schedule(ctx80, t_pre_end)
+        self.assertEqual(len(on_hi), 1)
+        self.assertEqual(on_hi[0].t, t_pre_end)
+        r_hi = integrate_sens.run(
+            c=base80.c,
+            y0=np.where(ctx80.pt_init.present, ctx80.pt_init.y, 0.0),
+            present0=ctx80.pt_init.present.copy(),
+            t0=ctx80.t_init,
+            t_stop=t_pre_end,
+            inputs0=in0_hi,
+            changes=ch_hi,
+            onsets=on_hi,
+            rtol=ctx80.cfg.rtol,
+            atol=ctx80.atol,
+            linear=integrate_sens.LINEAR,
+            sens=False,
+            max_steps=ctx80.cfg.max_steps,
+            own_jacobian=True,
+        )
+        self.assertIsNone(r_hi.halt)
+        assert_within_ode_tol(r_hi.y_end, analytical_state(0.0, 1.0 + 0.25), ctx80)
+
+        # 2b) Left endpoint Change + Onset via np.nextafter(tw_a, +inf): strictly > tw_a on age clock, lands on t_init
+        #     on subtracting t_end; each appears once at t_init, and walk matches both analytical & interior reference.
+        t_init_lo = -481490.0
+        tw_a_lo = max(base80.sch.t_start, base80.t_end + t_init_lo)
+        self.assertEqual(tw_a_lo, 44470.0)
+        t_ev_lo = float(np.nextafter(tw_a_lo, np.inf))
+        self.assertGreater(t_ev_lo, tw_a_lo)
+        tc_lo_raw = float(t_ev_lo - base80.t_end)
+        self.assertLessEqual(tc_lo_raw, t_init_lo)
+        self.assertLessEqual(float(t_init_lo - tc_lo_raw), calc_tol(base80.t_end, t_ev_lo))
+
+        def _base_with_events_at(t_ev_age: float):
+            sch_copy = dataclasses.replace(
+                base80.sch,
+                windows={**base80.sch.windows, "input.drug_a": [(t_ev_age, t_ev_age + 10.0, 1.0)]},
+                jumps=[dataclasses.replace(base80.sch.jumps[0], t=t_ev_age)],
+            )
+            return dataclasses.replace(base80, sch=sch_copy)
+
+        base_lo = _base_with_events_at(t_ev_lo)
+        np.testing.assert_array_equal(base_lo.mu_pre(t_init_lo).y, analytical_state(0.0, 1.0))
+        f_lo = SA.make_findings(base_lo, [(obs80["obs_x"], t_init_lo, 0.0, None), (obs80["obs_y"], 0.0, 1.25, None)])
+        ctx_lo = SA._build_context(base_lo, dm80, dm80.model.config, (), f_lo)
+        self.assertEqual(ctx_lo.t_init, t_init_lo)
+        _, ch_lo, on_lo = SA._pre_t0_schedule(ctx_lo, 0.0)
+        self.assertEqual([c.t for c in ch_lo].count(t_init_lo), 1)
+        self.assertEqual(len(ch_lo), 2)
+        self.assertEqual(ch_lo[0].t, t_init_lo)
+        self.assertEqual(len(on_lo), 1)
+        self.assertEqual(on_lo[0].t, t_init_lo)
+
+        z_lo = SA.eval_zero(base_lo, dm80, dm80.model.config, (), f_lo)
+        self.assertTrue(z_lo.valid)
+        assert_within_ode_tol(z_lo.trajectory.point(0.0).y, analytical_state(-0.04 * 10.0, 1.0 + 0.25), ctx_lo)
+
+        # Interior reference: identical 10 h drug_a window and bg.hit jump placed well inside (t_init_lo, 0.0).
+        base_in = _base_with_events_at(tw_a_lo + 50.0)
+        f_in = SA.make_findings(base_in, [(obs80["obs_x"], t_init_lo, 0.0, None), (obs80["obs_y"], 0.0, 1.25, None)])
+        z_in = SA.eval_zero(base_in, dm80, dm80.model.config, (), f_in)
+        self.assertTrue(z_in.valid)
+        assert_within_ode_tol(z_lo.trajectory.point(0.0).y, z_in.trajectory.point(0.0).y, ctx_lo)
+
+        # 2c) Right endpoint Change via np.nextafter(tw_b, -inf): strictly < tw_b on age clock, lands on t_pre_end_r.
+        t_init_r, t_pre_end_r = -481500.0, -481490.0
+        tw_b_r = base80.t_end + t_pre_end_r
+        self.assertEqual(tw_b_r, 44470.0)
+        t_off_hi = float(np.nextafter(tw_b_r, -np.inf))
+        self.assertLess(t_off_hi, tw_b_r)
+        tc_off_raw = float(t_off_hi - base80.t_end)
+        self.assertGreaterEqual(tc_off_raw, t_pre_end_r)
+        self.assertLessEqual(float(tc_off_raw - t_pre_end_r), calc_tol(base80.t_end, t_off_hi))
+
+        sch_r = dataclasses.replace(
+            base80.sch,
+            windows={**base80.sch.windows, "input.drug_a": [(tw_b_r - 9.0, t_off_hi, 1.0)]},
+            jumps=[],
+        )
+        base_r = dataclasses.replace(base80, sch=sch_r)
+        ctx_r = SA._build_context(base_r, dm80, dm80.model.config, (),
+                                  SA.make_findings(base_r, [(obs80["obs_x"], t_init_r, 0.0, None)]))
+        in0_r, ch_r, on_r = SA._pre_t0_schedule(ctx_r, t_pre_end_r)
+        self.assertEqual(len(on_r), 0)
+        self.assertEqual(len(ch_r), 2)
+        self.assertEqual(ch_r[1].t, t_pre_end_r)
+        r_ch_hi = integrate_sens.run(
+            c=base_r.c,
+            y0=np.where(ctx_r.pt_init.present, ctx_r.pt_init.y, 0.0),
+            present0=ctx_r.pt_init.present.copy(),
+            t0=ctx_r.t_init,
+            t_stop=t_pre_end_r,
+            inputs0=in0_r,
+            changes=ch_r,
+            onsets=on_r,
+            rtol=ctx_r.cfg.rtol,
+            atol=ctx_r.atol,
+            linear=integrate_sens.LINEAR,
+            sens=False,
+            max_steps=ctx_r.cfg.max_steps,
+            own_jacobian=True,
+        )
+        self.assertIsNone(r_ch_hi.halt)
+        assert_within_ode_tol(r_ch_hi.y_end, analytical_state(-0.04 * 9.0, 1.0), ctx_r)
+
+        # 2d) Strict left & right Change overshoots within 16 * eps clamp bit-for-bit to [-5.0, 0.0] in _pre_t0_schedule:
+        t_ch_lo_strict = float(np.nextafter(base80.t_end - 5.0, -np.inf))
+        t_ch_hi_strict = float(np.nextafter(base80.t_end, np.inf))
+        self.assertLess(float(t_ch_lo_strict - base80.t_end), -5.0)
+        self.assertGreater(float(t_ch_hi_strict - base80.t_end), 0.0)
+        clamp_base = dataclasses.replace(
+            base80,
+            sch=_FixedChangesSchedule(
+                base80.sch,
+                (
+                    integrate_sens.Change(t_ch_lo_strict, inputs={"input.drug_a": 1.0}),
+                    integrate_sens.Change(t_ch_hi_strict, inputs={"input.drug_a": 0.0}),
+                ),
+            ),
+        )
+        f_clamp = SA.make_findings(clamp_base, [(obs80["obs_y"], -5.0, 1.0, None), (obs80["obs_y"], 0.0, 1.25, None)])
+        ctx_clamp = SA._build_context(clamp_base, dm80, dm80.model.config, (), f_clamp)
+        _, ch_clamp, on_clamp = SA._pre_t0_schedule(ctx_clamp, 0.0)
+        self.assertEqual(len(ch_clamp), 2)
+        self.assertEqual(ch_clamp[0].t, -5.0)
+        self.assertEqual(ch_clamp[1].t, 0.0)
+        self.assertEqual(len(on_clamp), 1)
+        z_clamp = SA.eval_zero(clamp_base, dm80, dm80.model.config, (), f_clamp)
+        self.assertTrue(z_clamp.valid)
+        assert_within_ode_tol(z_clamp.trajectory.point(0.0).y, analytical_state(-0.04 * 5.0, 1.0 + 0.25), ctx_clamp)
+
+        # 3) Overshoot > 16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0) raises AxisStop(CLOCK_SHIFT_OUT_OF_INTERVAL),
+        #    never swallowed as trial_invalid in eval_zero, marginalize_h0, or marginalize_node.
+        bad_hi_base = dataclasses.replace(
+            base80,
+            sch=_FixedChangesSchedule(
+                base80.sch,
+                (integrate_sens.Change(base80.t_end + 0.05, inputs={"input.drug_a": 1.0}),),
+            ),
+        )
+        f_bad_hi = SA.make_findings(bad_hi_base, [(obs80["obs_y"], -5.0, 1.0, None)])
+        with self.assertRaises(SA.AxisStop) as cm_walk:
+            SA.eval_zero(bad_hi_base, dm80, dm80.model.config, (), f_bad_hi)
+        self.assertEqual(cm_walk.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+        self.assertIn("input.drug_a", str(cm_walk.exception))
+        with self.assertRaises(SA.AxisStop) as cm_marg:
+            SA.marginalize_h0(bad_hi_base, dm80, dm80.model.config, f_bad_hi)
+        self.assertEqual(cm_marg.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+
+        bad_lo_base = dataclasses.replace(
+            base80,
+            sch=_FixedChangesSchedule(
+                base80.sch,
+                (integrate_sens.Change(base80.t_end - 5.0 - 0.05, inputs={"input.drug_a": 1.0}),),
+            ),
+        )
+        f_bad_lo = SA.make_findings(bad_lo_base, [(obs80["obs_y"], -5.0, 1.0, None)])
+        with self.assertRaises(SA.AxisStop) as cm_lo_walk:
+            SA.eval_zero(bad_lo_base, dm80, dm80.model.config, (), f_bad_lo)
+        self.assertEqual(cm_lo_walk.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+        with self.assertRaises(SA.AxisStop) as cm_lo_node:
+            SA.marginalize_node(
+                bad_lo_base, dm80, dm80.model.config, (SA.Instance("lin_d", -2.0, 0.0),), f_bad_lo, ("ax_a",)
+            )
+        self.assertEqual(cm_lo_node.exception.name, SA.CLOCK_SHIFT_OUT_OF_INTERVAL)
+
+
+class ActiveAxesRequiredAndShared(unittest.TestCase):
+    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1042-1046: mandatory explicit active set for k >= 1,
+    ln π̃_lin − ln π̃_0 = Δ^act, findings-dependent active selection, no re-selection when active is passed, and LOO."""
+
+    def test_k_ge_1_requires_explicit_active_while_h0_allows_none(self):
+        dm, obs = build_linear_model(rates=False)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        findings = SA.make_findings(base, [(obs["obs_x"], 1.0, 2.0, None)])
+
+        with self.assertRaises(SA.AxisStop) as cm1:
+            SA.marginalize_node(base, dm, cfg, (SA.Instance("lin_d", 0.0, 0.0),), findings, None)
+        self.assertEqual(cm1.exception.name, SA.ACTIVE_AXES_REQUIRED)
+        self.assertIn("lin_d", str(cm1.exception))
+
+        inst2 = (SA.Instance("lin_d", 0.0, 0.0), SA.Instance("lin_d", -0.3, 0.2))
+        with self.assertRaises(SA.AxisStop) as cm2:
+            SA.marginalize_node(base, dm, cfg, inst2, findings, None)
+        self.assertEqual(cm2.exception.name, SA.ACTIVE_AXES_REQUIRED)
+
+        res_h0 = SA.marginalize_node(base, dm, cfg, (), findings, None)
+        self.assertTrue(res_h0.valid)
+        want_h0_act = SA.select_active_h0(base, findings, cfg)
+        self.assertEqual(res_h0.active.indices, want_h0_act.indices)
+        self.assertEqual(res_h0.active.axes, want_h0_act.axes)
+
+    def test_linear_estimate_gain_matches_delta_ax_and_zero_when_d_ax_zero(self):
+        dm, obs = build_linear_model(rates=False)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [-2.0]))
+        inst = (SA.Instance("lin_d", -0.2, 0.4),)
+
+        findings = SA.make_findings(base, [(obs["obs_x"], -2.0, 2.5, None), (obs["obs_y"], -2.0, -0.4, None)])
+        zero = SA.eval_zero(base, dm, cfg, inst, findings)
+        self.assertTrue(zero.valid)
+
+        act = SA.select_active(base, zero.trajectory, findings, cfg)
+        self.assertEqual(act.d_ax, 2)
+        b_act = act.b[list(act.indices)]
+        A_act = act.A[np.ix_(act.indices, act.indices)]
+        want_gain = SA.delta_ax_gain(b_act, A_act)
+        self.assertGreater(want_gain, 0.0)
+
+        lin = SA.linear_estimate(base, zero, findings, act)
+        res = SA.marginalize_node(base, dm, cfg, inst, findings, act)
+        self.assertAlmostEqual(lin.delta_act, want_gain, places=14)
+        self.assertAlmostEqual(lin.ln_pi_lin - zero.ln_pi0, want_gain, places=14)
+        self.assertAlmostEqual(lin.ln_z_lin - zero.f0, want_gain, places=14)
+        self.assertAlmostEqual(res.ln_pi_lin - res.ln_pi0, want_gain, places=14)
+
+        # Subset of 1 active axis: ln π̃_lin − ln π̃_0 equals delta_ax_gain restricted to that 1-axis submatrix.
+        act_one = SA.ActiveAxes(base.axes, (0,), ("ax_a",), act.b, act.A)
+        want_one = SA.delta_ax_gain(act.b[[0]], act.A[np.ix_([0], [0])])
+        lin_one = SA.linear_estimate(base, zero, findings, act_one)
+        self.assertAlmostEqual(lin_one.ln_pi_lin - zero.ln_pi0, want_one, places=14)
+
+        # d_ax = 0: ln π̃_lin == ln π̃_0 and Δ^act == 0.0 exactly.
+        f_weak = SA.make_findings(base, [(obs["obs_weak"], -2.0, 1.6, None)])
+        zero0 = SA.eval_zero(base, dm, cfg, inst, f_weak)
+        act0 = SA.select_active(base, zero0.trajectory, f_weak, cfg)
+        self.assertEqual(act0.d_ax, 0)
+        lin0 = SA.linear_estimate(base, zero0, f_weak, act0)
+        self.assertEqual(lin0.delta_act, 0.0)
+        self.assertEqual(lin0.ln_pi_lin, zero0.ln_pi0)
+        self.assertEqual(lin0.ln_z_lin, zero0.f0)
+
+    def test_reference_node_active_set_changes_with_findings_and_matches_active_from_obs(self):
+        # Decoupled loadings (ax_a only on d.x, ax_b only on d.y) so switching findings switches active axes cleanly.
+        m = Model()
+        m.cells.append("  - {name: d.x, name_ja: X, name_en: X, unit: u, scale: signed, category: balance}\n")
+        m.cells.append("  - {name: d.y, name_ja: Y, name_en: Y, unit: u, scale: signed, category: balance}\n")
+        m.pops.append("    - {name: d.x, mean: 0.0, sd: 0.0, loadings: {ax_a: 1.2}}\n")
+        m.pops.append("    - {name: d.y, mean: 1.0, sd: 0.0, loadings: {ax_b: 0.9}}\n")
+        m.bg(
+            "background_inputs:\n"
+            "  - {name: bg.sex_female, name_ja: 女, name_en: F, kind: binary,"
+            " prior: {link: constant, probability: 0.5}}\n",
+            "background_mechanisms/00_in.yaml",
+        )
+        m.files["observations/obs.yaml"] = (
+            "module_id: obs_sep\n"
+            "observations:\n"
+            "  - {observation_id: obs_x, name_ja: 観X, name_en: ObsX, kind: continuous, reads: d.x, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 0.5}}\n"
+            "  - {observation_id: obs_y, name_ja: 観Y, name_en: ObsY, kind: continuous, reads: d.y, unit: u,\n"
+            "     noise: {family: normal, on: linear, scale: 0.8}}\n"
+        )
+        m.files["diseases/sep_d.yaml"] = (
+            "disease_id: sep_d\n"
+            "name_ja: 分離病\n"
+            "name_en: Separated\n"
+            "propensity: {form: log_hazard_per_year, intercept: -2.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 10.0, log_sd: 0.5}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+            "on_onset:\n"
+            "  - {var: d.x, op: add, value: 1.0, scale_with_intensity: none}\n"
+        )
+        dm, obs = load_dm(m)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [-2.0]))
+        inst = (SA.Instance("sep_d", 0.0, 0.0),)   # t_onset = -10.0 < -2.0 -> d.x(-2.0) = 1.0, d.y(-2.0) = 1.0
+        idx = base.c.index()
+        ix, iy = idx["d.x"], idx["d.y"]
+
+        f_a = SA.make_findings(base, [(obs["obs_x"], -2.0, 2.5, None)])
+        f_b = SA.make_findings(base, [(obs["obs_y"], -2.0, 3.0, None)])
+        f_ab = SA.make_findings(base, [(obs["obs_x"], -2.0, 2.5, None), (obs["obs_y"], -2.0, 3.0, None)])
+
+        za = SA.eval_zero(base, dm, cfg, inst, f_a)
+        zb = SA.eval_zero(base, dm, cfg, inst, f_b)
+        zab = SA.eval_zero(base, dm, cfg, inst, f_ab)
+
+        act_a = SA.select_active(base, za.trajectory, f_a, cfg)
+        act_b = SA.select_active(base, zb.trajectory, f_b, cfg)
+        act_ab = SA.select_active(base, zab.trajectory, f_ab, cfg)
+        self.assertEqual(act_a.axes, ("ax_a",))
+        self.assertEqual(act_b.axes, ("ax_b",))
+        self.assertEqual(act_ab.axes, ("ax_a", "ax_b"))
+
+        g_a = np.zeros(2)
+        g_a[ix] = (2.5 - 1.0) / (0.5 ** 2)
+        H_a = np.zeros((2, 2))
+        H_a[ix, ix] = 1.0 / (0.5 ** 2)
+        g_b = np.zeros(2)
+        g_b[iy] = (3.0 - 1.0) / (0.8 ** 2)
+        H_b = np.zeros((2, 2))
+        H_b[iy, iy] = 1.0 / (0.8 ** 2)
+
+        for got, g_ex, H_ex in ((act_a, g_a, H_a), (act_b, g_b, H_b), (act_ab, g_a + g_b, H_a + H_b)):
+            want = SA.active_from_obs(base.at_t0.J, base.axes, g_ex, H_ex, cfg)
+            self.assertEqual(got.indices, want.indices)
+            self.assertEqual(got.axes, want.axes)
+            np.testing.assert_allclose(got.b, want.b, rtol=0, atol=1e-14)
+            np.testing.assert_allclose(got.A, want.A, rtol=0, atol=1e-14)
+
+    def test_k_ge_1_explicit_active_is_not_reselected(self):
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 1})
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        inst = (SA.Instance("lin_d", 0.0, 0.0),)
+        findings = SA.make_findings(base, [(obs["obs_x"], 1.0, -10.0, None), (obs["obs_y"], 1.0, 5.0, None)])
+
+        zero = SA.eval_zero(base, dm, cfg, inst, findings)
+        auto_act = SA.select_active(base, zero.trajectory, findings, cfg)
+        self.assertEqual(auto_act.axes, ("ax_a", "ax_b"))
+
+        # Pass ("ax_a",) explicitly (differs from auto ("ax_a", "ax_b")); Φ also keeps d.pos > 0 on the full α=1 step.
+        res_a = SA.marginalize_node(base, dm, cfg, inst, findings, ("ax_a",))
+        self.assertTrue(res_a.valid)
+        self.assertEqual(res_a.active.axes, ("ax_a",))
+        self.assertEqual(res_a.active.indices, (0,))
+        self.assertEqual(res_a.z_star.shape, (1,))
+        self.assertEqual(res_a.stats["backtracks"], 0)
+        self.assertEqual(res_a.stats["trial_failures"], {})
+        self.assertEqual(res_a.z_full()[1], 0.0)
+
+        # Pass an ActiveAxes object selecting only ("ax_b",): keeps ("ax_b",) without re-selecting ("ax_a", "ax_b").
+        forced_b_obj = SA.ActiveAxes(base.axes, (1,), ("ax_b",), auto_act.b, auto_act.A)
+        res_b = SA.marginalize_node(base, dm, cfg, inst, findings, forced_b_obj)
+        self.assertTrue(res_b.valid)
+        self.assertEqual(res_b.active.axes, ("ax_b",))
+        self.assertEqual(res_b.active.indices, (1,))
+        self.assertEqual(res_b.z_full()[0], 0.0)
+
+    def test_loo_dropping_one_finding_subtracts_exact_single_item_f0_b_and_A(self):
+        dm, obs = build_linear_model(rates=False)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg,
+                           SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [-12.0, -3.0, -1.0]))
+        inst = (SA.Instance("lin_d", 0.0, 0.0),)   # t_on = -10.0 h, xi = 0.2 -> post-onset d.x = 1.6, pre-onset d.x = 0.0
+        idx = base.c.index()
+        ix, iy = idx["d.x"], idx["d.y"]
+        J_t0 = base.at_t0.J
+
+        # Three findings: pre-onset d.x @ -12 h (pred 0.0), post-onset d.x @ -3 h (pred 1.6), d.y @ -1 h (pred 1.0).
+        readings = [
+            (obs["obs_x"], -12.0, 0.7, None),
+            (obs["obs_x"], -3.0, 2.3, None),
+            (obs["obs_y"], -1.0, 0.2, None),
+        ]
+        exact_meta = [
+            (ix, 0.0, 0.7, 0.5),
+            (ix, 1.6, 2.3, 0.5),
+            (iy, 1.0, 0.2, 0.8),
+        ]
+        item_ll = []
+        item_b = []
+        item_A = []
+        for cell_i, pred, y_read, sig in exact_meta:
+            item_ll.append(float(stats.norm.logpdf(y_read, loc=pred, scale=sig)))
+            g_m = np.zeros(base.c.n)
+            g_m[cell_i] = (y_read - pred) / (sig * sig)
+            H_m = np.zeros((base.c.n, base.c.n))
+            H_m[cell_i, cell_i] = 1.0 / (sig * sig)
+            item_b.append(J_t0.T @ g_m)
+            item_A.append(J_t0.T @ H_m @ J_t0)
+
+        dt_pres = cfg.model["presentation_window_h"]
+        ell_prop = -2.0 + 0.4 * 0.0 + math.log(dt_pres) - math.log(H)
+
+        f_all = SA.make_findings(base, readings)
+        z_all = SA.eval_zero(base, dm, cfg, inst, f_all)
+        self.assertTrue(z_all.valid)
+        act_all = SA.select_active(base, z_all.trajectory, f_all, cfg)
+        self.assertAlmostEqual(z_all.f0, ell_prop + sum(item_ll), places=14)
+        np.testing.assert_allclose(act_all.b, sum(item_b), rtol=0, atol=1e-14)
+        np.testing.assert_allclose(act_all.A, sum(item_A), rtol=0, atol=1e-14)
+
+        for drop_idx in range(len(readings)):
+            keep = [k for k in range(len(readings)) if k != drop_idx]
+            f_loo = f_all.subset(keep)
+            z_loo = SA.eval_zero(base, dm, cfg, inst, f_loo)
+            self.assertTrue(z_loo.valid)
+            act_loo = SA.select_active(base, z_loo.trajectory, f_loo, cfg)
+            self.assertAlmostEqual(z_all.f0 - z_loo.f0, item_ll[drop_idx], places=14)
+            np.testing.assert_allclose(act_all.b - act_loo.b, item_b[drop_idx], rtol=0, atol=1e-14)
+            np.testing.assert_allclose(act_all.A - act_loo.A, item_A[drop_idx], rtol=0, atol=1e-14)
+
+
+class StateTimeDelayAndObsMax(unittest.TestCase):
+    """12.1 第 1 条 line 903 & 12.2 第 2 条 line 942: t_m = t_m^obs - delay_h_m everywhere, t_obs,min = min t_m (t0 if
+    empty), and forward endpoint t_obs,max = max(t0, max t_m) (floored at t0 = 0.0 when all t_m <= 0)."""
+
+    def test_delay_h_state_times_and_t_obs_max_floors_at_t0(self):
+        delayed_obs = (
+            "  - {observation_id: obs_x_del6, name_ja: 遅観X, name_en: DelayedX, kind: continuous, reads: d.x,\n"
+            "     unit: u, delay_h: 6.0, noise: {family: normal, on: linear, scale: 0.5}}\n"
+        )
+        late_crash_d = (
+            "disease_id: late_crash_d\n"
+            "name_ja: 遅越界病\n"
+            "name_en: Late Crash\n"
+            "propensity: {form: log_hazard_per_year, intercept: -2.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 2.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+            "variables_written: [d.pos]\n"
+            "fluxes:\n"
+            "  - {target: d.pos, role: signed_rate, weight: -5.0}\n"
+        )
+        short_lin_d = (
+            "disease_id: short_lin_d\n"
+            "name_ja: 短滞病\n"
+            "name_en: Short Lag\n"
+            "propensity: {form: log_hazard_per_year, intercept: -2.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 2.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+            "on_onset:\n"
+            "  - {var: d.x, op: add, value: 1.5, scale_with_intensity: none}\n"
+        )
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=delayed_obs,
+            extra_diseases={"late_crash_d.yaml": late_crash_d, "short_lin_d.yaml": short_lin_d},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg,
+                           SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [-30.0, -4.0, 4.0]))
+
+        # 1) Observation reported at t_obs = 2.0 h with delay_h = 6.0 h reads state time t_m = -4.0 h (< t0 = 0.0):
+        #    t_init = -4.0 h, t_obs,max = max(0.0, -4.0) = 0.0 h, and at t_m = -4.0 < t_onset = -2.0 it reads
+        #    pre-onset d.x(-4.0) = 0.0 (not post-onset 1.5), with only pre_t0 segment [-4.0, 0.0] walked.
+        f_del_pre = SA.make_findings(base, [(obs["obs_x_del6"], 2.0, 0.0, None)])
+        self.assertEqual(SA.init_time(base, dm, (), f_del_pre), -4.0)
+        h0_ref = SA._h0_reference_trajectory(base, f_del_pre)
+        self.assertEqual((h0_ref.t_init, h0_ref.t_end), (-4.0, 0.0))
+        np.testing.assert_array_equal(h0_ref.times, np.array([-4.0]))
+
+        res_h0 = SA.marginalize_h0(base, dm, cfg, f_del_pre)
+        self.assertTrue(res_h0.valid)
+        self.assertEqual((res_h0.trajectory.t_init, res_h0.trajectory.t_end), (-4.0, 0.0))
+
+        inst_short = (SA.Instance("short_lin_d", 0.0, 0.0),)   # t_onset = -2.0 h in (-4.0, 0.0)
+        z_short = SA.eval_zero(base, dm, cfg, inst_short, f_del_pre)
+        self.assertTrue(z_short.valid)
+        self.assertEqual((z_short.trajectory.t_init, z_short.trajectory.t_end), (-4.0, 0.0))
+        self.assertEqual(float(z_short.trajectory.point(-4.0).y[base.c.index()["d.x"]]), 0.0)
+        segs = z_short.stats["walks"][0]["segments"]
+        self.assertEqual(len(segs), 1)
+        self.assertEqual((segs[0]["segment"], segs[0]["t0"], segs[0]["t_stop"]), ("pre_t0", -4.0, 0.0))
+
+        # 2) Walking all the way to t_obs,max = 0.0 catches a post-onset domain crossing in (-2.0, 0.0] even when
+        #    every finding is earlier than t_onset = -2.0 (stopping at -2.0 or -4.0 would miss the crossing at -1.6 h).
+        z_crash = SA.eval_zero(base, dm, cfg, (SA.Instance("late_crash_d", 0.0, 0.0),), f_del_pre)
+        self.assertFalse(z_crash.valid)
+        self.assertEqual(z_crash.status, SA.TRIAL_INVALID)
+        self.assertEqual(z_crash.stats["failure_reason"], ode_halt.STATE_OUT_OF_DOMAIN)
+
+        # 3) Observation reported at t_obs = 10.0 h with delay_h = 6.0 h has state time t_m = 4.0 h -> t_obs,max = 4.0.
+        f_del_post = SA.make_findings(base, [(obs["obs_x_del6"], 10.0, 1.5, None)])
+        self.assertEqual(SA.init_time(base, dm, (), f_del_post), 0.0)
+        z_post = SA.eval_zero(base, dm, cfg, inst_short, f_del_post)
+        self.assertTrue(z_post.valid)
+        self.assertEqual((z_post.trajectory.t_init, z_post.trajectory.t_end), (-2.0, 4.0))
+        self.assertEqual(float(z_post.trajectory.point(4.0).y[base.c.index()["d.x"]]), 1.5)
 
 
 if __name__ == "__main__":

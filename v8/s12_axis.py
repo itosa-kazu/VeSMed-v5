@@ -1,24 +1,30 @@
 """写法约定 12.2 第 2 条: active-axis selection, 0-step linear estimate, and fixed-step strictly positive-definite
 Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and dual-disease nodes).
 
-- Injection at t_init (12.2 第 2 条 lines 942-944): t_obs,min is the earliest finding state time (t0 = 0 when there
-  is no finding); t_init = min({t0 - lag_i} U {max(t_traj_start, t_obs,min), t0}).  P_pre(t_init; z) = μ_pre(t_init) +
-  J_ax(t_init) z, initial sensitivity = J_ax,act(t_init); propensity at t_onset,i reads μ_pre(t_onset,i) +
-  J_ax(t_onset,i) z; findings earlier than t_traj_start and earlier than any onset hold P_pre(t_traj_start; z) (6.2).
-- Base integrand and active axes (12.2 第 2 条 lines 945-947): ln π̃_0(n) = F_n(0) + Σ_i [ln N(ũ_i; 0, 1) +
-  ln p_std_int,d_i(ξ̃_i)].  On the chosen reference trajectory (P_H0 for H0; caller-selected node otherwise), b =
-  J_ax(t0)ᵀ g_obs and A = J_ax(t0)ᵀ H_obs J_ax(t0) over the given findings set select axes with A_jj >=
-  active_axis_min_info or |b_j| >= active_axis_min_grad.  Passing ``active`` explicitly reuses that set without
-  re-selecting; LOO (12.4 第 5 条) passes M_all \\ {m}.
-- Fixed-step GN (12.2 第 2 条 lines 948-959): d_ax = 0 gives ln Z^NL = F(0).  For d_ax >= 1, up to ``ax_gn_steps``
+- State-reading times & forward horizon (9, 12.1 第 1 条 line 903, 12.2 第 2 条 line 942): every finding uses
+  t_m = t_m^obs - delay_h_m; t_obs,min = min_m t_m (t0 = 0.0 when empty); t_obs,max = max(t0, max_m t_m).
+  t_init = min({t0 - lag_i} U {max(t_traj_start, t_obs,min), t0}), and each forward walk runs to t_obs,max.
+- Domain-preserving C¹ injection Φ and chain factor D_Φ (12.2 第 2 条 lines 942-948): P_pre(t; z) = Φ(μ_pre(t),
+  J_ax(t) z) and D_Φ(t; z) = diag(d_Φ,1, ..., d_Φ,N_x) with non-positive exponents (exact μ_pre and J_ax at z = 0).
+  Used at all three injection sites: t_init state & sensitivity S0 = D_Φ(t_init; z) J_ax,act(t_init); held findings
+  earlier than t_traj_start (6.2); and propensity at t_onset,i with gradient (D_Φ(t_onset,i; z) J_ax,act(t_onset,i))ᵀ
+  ∇ ln λ (line 957).  INIT_OUT_OF_DOMAIN remains only as a fallback check if μ itself is non-finite / out of 1.2.
+- Base integrand and active axes (12.2 第 2 条 lines 949-951): ln π̃_0(n) = F_n(0) + Σ_i [ln N(ũ_i; 0, 1) +
+  ln p_std_int,d_i(ξ̃_i)].  On the chosen reference trajectory (P_H0 for H0; caller-selected reference node for k >= 1),
+  b = J_ax(t0)ᵀ g_obs and A = J_ax(t0)ᵀ H_obs J_ax(t0) select axes with A_jj >= active_axis_min_info or
+  |b_j| >= active_axis_min_grad.  For k >= 1, ``marginalize_node`` requires explicit ``active`` (passing None raises
+  ``AxisStop(ACTIVE_AXES_REQUIRED)``); H0 allows ``active=None`` and selects on P_H0 (LOO 12.4 第 5 条 lines 1042-1046).
+- Fixed-step GN (12.2 第 2 条 lines 952-963): d_ax = 0 gives ln Z^NL = F(0).  For d_ax >= 1, up to ``ax_gn_steps``
   rounds from z = 0: 1 forward walk carrying d_ax sensitivity columns, H_ax = I + Σ Sᵀ H_obs^GN S >= I (omitting
-  propensity's second derivative), pure-state halving α = 1, 1/2, ... up to ``ax_gn_backtrack_max`` trials for the
-  first physically valid point with F(z + α Δz) > F(z), early stop if none improves, 1 extra sensitivity walk at z*
-  when all ``ax_gn_steps`` updates ran, then closed-form quadratic completion.
-- ODE tolerances & step budget (2.4, 12.2 第 5 条 scenario D): ``ode_rtol_acute``, ``s12_tol.atol`` on the 20-year
-  deterministic start, ``own_jacobian=True``, and one ``ode_max_steps_acute`` budget accumulated across pre-t0 and
-  post-t0 ``integrate_sens.run`` segments of one forward walk.  Failure at z = 0 marks the node ``trial_invalid``;
-  failure on a backtracking trial counts as non-improving and triggers halving without aborting the case.
+  propensity's second derivative), pure-state halving α = 1, 1/2, ... up to ``ax_gn_backtrack_max`` trials (line 960)
+  for the first physically valid point with F(z + α Δz) > F(z), early stop if none improves, 1 extra sensitivity walk
+  at z* when all ``ax_gn_steps`` updates ran, then closed-form quadratic completion (line 962; H0 evidence line 963).
+- Scenarios A-E & clock-shift rounding rule (2.4, 12.2 第 5 条 lines 986-990): scenarios A-D (lines 986-988) use
+  ``ode_rtol_acute``, ``s12_tol.atol`` on the 20-year deterministic start, ``own_jacobian=True``, and one combined
+  ``ode_max_steps_acute`` budget across pre-t0 and post-t0 segments (z = 0 failure -> ``trial_invalid``; trial failure
+  -> halving backtrack; downstream rollout scenario E at line 990).  Age-to-case clock shifts in ``_pre_t0_schedule``
+  clamp endpoint overshoots <= 16 ε_mach max(|t0_age|, |t_ev_age|, 1.0) to that endpoint and apply there, and raise
+  ``AxisStop(CLOCK_SHIFT_OUT_OF_INTERVAL)`` on larger overshoots (line 989).
 """
 from __future__ import annotations
 
@@ -55,6 +61,21 @@ PROPENSITY_OUT_OF_DOMAIN = "PROPENSITY_OUT_OF_DOMAIN"
 PROPENSITY_NONFINITE = "PROPENSITY_NONFINITE"
 OBSERVATION_INVALID = "OBSERVATION_INVALID"
 SLOPES_NONFINITE = "SLOPES_NONFINITE"
+
+CLOCK_SHIFT_OUT_OF_INTERVAL = "CLOCK_SHIFT_OUT_OF_INTERVAL"
+ACTIVE_AXES_REQUIRED = "ACTIVE_AXES_REQUIRED"
+
+_CLOCK_SHIFT_EPS_MULT = 16.0
+_EPS_MACH = float(np.finfo(float).eps)
+
+
+class AxisStop(Exception):
+    """Named case-level stop in 12.2 axis evaluation (never swallowed as trial_invalid)."""
+
+    def __init__(self, name: str, detail: str):
+        self.name = str(name)
+        self.detail = str(detail)
+        super().__init__(f"{self.name}: {self.detail}")
 
 
 # ----------------------------------------------------------- json helpers ---
@@ -189,7 +210,7 @@ class NodeTrajectory:
 
 @dataclass
 class ZeroResult:
-    """z_ax = 0 pure-state node evaluation for F_n(0) and ln π̃_0(n) (12.2 第 2 条 line 946)."""
+    """z_ax = 0 pure-state node evaluation for F_n(0) and ln π̃_0(n) (12.2 第 2 条 lines 949-950)."""
     valid: bool
     status: str
     t_init: float
@@ -214,7 +235,7 @@ class ZeroResult:
 
 @dataclass(frozen=True)
 class LinearEstimate:
-    """0-step linear estimate Δ_ax^act, ln Z_ax^lin and ln π̃_lin (12.2 第 2 条 line 947)."""
+    """0-step linear estimate Δ_ax^act, ln Z_ax^lin and ln π̃_lin (12.2 第 2 条 line 951)."""
     delta_act: float
     ln_z_lin: float
     ln_pi_lin: float
@@ -229,7 +250,7 @@ class LinearEstimate:
 
 @dataclass
 class NodeResult:
-    """Fixed-step GN active-axis marginalization output for one hypothesis node (12.2 第 2 条 lines 941-959)."""
+    """Fixed-step GN active-axis marginalization output for one hypothesis node (12.2 第 2 条 lines 941-963)."""
     valid: bool
     status: str
     t_init: float
@@ -260,7 +281,7 @@ class NodeResult:
         return out
 
     def cov_cholesky(self) -> np.ndarray:
-        """Lower-triangular L with L Lᵀ = H_ax(z*)⁻¹ (12.4 第 5 条 posterior sampling)."""
+        """Lower-triangular L with L Lᵀ = H_ax(z*)⁻¹ (12.4 第 5 条 line 1039 posterior sampling)."""
         d = self.H_ax.shape[0]
         if d == 0:
             return np.zeros((0, 0), dtype=float)
@@ -313,7 +334,13 @@ def make_findings(base: s12_base.PreBase, readings: Sequence[tuple[Any, float, A
 
 
 def _obs_state_times(findings: laplace_glue.Findings) -> list[float]:
+    """Sorted unique state-reading times t_m = t_m^obs - delay_h_m across ``findings`` (9, 12.1 第 1 条 line 903)."""
     return sorted({float(ts) for _, ts, _ in findings.items})
+
+
+def _obs_max_time(obs_ts: Sequence[float]) -> float:
+    """12.1 第 1 条 line 903: t_obs,max = max(t0, max_m t_m) on the case clock (t0 = 0.0 when empty)."""
+    return float(max(0.0, max(obs_ts))) if obs_ts else 0.0
 
 
 def init_time(base: s12_base.PreBase, dm: D.DiseaseModel, instances: Sequence[Instance],
@@ -353,7 +380,7 @@ def std_prior_logpdf(dm: D.DiseaseModel, instances: Sequence[Instance]) -> float
 
 
 def log_pi0(f0: float, dm: D.DiseaseModel, instances: Sequence[Instance]) -> float:
-    """12.2 第 2 条 line 946: ln π̃_0(n) = F_n(0) + Σ_i [ln N(ũ_i; 0, 1) + ln p_std_int,d_i(ξ̃_i)]."""
+    """12.2 第 2 条 lines 949-950: ln π̃_0(n) = F_n(0) + Σ_i [ln N(ũ_i; 0, 1) + ln p_std_int,d_i(ξ̃_i)]."""
     prior = std_prior_logpdf(dm, instances)
     if not math.isfinite(float(f0)):
         return -math.inf
@@ -377,7 +404,7 @@ def _quadratic_closure(g: np.ndarray, H: np.ndarray) -> tuple[np.ndarray, float]
 
 
 def delta_ax_gain(b_act: np.ndarray, A_act: np.ndarray) -> float:
-    """12.2 第 2 条 line 947: Δ_ax^act = ½ bᵀ(I + A)⁻¹b − ½ ln det(I + A); 0.0 when d_ax = 0."""
+    """12.2 第 2 条 line 951: Δ_ax^act = ½ bᵀ(I + A)⁻¹b − ½ ln det(I + A); 0.0 when d_ax = 0."""
     b = np.asarray(b_act, dtype=float)
     d = len(b)
     if d == 0:
@@ -389,7 +416,7 @@ def delta_ax_gain(b_act: np.ndarray, A_act: np.ndarray) -> float:
 
 def active_from_obs(J_t0: np.ndarray, all_axes: Sequence[str], g_obs: np.ndarray, H_obs: np.ndarray,
                     config: model_config.Config) -> ActiveAxes:
-    """12.2 第 2 条 line 947: b = Jᵀ g_obs, A = Jᵀ H_obs J; active where A_jj >= min_info or |b_j| >= min_grad."""
+    """12.2 第 2 条 line 951: b = Jᵀ g_obs, A = Jᵀ H_obs J; active where A_jj >= min_info or |b_j| >= min_grad."""
     min_info, min_grad = _read_threshold_cfg(config)
     axes_tuple = tuple(all_axes)
     n_ax = len(axes_tuple)
@@ -454,11 +481,11 @@ def select_active(base: s12_base.PreBase, trajectory: NodeTrajectory, findings: 
 
 
 def _h0_reference_trajectory(base: s12_base.PreBase, findings: laplace_glue.Findings) -> NodeTrajectory:
-    """P_H0(t_m) from ``PreBase.p_h0`` across ``findings``'s state times (12.2 第 2 条 line 947, 12.4 第 5 条)."""
+    """P_H0(t_m) from ``PreBase.p_h0`` across ``findings``'s state times (line 903, line 951, 12.4 line 1043)."""
     obs_ts = _obs_state_times(findings)
     t_obs_min = obs_ts[0] if obs_ts else 0.0
     t_init = float(min(max(base.t_traj_start, t_obs_min), 0.0))
-    t_end = float(max([t_init] + obs_ts))
+    t_end = _obs_max_time(obs_ts)
     if not obs_ts:
         return NodeTrajectory(t_init, t_end, np.zeros(0, dtype=float),
                               np.zeros((0, base.c.n), dtype=float), np.zeros((0, base.c.n), dtype=bool))
@@ -470,7 +497,7 @@ def _h0_reference_trajectory(base: s12_base.PreBase, findings: laplace_glue.Find
 
 def select_active_h0(base: s12_base.PreBase, findings: laplace_glue.Findings,
                      config: model_config.Config) -> ActiveAxes | None:
-    """Select active axes for H0 on P_H0 over ``findings`` (12.2 第 2 条 line 947, 12.4 第 5 条 line 1038)."""
+    """Select active axes for H0 on P_H0 over ``findings`` (12.2 第 2 条 line 951, 12.4 第 5 条 line 1043)."""
     _read_threshold_cfg(config)
     traj = _h0_reference_trajectory(base, findings)
     return select_active(base, traj, findings, config)
@@ -605,7 +632,7 @@ def _build_context(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_con
     t_obs_min = obs_ts[0] if obs_ts else 0.0
     t_init = float(min(onset_times + [max(base.t_traj_start, t_obs_min), 0.0]))
     pt_init = base.mu_pre(t_init)
-    t_stop = float(max([t_init] + list(obs_ts) + onset_times))
+    t_stop = _obs_max_time(obs_ts)
     slot_of = {float(t): k for k, t in enumerate(findings.times)}
 
     return _NodeContext(
@@ -646,6 +673,107 @@ class _EvalOut:
     walk_record: dict[str, Any]
 
 
+def _phi_inject(c: Any, mu: np.ndarray, present: np.ndarray, delta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """12.2 第 2 条 lines 942-948: domain-preserving C¹ injection P = Φ(μ, δ) and diagonal factor d_Φ = ∂P/∂δ."""
+    n = c.n
+    P = np.zeros(n, dtype=float)
+    d_phi = np.zeros(n, dtype=float)
+    scale = c.scale
+    domain = c.domain
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        for i in range(n):
+            if not present[i]:
+                continue
+            m_i = float(mu[i])
+            del_i = float(delta[i])
+            if not math.isfinite(m_i):
+                P[i] = m_i
+                d_phi[i] = math.nan
+                continue
+            if not math.isfinite(del_i):
+                P[i] = del_i
+                d_phi[i] = math.nan
+                continue
+            if scale[i] != 0 or domain[i] == 0:
+                P[i] = m_i + del_i
+                d_phi[i] = 1.0
+            elif domain[i] == 1:
+                if m_i < 0.0:
+                    P[i] = m_i
+                    d_phi[i] = math.nan
+                elif del_i >= 0.0:
+                    P[i] = m_i + del_i
+                    d_phi[i] = 1.0
+                elif m_i > 0.0:
+                    e = float(np.exp(del_i / m_i))
+                    P[i] = m_i * e
+                    d_phi[i] = e
+                else:
+                    P[i] = 0.0
+                    d_phi[i] = 0.0
+            elif domain[i] == 2:
+                if m_i < 0.0 or m_i > 1.0:
+                    P[i] = m_i
+                    d_phi[i] = math.nan
+                elif del_i == 0.0:
+                    P[i] = m_i
+                    d_phi[i] = 1.0
+                elif del_i < 0.0:
+                    if m_i > 0.0:
+                        e = float(np.exp(del_i / m_i))
+                        P[i] = m_i * e
+                        d_phi[i] = e
+                    else:
+                        P[i] = 0.0
+                        d_phi[i] = 0.0
+                else:
+                    if m_i < 1.0:
+                        rem = 1.0 - m_i
+                        e = float(np.exp(-del_i / rem))
+                        P[i] = 1.0 - rem * e
+                        d_phi[i] = e
+                    else:
+                        P[i] = 1.0
+                        d_phi[i] = 0.0
+            else:
+                raise ValueError(f"未知 domain 编码 {int(domain[i])}")
+    return P, d_phi
+
+
+def _shift_event_time(t_ev_age: float, t0_age: float, t_lo: float, t_hi: float, event_desc: str) -> float:
+    """12.2 第 5 条 line 989: shift age-clock event time to case clock [t_lo, t_hi]; clamp rounding within
+    16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0), raise ``AxisStop(CLOCK_SHIFT_OUT_OF_INTERVAL)`` beyond."""
+    ev_f = float(t_ev_age)
+    t0_f = float(t0_age)
+    t_case = float(ev_f - t0_f)
+    tol = _CLOCK_SHIFT_EPS_MULT * _EPS_MACH * max(abs(t0_f), abs(ev_f), 1.0)
+    if not (math.isfinite(t_case) and math.isfinite(tol)):
+        raise AxisStop(
+            CLOCK_SHIFT_OUT_OF_INTERVAL,
+            f"事件 {event_desc}（年龄钟 {ev_f!r} h，t0 = {t0_f!r} h）换算值 {t_case!r} h 非有限"
+            f"（区间端点 [{t_lo!r}, {t_hi!r}] h，超出量 inf，容许量 {tol!r} h）",
+        )
+    if t_case < t_lo:
+        overshoot = float(t_lo - t_case)
+        if overshoot <= tol:
+            return float(t_lo)
+        raise AxisStop(
+            CLOCK_SHIFT_OUT_OF_INTERVAL,
+            f"事件 {event_desc}（年龄钟 {ev_f!r} h）换算值 {t_case!r} h 越过前推区间左端点 {t_lo!r} h："
+            f"超出量 {overshoot:.16g} h > 容许量 {tol:.16g} h（约定 12.2 第 5 条）",
+        )
+    if t_case > t_hi:
+        overshoot = float(t_case - t_hi)
+        if overshoot <= tol:
+            return float(t_hi)
+        raise AxisStop(
+            CLOCK_SHIFT_OUT_OF_INTERVAL,
+            f"事件 {event_desc}（年龄钟 {ev_f!r} h）换算值 {t_case!r} h 越过前推区间右端点 {t_hi!r} h："
+            f"超出量 {overshoot:.16g} h > 容许量 {tol:.16g} h（约定 12.2 第 5 条）",
+        )
+    return t_case
+
+
 def _pre_t0_schedule(ctx: _NodeContext, t_pre_end: float
                      ) -> tuple[dict[str, Any], tuple[Change, ...], tuple[integrate_sens.Onset, ...]]:
     """Inputs, changes and background + disease onsets on the case clock for [t_init, t_pre_end] (t_pre_end <= 0)."""
@@ -672,9 +800,8 @@ def _pre_t0_schedule(ctx: _NodeContext, t_pre_end: float
     tw_b = t_end + t_pre_end
     if tw_b > tw_a:
         for ch in sch.changes(c_all, tw_a, tw_b):
-            tc = float(ch.t - t_end)
-            if not (t_init < tc < t_pre_end):
-                raise ValueError(f"输入跳变时刻换算越出前推区间 ({t_init!r}, {t_pre_end!r})：tc = {tc!r}")
+            names = ", ".join(sorted(ch.inputs) or sorted(ch.seeds)) or "(空)"
+            tc = _shift_event_time(ch.t, t_end, t_init, t_pre_end, f"输入跳变 {names}")
             ch_list.append(Change(tc, inputs=ch.inputs, seeds=ch.seeds))
 
     # Jumps at sch.t_start were applied to base.start; jumps at <= t_end + t_init were applied to mu_pre(t_init).
@@ -682,9 +809,7 @@ def _pre_t0_schedule(ctx: _NodeContext, t_pre_end: float
     bg_jumps = []
     for idx_j, j in enumerate(sch.jumps):
         if j.t > tw_cut and j.t <= tw_b:
-            tj = float(j.t - t_end)
-            if not (t_init < tj <= t_pre_end):
-                raise ValueError(f"背景事件时刻换算越出前推区间 ({t_init!r}, {t_pre_end!r}]：tj = {tj!r}")
+            tj = _shift_event_time(j.t, t_end, t_init, t_pre_end, f"背景事件 {j.trigger}")
             bg_jumps.append(integrate_sens.Onset(
                 t=tj, xi=j.xi, actions=tuple(j.actions), trigger=j.trigger, name=f"{idx_j:06d}"
             ))
@@ -707,7 +832,7 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
     if not np.all(np.isfinite(z_vec)):
         return fail(INIT_OUT_OF_DOMAIN, ["主轴向量 z 含非有限数"], 0, 0, [])
 
-    # 1. Propensity terms at each t_onset,i on P_pre(t_onset,i; z) = μ_pre(t_onset,i) + J_ax(t_onset,i) z
+    # 1. Propensity terms at each t_onset,i on P_pre(t_onset,i; z) = Φ(μ_pre(t_onset,i), J_ax(t_onset,i) z)
     log_prop = 0.0
     g_prop = np.zeros(d_ax, dtype=float)
     log_pres_scale = math.log(ctx.cfg.dt_pres) - math.log(HOURS_PER_YEAR)
@@ -717,8 +842,8 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
         pt_on = ctx.onset_points[i]
         t_on = ctx.onset_times[i]
         J_on = pt_on.J[:, cols_list] if d_ax > 0 else np.zeros((c.n, 0), dtype=float)
-        y_on = np.where(pt_on.present, pt_on.y, 0.0) + (J_on @ z_vec if d_ax > 0 else 0.0)
-        y_on[~pt_on.present] = 0.0
+        delta_on = J_on @ z_vec if d_ax > 0 else np.zeros(c.n, dtype=float)
+        y_on, d_on = _phi_inject(c, pt_on.y, pt_on.present, delta_on)
         dom = background.outside(c, y_on, pt_on.present, f"t_onset = {t_on:.10g} h 的 P_pre")
         if dom:
             return fail(PROPENSITY_OUT_OF_DOMAIN, [p.text() for p in dom], 0, 0, [])
@@ -733,23 +858,29 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
                 return fail(PROPENSITY_NONFINITE, [f"{inst.disease_id} @ {t_on:.10g} h: propensity 梯度非有限"],
                             0, 0, [])
             if d_ax > 0:
-                g_prop = g_prop + J_on.T @ gy
+                SJ_on = d_on[:, None] * J_on
+                if not np.all(np.isfinite(SJ_on)):
+                    return fail(PROPENSITY_NONFINITE,
+                                [f"{inst.disease_id} @ {t_on:.10g} h: 主轴 propensity 链式导数非有限"], 0, 0, [])
+                g_prop = g_prop + SJ_on.T @ gy
                 if not np.all(np.isfinite(g_prop)):
                     return fail(PROPENSITY_NONFINITE, [f"{inst.disease_id} @ {t_on:.10g} h: 主轴 propensity 梯度非有限"],
                                 0, 0, [])
 
-    # 2. Initial state at t_init: P_pre(t_init; z) = μ_pre(t_init) + J_ax(t_init) z
+    # 2. Initial state & sensitivity at t_init: P_pre = Φ(μ_pre(t_init), J_ax(t_init) z), S0 = D_Φ · J_ax,act(t_init)
     pt_init = ctx.pt_init
     present0 = pt_init.present.copy()
     J_init = pt_init.J[:, cols_list] if d_ax > 0 else np.zeros((c.n, 0), dtype=float)
-    y0 = np.where(present0, pt_init.y, 0.0) + (J_init @ z_vec if d_ax > 0 else 0.0)
-    y0[~present0] = 0.0
+    delta_init = J_init @ z_vec if d_ax > 0 else np.zeros(c.n, dtype=float)
+    y0, d_init = _phi_inject(c, pt_init.y, present0, delta_init)
     dom_init = background.outside(c, y0, present0, f"t_init = {ctx.t_init:.10g} h 的 P_pre")
     if dom_init:
         return fail(INIT_OUT_OF_DOMAIN, [p.text() for p in dom_init], 0, 0, [])
 
     run_sens = bool(want_sens and d_ax > 0)
-    S0 = J_init.copy() if run_sens else None
+    S0 = (d_init[:, None] * J_init) if run_sens else None
+    if S0 is not None and not np.all(np.isfinite(S0)):
+        return fail(SLOPES_NONFINITE, ["t_init 处主轴起点灵敏度非有限"], 0, 0, [])
 
     # 3. Forward ODE walk from t_init to t_stop with one combined ode_max_steps_acute budget
     has_onset_at_init = any(on.t == ctx.t_init for on in ctx.disease_onsets)
@@ -759,7 +890,7 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
         state_map[ts] = (
             np.where(present0, y0, np.nan),
             present0.copy(),
-            J_init.copy() if run_sens else None,
+            S0.copy() if S0 is not None else None,
         )
     rem_ts = [ts for ts in ctx.obs_times if ts not in pre_init_set]
 
@@ -952,7 +1083,7 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
 
 def eval_zero(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.Config,
               instances: Sequence[Instance], findings: laplace_glue.Findings) -> ZeroResult:
-    """Evaluate F_n(0) and ln π̃_0(n) via 1 pure-state walk at z_ax = 0 (12.2 第 2 条 line 946, scenario D)."""
+    """Evaluate F_n(0) and ln π̃_0(n) via 1 pure-state walk at z_ax = 0 (12.2 第 2 条 lines 949-950, scenario D line 988)."""
     ctx = _build_context(base, dm, config, instances, findings)
     ev = _eval_point(ctx, (), np.zeros(0, dtype=float), False)
     walks = [ev.walk_record]
@@ -996,8 +1127,17 @@ def eval_at_z(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.C
 def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.Config,
                      instances: Sequence[Instance], findings: laplace_glue.Findings,
                      active: ActiveAxes | Sequence[int] | Sequence[str] | None) -> NodeResult:
-    """12.2 第 2 条 lines 941-959: active-axis marginalization ln Z_ax for one node (H0 when instances is empty)."""
-    ctx = _build_context(base, dm, config, instances, findings)
+    """12.2 第 2 条 lines 941-963: active-axis marginalization ln Z_ax for one node (H0 when instances is empty)."""
+    inst_tuple = tuple(instances)
+    if active is None and inst_tuple:
+        _read_config(config)
+        dids = ", ".join(inst.disease_id for inst in inst_tuple)
+        raise AxisStop(
+            ACTIVE_AXES_REQUIRED,
+            f"含病节点（k = {len(inst_tuple)}: {dids}）调用 marginalize_node 必须显式传入共用活跃主轴集合 active"
+            "（约定 12.2 第 2 条 949-951 行：活跃主轴子集对本假设只定一次并全程共用，不在单节点内自选）",
+        )
+    ctx = _build_context(base, dm, config, inst_tuple, findings)
 
     walks: list[dict[str, Any]] = []
     trial_failures: dict[str, int] = {}
@@ -1066,26 +1206,14 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             stats=st,
         )
 
-    pre_zero_ev: _EvalOut | None = None
     if active is None:
-        if not ctx.instances:
-            # 12.2 第 2 条 line 947 & 12.4 第 5 条 line 1038: H0 selects active axes on P_H0
-            h0_traj = _h0_reference_trajectory(base, findings)
-            ok_h0, _, g_h0, R_h0, rsn_h0, det_h0 = _read_obs_on_trajectory(base.c, h0_traj, findings)
-            if not ok_h0:
-                trial_failures[rsn_h0] = trial_failures.get(rsn_h0, 0) + 1
-                return invalid_result(None, rsn_h0, det_h0)
-            act_obj = active_from_obs(base.at_t0.J, base.axes, g_h0, R_h0.T @ R_h0, config)
-        else:
-            pre_zero_ev = _eval_point(ctx, (), np.zeros(0, dtype=float), False)
-            record_walk(pre_zero_ev, False)
-            if not pre_zero_ev.ok or pre_zero_ev.trajectory is None:
-                return invalid_result(None, pre_zero_ev.reason, pre_zero_ev.details)
-            ok_0, _, g_0, R_0, rsn_0, det_0 = _read_obs_on_trajectory(base.c, pre_zero_ev.trajectory, findings)
-            if not ok_0:
-                trial_failures[rsn_0] = trial_failures.get(rsn_0, 0) + 1
-                return invalid_result(None, rsn_0, det_0)
-            act_obj = active_from_obs(base.at_t0.J, base.axes, g_0, R_0.T @ R_0, config)
+        # H0 (k = 0): 12.2 第 2 条 line 951 & 12.4 第 5 条 line 1043 select active axes on P_H0
+        h0_traj = _h0_reference_trajectory(base, findings)
+        ok_h0, _, g_h0, R_h0, rsn_h0, det_h0 = _read_obs_on_trajectory(base.c, h0_traj, findings)
+        if not ok_h0:
+            trial_failures[rsn_h0] = trial_failures.get(rsn_h0, 0) + 1
+            return invalid_result(None, rsn_h0, det_h0)
+        act_obj = active_from_obs(base.at_t0.J, base.axes, g_h0, R_h0.T @ R_h0, config)
         cols = act_obj.indices
     else:
         cols = _normalize_active(base, active)
@@ -1093,11 +1221,10 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
 
     d_ax = len(cols)
 
-    # d_ax = 0: ln Z_ax^lin = ln Z_ax^NL = F(0) (12.2 第 2 条 lines 947, 951)
+    # d_ax = 0: ln Z_ax^lin = ln Z_ax^NL = F(0) (12.2 第 2 条 lines 951, 955)
     if d_ax == 0:
-        ev0 = pre_zero_ev if pre_zero_ev is not None else _eval_point(ctx, (), np.zeros(0, dtype=float), False)
-        if pre_zero_ev is None:
-            record_walk(ev0, False)
+        ev0 = _eval_point(ctx, (), np.zeros(0, dtype=float), False)
+        record_walk(ev0, False)
         if not ev0.ok or ev0.trajectory is None:
             return invalid_result(act_obj, ev0.reason, ev0.details)
         if act_obj is None:
@@ -1157,7 +1284,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             stats=st0,
         )
 
-    # d_ax >= 1: fixed-step strictly positive-definite Gauss-Newton from z^(0) = 0 (12.2 第 2 条 lines 952-958)
+    # d_ax >= 1: fixed-step strictly positive-definite Gauss-Newton from z^(0) = 0 (12.2 第 2 条 lines 952-962)
     z_cur = np.zeros(d_ax, dtype=float)
     ev_cur = _eval_point(ctx, cols, z_cur, True)
     record_walk(ev_cur, True)
@@ -1239,7 +1366,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             ev_sens = _eval_point(ctx, cols, z_try, True)
             record_walk(ev_sens, True)
             if not ev_sens.ok:
-                # 12.2 第 5 条 scenario D: sensitivity failure on trial point triggers halving backtrack
+                # 12.2 第 5 条 scenario D line 988: sensitivity failure on trial point triggers halving backtrack
                 backtracks += 1
                 round_trials.append({
                     "alpha": alpha,
@@ -1333,5 +1460,5 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
 
 def marginalize_h0(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.Config,
                    findings: laplace_glue.Findings) -> NodeResult:
-    """12.2 第 2 条 line 959: H0 = ∅ exact evidence E(H0) = ln Z_ax^NL(H0) and z* representative trajectory."""
+    """12.2 第 2 条 line 963: H0 = ∅ exact evidence E(H0) = ln Z_ax^NL(H0) and z* representative trajectory."""
     return marginalize_node(base, dm, config, (), findings, None)
