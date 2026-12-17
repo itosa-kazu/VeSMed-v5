@@ -265,7 +265,7 @@ C_T6P, OB_T6P = setup_t6p()
 
 
 class PositiveObservedCurvatureRows(unittest.TestCase):
-    """写法约定 t6p 12.1 line 924 & 12.2 lines 951, 958-963: dual curvature modes on information_row and Findings.read."""
+    """写法约定 t6q 12.1 line 924 & 12.2 lines 951, 957-962: dual curvature modes on information_row and Findings.read."""
 
     def _state_pred(self, obs_id: str, a_x: float = 1.8, a_y: float = 0.8, a_b: float | None = None):
         y, present, found = absent.initial_state(C_T6P, {"a.x": a_x, "a.y": a_y})
@@ -531,13 +531,68 @@ class PositiveObservedCurvatureRows(unittest.TestCase):
             want_ig = (nu + 1.0) / (nu + res_b * res_b) ** 2 * (nu - res_b * res_b) / (s * s)
             self.assertAlmostEqual(row_b[ib], math.sqrt(want_ig), places=12)
 
-        # 3) Temporary reading check: on: log with y <= 0 (including rounded resolution > 0) returns NaN row (not 0):
-        _, _, o_res, pred_res, slope_res = self._state_pred("t_log_r", a_x=1.5)
+        # 3) t6q 12.2 第 2 条 960 行改了原 t6p 临时读法：on: log 带 resolution 的有效读数 y <= 0 取精确极限 I_m = 0（全零行，不再返回 NaN）；
+        #    预测值 mu <= 0 或 on: log 不带 resolution 而 y <= 0 的情形照旧返回 NaN 行：
+        y_st_r, pr_st_r, o_res, pred_res, slope_res = self._state_pred("t_log_r", a_x=1.5)
+        want_ef_res = math.sqrt(G.fisher(o_res, pred_res, lk.Reading("value", 0.0))) * slope_res
         for nonpos_y in (0.0, -0.5):
-            row_bad = G.information_row(
-                o_res, pred_res, lk.Reading("value", nonpos_y), slope_res, G.CURVATURE_POSITIVE_OBSERVED
+            rd_np = lk.Reading("value", nonpos_y)
+            self.assertEqual(G.student_t_observed_info_raw(o_res, pred_res, rd_np), 0.0)
+            self.assertTrue(G.student_t_positive_observed_is_zero(o_res, pred_res, rd_np))
+            row_zero = G.information_row(o_res, pred_res, rd_np, slope_res, G.CURVATURE_POSITIVE_OBSERVED)
+            self.assertFalse(np.any(np.isnan(row_zero)))
+            self.assertTrue(np.array_equal(row_zero, np.zeros_like(slope_res)))
+            # Expected-Fisher mode stays untouched:
+            row_ef = G.information_row(o_res, pred_res, rd_np, slope_res, G.CURVATURE_EXPECTED_FISHER)
+            self.assertTrue(np.array_equal(row_ef, want_ef_res))
+
+        # mu <= 0 on t_log_r still returns NaN (never masked to 0 even when y <= 0):
+        for bad_mu in (0.0, -0.4):
+            pred_bad_mu = lk.Prediction("continuous", bad_mu, slope_res)
+            for y_chk in (1.5, 0.0, -0.5):
+                rd_chk = lk.Reading("value", y_chk)
+                self.assertTrue(math.isnan(G.student_t_observed_info_raw(o_res, pred_bad_mu, rd_chk)))
+                self.assertFalse(G.student_t_positive_observed_is_zero(o_res, pred_bad_mu, rd_chk))
+                row_bad_mu = G.information_row(
+                    o_res, pred_bad_mu, rd_chk, slope_res, G.CURVATURE_POSITIVE_OBSERVED
+                )
+                self.assertTrue(np.all(np.isnan(row_bad_mu)))
+
+        # on: log WITHOUT resolution and y <= 0 still returns NaN:
+        _, _, _, pred_plain, slope_plain = self._state_pred("t_log", a_x=1.5)
+        for nonpos_y in (0.0, -0.5):
+            rd_np = lk.Reading("value", nonpos_y)
+            self.assertTrue(math.isnan(G.student_t_observed_info_raw(o_log, pred_plain, rd_np)))
+            self.assertFalse(G.student_t_positive_observed_is_zero(o_log, pred_plain, rd_np))
+            row_plain_bad = G.information_row(
+                o_log, pred_plain, rd_np, slope_plain, G.CURVATURE_POSITIVE_OBSERVED
             )
-            self.assertTrue(np.all(np.isnan(row_bad)))
+            self.assertTrue(np.all(np.isnan(row_plain_bad)))
+
+        # Findings.read positive_observed counters on log+resolution y <= 0 + outlier + inlier:
+        f_cnt = G.Findings(
+            C_T6P,
+            [
+                (o_res, 0.0, 0.0, None),    # log + resolution, y <= 0 -> zero row, nonpos_log=1, zero_curv=1
+                (o_res, 0.0, -0.02, None),  # log + resolution, y <= 0 (within [-0.05, 0.05) bin) -> nonpos_log=2, zero_curv=2
+                (o_res, 0.0, 1.5, None),    # inlier r = 0 -> I_m > 0
+                (OB_T6P["t_lin"], 0.0, 20.0, None),  # linear student_t outlier -> I_m = 0, zero_curv=3
+            ],
+        )
+        _, total_po, _, rows_po = f_cnt.read(
+            np.array([y_st_r]), np.array([pr_st_r]), G.CURVATURE_POSITIVE_OBSERVED, slopes=True
+        )
+        self.assertTrue(math.isfinite(total_po))
+        self.assertTrue(np.array_equal(rows_po[0][0], np.zeros_like(slope_res)))
+        self.assertTrue(np.array_equal(rows_po[0][1], np.zeros_like(slope_res)))
+        self.assertTrue(np.any(rows_po[0][2] != 0.0))
+        self.assertTrue(np.array_equal(rows_po[0][3], np.zeros_like(slope_res)))
+        self.assertEqual(f_cnt.last_pos_obs_nonpositive_log_reading_count, 2)
+        self.assertEqual(f_cnt.last_pos_obs_zero_curv_count, 3)
+
+        # Zero-slope prediction with I_m > 0 is NOT counted as zero curvature (checks I_m itself, not slope):
+        zero_slope_pred = lk.Prediction("continuous", 1.5, np.zeros_like(slope_res))
+        self.assertFalse(G.student_t_positive_observed_is_zero(o_res, zero_slope_pred, lk.Reading("value", 1.5)))
 
 
 if __name__ == "__main__":
