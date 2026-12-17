@@ -440,12 +440,13 @@ class Standalone(unittest.TestCase):
 
 class SearchSwitch(unittest.TestCase):
     """ask --search old|s12 (old the default); s12 reads the model and its Config, the case, walks 12.1 第 1 条's
-    baseline (card 2b), writes the s12 section, stops by name with its own exit code (4: at 12.1 第 2 条; 5: the
-    baseline stopped by name, scenario B)."""
+    baseline, runs 12.1 第 3 条 coarse sweep, 12.1 第 2 条 layer-1 residuals/blocks, H0 and single-disease refinement
+    (12.2 第 2/3 条 & 12.4 第 1/2/4 条), writes the s12 section, and stops by name at 12.3 with its own exit code
+    (4: at 12.3; 5: the baseline stopped by name, scenario B)."""
 
     def test_s12_stops_by_name_after_the_baseline(self):
         from test_ask import case_file, toy_root
-        from v8 import ask
+        from v8 import ask, s12
         with tempfile.TemporaryDirectory() as tmp:
             root, out = toy_root(tmp), Path(tmp) / "out"
             rc = ask.main([str(case_file(tmp)), str(root), "--out", str(out), "--search", "s12"])
@@ -454,9 +455,13 @@ class SearchSwitch(unittest.TestCase):
         self.assertNotIn("crash", res, res.get("traceback"))
         s = res["s12"]
         self.assertEqual(rc, 4)
-        self.assertEqual((s["exit_code"], s["counts"], s["built"], s["stopped_at"]),
-                         (4, {"not_built": 1}, ["12.1 第 1 条", "12.1 第 3 条"], "12.1 第 2 条"))
-        self.assertEqual(s["stop"], "新路（约定 t6k 第 12 节）没搭完：已搭的步骤：12.1 第 1 条、12.1 第 3 条；停在：12.1 第 2 条")
+        self.assertEqual((s["exit_code"], s["built"], s["stopped_at"]),
+                         (4, list(s12.BUILT), "12.3"))
+        self.assertEqual(s["counts"]["not_built"], 1)
+        self.assertEqual(
+            s["stop"],
+            f"新路（约定 t6n 第 12 节）没搭完：已搭的步骤：{'、'.join(s12.BUILT)}；停在：12.3",
+        )
         cs = s["coarse_sweep"]
         self.assertEqual(set(cs["diseases"]), {"toy_a", "toy_b"})
         self.assertEqual(cs["all_failed"], [])
@@ -464,6 +469,17 @@ class SearchSwitch(unittest.TestCase):
         self.assertEqual(sorted(pb["steps"]["chronic"])[:2], ["accepted", "jacobian_nonfinite"])
         self.assertEqual(pb["steps"]["chronic"]["limit"], 100000)
         self.assertEqual(pb["j_ax_t0_nonfinite"], 0)
+        self.assertIn("layer1", s)
+        self.assertIn("h0", s)
+        self.assertIn("single_search", s)
+        self.assertIn("posterior", s)
+        self.assertIn("onset_and_intensity", s)
+        self.assertIn("audit", s)
+        self.assertEqual(s["single_search"]["order_refined"], ["toy_a", "toy_b"])
+        self.assertAlmostEqual(sum(p for _, p in s["posterior"]["ranked"]), 1.0, places=12)
+        self.assertNotIn("trajectory", s["h0"])
+        for entry in s["single_search"]["diseases"].values():
+            self.assertNotIn("representative_trajectory", entry)
         want = json.loads(json.dumps(dict(_config.config().inference)))
         self.assertEqual(s["inference_config"], want)
         self.assertEqual([r["step"] for r in res["steps"]], ["0 读模型", "s12 新路（约定 t6k 第 12 节）"])
