@@ -4,14 +4,15 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
 - ``Findings`` is a ``laplace.Likelihood``: the case's readings (observation, case hour, raw value, unit), the
   state asked for at t - delay_h (``likelihood.state_time``); logp and ∂logp/∂y from ``likelihood.loglik`` times
   ``Prediction.slope``; the curvature rows R = sqrt(I_m) × slope under an explicit, mandatory curvature mode:
-  ``CURVATURE_EXPECTED_FISHER`` (写法约定 t6p 12.1 第 3 条 line 924, 12.2 第 2 条 line 951, and old Laplace path:
+  ``CURVATURE_EXPECTED_FISHER`` (写法约定 t6q 12.1 第 3 条 line 924, 12.2 第 2 条 lines 951, 959, and old Laplace path:
   binary 1/(p(1-p)); ordinal Σ_k P_k (d ln P_k/dη)²; uncensored normal (g'/s)² + 2 (s'/s)²; uncensored student_t
   (ν+1)/(ν+3) (g'/s)² + 2ν/(ν+3) (s'/s)²; "<x" / ">x" (f dz/dμ)² / (F (1 - F))) or ``CURVATURE_POSITIVE_OBSERVED``
-  (写法约定 t6p 12.2 第 2 条 lines 958-963: uncensored continuous student_t uses positive-part observed information
-  max(0, (ν+1)/(ν+r²)² [(ν-r²)(g'/s)² + 4ν r (g'/s)(s'/s) + 2ν r² (s'/s)²]) with r = (g(y) - g(μ))/s, while all
-  other observation/reading kinds share the exact expected-Fisher code path).  A reading whose prediction cannot be
+  (写法约定 t6q 12.2 第 2 条 lines 957-962: uncensored continuous student_t uses positive-part observed information
+  max(0, (ν+1)/(ν+r²)² [(ν-r²)(g'/s)² + 4ν r (g'/s)(s'/s) + 2ν r² (s'/s)²]) with r = (g(y) - g(μ))/s, taking exact
+  limit I_m = 0 when ``on: log`` with ``resolution`` has reading y <= 0 per line 960, while all other
+  observation/reading kinds share the exact expected-Fisher code path).  A reading whose prediction cannot be
   computed makes logp -inf and is named in ``problems``.  A reading with ``resolution`` gets the information of the
-  unrounded value.
+  unrounded value (with the line 960 I_m = 0 limit when ``on: log`` and y <= 0 under ``CURVATURE_POSITIVE_OBSERVED``).
 - ``Onsets`` is a ``laplace.Hypothesis``: one onset per (disease, label); the onset's actions are the disease's
   on_onset, its local inputs (time since onset = 0 with slope 1, intensity = ξ) those its system reads.  A disease
   with fluxes joins the system at its onset (b6 第 13 条): each onset carries ``disease.compiled_for`` of the
@@ -102,7 +103,7 @@ def fisher(o, pred: lk.Prediction, r: lk.Reading) -> float:
 
 
 def _student_t_observed_scalar_raw(nu: float, res: float, a: float, b: float) -> float:
-    """Raw scalar observed information (before ``max(0, ·)``, 写法约定 t6p 12.2 第 2 条 line 962):
+    """Raw scalar observed information (before ``max(0, ·)``, 写法约定 t6q 12.2 第 2 条 line 961):
     ``(nu + 1) / (nu + r^2)^2 * [(nu - r^2) a^2 + 4 nu r a b + 2 nu r^2 b^2]`` for finite ``res``."""
     if not (math.isfinite(res) and math.isfinite(a) and math.isfinite(b)):
         return math.nan
@@ -127,24 +128,61 @@ def _student_t_observed_scalar_raw(nu: float, res: float, a: float, b: float) ->
 
 def student_t_observed_info_raw(o, pred: lk.Prediction, r: lk.Reading) -> float:
     """Uncensored continuous ``student_t`` observed scalar information about ``mu`` before ``max(0, ·)``
-    (写法约定 t6p 12.2 第 2 条 lines 961-963, unrounded continuous formula whether or not ``o.resolution`` is set)."""
+    (写法约定 t6q 12.2 第 2 条 lines 960-962, unrounded continuous formula whether or not ``o.resolution`` is set).
+    When ``o.noise.on == "log"``, ``o.resolution is not None`` and finite ``r.value <= 0`` (with finite ``mu > 0``),
+    returns the exact ``s' = 0, r -> -inf`` limit ``0.0`` per line 960 (so ``max(0.0, raw) == 0.0``); ``mu <= 0`` or
+    ``on: log`` without ``resolution`` and ``r.value <= 0`` returns ``nan``."""
     if o.kind != "continuous" or o.noise.family != "student_t":
         raise ValueError(f"{o.id}: student_t_observed_info_raw 只用于连续 student_t 检查")
     if r.kind != "value":
         raise ValueError(f"{o.id}: 未删失连续检查读数要是具体数值")
     mu = pred.value
     s, ds = lk._sigma(o, mu)
-    res = (lk._g(o, float(r.value)) - lk._g(o, mu)) / s
+    y = float(r.value)
+    if o.noise.on == "log" and o.resolution is not None and math.isfinite(y) and y <= 0.0:
+        if not (math.isfinite(mu) and mu > 0.0 and math.isfinite(s) and s > 0.0 and math.isfinite(ds)):
+            return math.nan
+        return 0.0
+    res = (lk._g(o, y) - lk._g(o, mu)) / s
     if not math.isfinite(res):
         return math.nan
     dg = 1.0 / mu if o.noise.on == "log" else 1.0
     return _student_t_observed_scalar_raw(float(o.noise.df), res, dg / s, ds / s)
 
 
+def student_t_positive_observed_is_zero(o, pred: lk.Prediction, r: lk.Reading) -> bool:
+    """Whether an uncensored continuous ``student_t`` reading has positive-part observed information ``I_m == 0``
+    (写法约定 t6q 12.2 第 2 条 lines 960-961, inspecting ``I_m`` itself rather than ``pred.slope``, including both
+    ``max(0, raw) == 0`` outliers and line 960 ``on: log`` + ``resolution`` readings with ``y <= 0``; False when
+    ``I_m`` is non-finite)."""
+    if o.kind != "continuous" or o.noise.family != "student_t" or r.kind != "value":
+        return False
+    log = o.noise.on == "log"
+    mu = pred.value
+    s, ds = lk._sigma(o, mu)
+    y = float(r.value)
+    if log and o.resolution is not None and math.isfinite(y) and y <= 0.0:
+        return bool(math.isfinite(mu) and mu > 0.0 and math.isfinite(s) and s > 0.0 and math.isfinite(ds))
+    res = (lk._g(o, y) - lk._g(o, mu)) / s
+    if not math.isfinite(res):
+        return False
+    nu = float(o.noise.df)
+    if not log:
+        raw = _student_t_observed_scalar_raw(nu, res, 1.0 / s, ds / s)
+        return bool(math.isfinite(raw) and not (raw > 0.0))
+    q, w = 1.0 / mu / s, ds / s
+    if math.isfinite(q * q) and math.isfinite(w * w):
+        raw = _student_t_observed_scalar_raw(nu, res, q, w)
+        if math.isfinite(raw):
+            return not (raw > 0.0)
+    raw_g = _student_t_observed_scalar_raw(nu, res, 1.0 / s, ds * mu / s)
+    return bool(math.isfinite(raw_g) and not (raw_g > 0.0))
+
+
 def information_row(o, pred: lk.Prediction, r: lk.Reading, slope: np.ndarray, mode: str) -> np.ndarray:
     """R = sqrt(I_m) × slope (d predicted value / d cells): the reading's curvature row under ``mode``
     (``CURVATURE_EXPECTED_FISHER`` or ``CURVATURE_POSITIVE_OBSERVED``, mandatory with no default;
-    写法约定 t6p 12.1 line 924 & 12.2 lines 951, 958-963).
+    写法约定 t6q 12.1 line 924 & 12.2 lines 951, 957-962).
 
     A continuous reading on the log scale informs g = ln mu; about mu its information carries g'² = 1/mu² (a value:
     c (g'/s)²; a "<x" / ">x": (f dz/dmu)² / (F (1 - F)), dz/dmu ∝ 1/mu).  A point of the fit that predicts a value near
@@ -168,11 +206,21 @@ def information_row(o, pred: lk.Prediction, r: lk.Reading, slope: np.ndarray, mo
         mu = pred.value
         s, ds = lk._sigma(o, mu)
         y = float(r.value)
+        # 约定 t6q 12.2 第 2 条 960 行：on: log 带 resolution 的观测出现有效读数 y <= 0 时，
+        # 按 s' = 0、r -> -inf 的精确极限取 I_m = 0，即全零行 R_m = 0，不判 SLOPES_NONFINITE；
+        # 若预测值 mu <= 0（或 mu / s / slope 非有限）或 on: log 不带 resolution 而 y <= 0，仍返回 NaN 行交由主轴件按场景 D 处理。
+        if log and o.resolution is not None and math.isfinite(y) and y <= 0.0:
+            if not (
+                math.isfinite(mu)
+                and mu > 0.0
+                and math.isfinite(s)
+                and s > 0.0
+                and math.isfinite(ds)
+                and np.all(np.isfinite(slope_arr))
+            ):
+                return np.full(slope_arr.shape, math.nan, dtype=float)
+            return np.zeros(slope_arr.shape, dtype=float)
         res = (lk._g(o, y) - lk._g(o, mu)) / s
-        # 临时读法（约定 12.2 第 2 条 961-963 行）：on: log 且 y <= 0（含带 resolution 的读数）或 mu <= 0 时，
-        # 未取整连续式 g(x) = ln x 不在定义域 (0, +inf) 内，r_m 不是有限实数；此处不按 r_m -> -inf 极限静默置 0，
-        # 而返回 NaN 曲率行交由主轴件按场景 D（SLOPES_NONFINITE，标明 positive_observed）处理并记计数
-        # pos_obs_nonpositive_log_reading_count。
         if not math.isfinite(res):
             return np.full(slope_arr.shape, math.nan, dtype=float)
         nu = float(o.noise.df)
@@ -239,6 +287,8 @@ class Findings:
         self.labels = [f"{o.id} @ {t:g} h" for o, t, _, _ in self.readings]
         self.inputs_at = inputs_at or (lambda t: {})
         self.problems: list[str] = []
+        self.last_pos_obs_zero_curv_count: int = 0
+        self.last_pos_obs_nonpositive_log_reading_count: int = 0
 
     def read(self, ys: np.ndarray, present: np.ndarray, mode: str, slopes: bool = True):
         """(each reading's log-likelihood (-inf where its prediction fails), their sum in time order, grad, rows);
@@ -249,6 +299,9 @@ class Findings:
         grad, rows, each = np.zeros((len(self.times), n)), [[] for _ in self.times], np.full(len(self.items), -math.inf)
         total = 0.0
         self.problems = []
+        track_pos_obs = bool(slopes and mode == CURVATURE_POSITIVE_OBSERVED)
+        zero_curv_cnt = 0
+        nonpos_log_cnt = 0
         for k, t in enumerate(self.times):
             mine = [i for i, (_, ts, _) in enumerate(self.items) if ts == t]
             if not mine:
@@ -266,7 +319,22 @@ class Findings:
                 if slopes:
                     slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
                     grad[k] += d * slope
-                    rows[k].append(information_row(o, pred, r, slope, mode))
+                    row = information_row(o, pred, r, slope, mode)
+                    rows[k].append(row)
+                    if track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
+                        if student_t_positive_observed_is_zero(o, pred, r):
+                            zero_curv_cnt += 1
+                            if (
+                                o.noise.on == "log"
+                                and o.resolution is not None
+                                and math.isfinite(float(r.value))
+                                and float(r.value) <= 0.0
+                                and np.all(np.isfinite(row))
+                            ):
+                                nonpos_log_cnt += 1
+        if track_pos_obs:
+            self.last_pos_obs_zero_curv_count = zero_curv_cnt
+            self.last_pos_obs_nonpositive_log_reading_count = nonpos_log_cnt
         return each, total, grad, rows
 
     def __call__(self, ys: np.ndarray, present: np.ndarray) -> laplace.Reading:

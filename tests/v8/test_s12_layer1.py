@@ -1,4 +1,4 @@
-"""12.1 第 2 条 (lines 904-911) & 12.3 路 B 第一款 (line 1017): ell_max, per-finding residuals r_m without any ODE walk,
+"""12.1 第 2 条 (lines 904-911) & 12.3 路 B 第一款 (line 1018): ell_max, per-finding residuals r_m without any ODE walk,
 recursive derived/neural expansion to 10 patient_schema physiological/compartment blocks (excluding rx.*, 00 and 11),
 B_m = 0 accounting, negative-residual accounting under scale_rel / log-resolution without clamping, and block_sums
 strictly above dual_skip_high_residual_item_nats.

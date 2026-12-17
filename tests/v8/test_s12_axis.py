@@ -1,7 +1,7 @@
-"""12.2 第 2 条 (lines 941-969): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
+"""12.2 第 2 条 (lines 941-970): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
 fixed-step strictly positive-definite Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and
 dual-disease nodes), plus t_m / t_obs,max horizon (line 903), scenario D & clock-shift rounding rule (12.2 第 5 条
-lines 995-996), and LOO findings subsets (12.4 第 5 条 lines 1049-1053).  Small given matrices and toy systems only;
+lines 996-997), and LOO findings subsets (12.4 第 5 条 lines 1050-1054).  Small given matrices and toy systems only;
 no patient."""
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from scipy import linalg as la, stats
@@ -552,7 +553,7 @@ class LinearGaussianExact(unittest.TestCase):
 
 
 class PositiveDefinitePrecision(unittest.TestCase):
-    """12.2 第 2 条 lines 958-963: H_ax = I + sum (R_m S_ax)^T (R_m S_ax) >= I (propensity curvature omitted)."""
+    """12.2 第 2 条 lines 957-962: H_ax = I + sum (R_m S_ax)^T (R_m S_ax) >= I (propensity curvature omitted)."""
 
     def test_negative_propensity_curvature_leaves_h_ax_strictly_above_identity(self):
         convex_prop = (
@@ -588,7 +589,7 @@ class PositiveDefinitePrecision(unittest.TestCase):
 
 
 class BacktrackingAndFullRounds(unittest.TestCase):
-    """12.2 第 2 条 lines 964-966 & 第 5 条 scenario D line 995: backtracking up to ax_gn_backtrack_max, early exit vs full
+    """12.2 第 2 条 lines 965-966 & 第 5 条 scenario D line 996: backtracking up to ax_gn_backtrack_max, early exit vs full
     rounds, and per-round trace (F_start, ‖g_ax‖, tried α outcomes, accepted α, endpoint F(z*) & ‖g_ax(z*)‖)."""
 
     def test_exhausting_backtrack_max_stops_early_without_extra_sens_walk(self):
@@ -924,7 +925,7 @@ class BaseIntegrandLooAndSensitivity(unittest.TestCase):
         # Missing inference_config key raises KeyError (never silently defaulted)
         for key in ("ode_rtol_acute", "ode_atol_zero", "ode_max_steps_acute",
                     "active_axis_min_info", "active_axis_min_grad",
-                    "ax_gn_steps", "ax_gn_tol_nats", "ax_gn_backtrack_max"):
+                    "ax_gn_steps", "ax_gn_switch_q_nats", "ax_gn_tol_nats", "ax_gn_backtrack_max"):
             bad_inf = dict(cfg.inference)
             del bad_inf[key]
             bad_cfg = dataclasses.replace(cfg, inference=bad_inf)
@@ -933,7 +934,7 @@ class BaseIntegrandLooAndSensitivity(unittest.TestCase):
 
 
 class DomainPreservingPhiInjection(unittest.TestCase):
-    """12.2 第 2 条 lines 942-948 & line 957: C¹ domain-preserving Φ(μ, J z) and diagonal chain factor D_Φ across all
+    """12.2 第 2 条 lines 942-948 & line 964: C¹ domain-preserving Φ(μ, J z) and diagonal chain factor D_Φ across all
     1.2 cell classes (unbounded log / log_capacity / signed, absent log, non-negative linear at μ > 0 and μ = 0,
     [0, 1] proportion at μ ∈ {0, 0.6, 1}) and all three injection sites (t_init, pre-t_traj_start hold, propensity)."""
 
@@ -1166,7 +1167,7 @@ class DomainPreservingPhiInjection(unittest.TestCase):
 
 
 class ClockShiftBoundaryClampAndStop(unittest.TestCase):
-    """12.2 第 5 条 line 996: age-to-case clock shift clamps endpoint rounding within
+    """12.2 第 5 条 line 997: age-to-case clock shift clamps endpoint rounding within
     16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0) and applies once; larger overshoot raises AxisStop."""
 
     def test_clock_shift_within_16_eps_clamps_and_applies_once_beyond_stops(self):
@@ -1471,7 +1472,7 @@ class ClockShiftBoundaryClampAndStop(unittest.TestCase):
 
 
 class ActiveAxesRequiredAndShared(unittest.TestCase):
-    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1049-1053: mandatory explicit active set for k >= 1,
+    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1050-1054: mandatory explicit active set for k >= 1,
     ln π̃_lin − ln π̃_0 = Δ^act, findings-dependent active selection, no re-selection when active is passed, and LOO."""
 
     def test_k_ge_1_requires_explicit_active_while_h0_allows_none(self):
@@ -1767,7 +1768,7 @@ class StateTimeDelayAndObsMax(unittest.TestCase):
 
 
 class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
-    """12.2 第 2 条 lines 956, 964-969: Newton decrement q_rem(z) = ½ g_axᵀ H_ax⁻¹ g_ax early stopping against
+    """12.2 第 2 条 lines 956, 965-970: Newton decrement q_rem(z) = ½ g_axᵀ H_ax⁻¹ g_ax early stopping against
     ax_gn_tol_nats, stop_reason enumeration, round/endpoint diagnostics, and zero-walk per-finding ln p(Y_m | P) split."""
 
     def test_q_rem_half_logdet_z_norm_and_finding_loglik_split_exact(self):
@@ -1995,15 +1996,16 @@ class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
         self.assertTrue(res_ni.stats["early_stopped"])
         self.assertTrue(math.isfinite(res_ni.stats["q_rem_star"]))
 
-        # Out-of-domain ax_gn_tol_nats values (<= 0, NaN, bool) raise ValueError at runtime too:
-        for bad_tol in (0.0, -0.05, math.nan, math.inf, True):
-            bad_cfg = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_tol_nats": bad_tol})
-            with self.assertRaises(ValueError):
-                SA.marginalize_h0(base, dm, bad_cfg, findings)
+        # Out-of-domain ax_gn_tol_nats / ax_gn_switch_q_nats values (<= 0, NaN, bool) raise ValueError at runtime too:
+        for key_name in ("ax_gn_tol_nats", "ax_gn_switch_q_nats"):
+            for bad_val in (0.0, -0.05, math.nan, math.inf, True):
+                bad_cfg = dataclasses.replace(cfg, inference={**cfg.inference, key_name: bad_val})
+                with self.assertRaises(ValueError):
+                    SA.marginalize_h0(base, dm, bad_cfg, findings)
 
 
 class T6pPositiveObservedAxisCurvatureTests(unittest.TestCase):
-    """写法约定 t6p 12.2 第 2 条 lines 951, 958-969 & 第 5 条场景 D line 995:
+    """写法约定 t6q 12.2 第 2 条 lines 951, 957-970 & 第 5 条场景 D line 996:
     tests ⑧–⑫ for positive-part observed student_t GN curvature H_ax, expected-Fisher preservation on active-axis
     selection & 0-step linear estimate, endpoint quadratic completion, config-driven ax_gn_backtrack_max = 8, and
     mode-distinguished Scenario D on non-finite positive_observed curvature rows."""
@@ -2336,22 +2338,522 @@ class T6pPositiveObservedAxisCurvatureTests(unittest.TestCase):
         dm, obs = build_linear_model(rates=False, extra_obs=self.STUDENT_T_OBS_YAML)
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
-        # st_log_p_res has on: log and resolution: 0.5 -> reading y = 0.0 has finite interval likelihood P(0 < Y <= 0.25)
-        # and finite expected_fisher curvature row, while unrounded positive_observed has g(0.0) = -inf -> NaN row!
+        # 1) t6q 12.2 第 2 条 960 行改了原 t6p 临时读法：st_log_p_res (on: log, resolution: 0.5) 出现有效读数 y = 0.0 时，
+        #    取精确极限 I_m = 0（全零行），节点正常走通、不再判 SLOPES_NONFINITE，终点记下读数计数与零曲率计数：
         f_nonpos = SA.make_findings(base, [(obs["st_log_p_res"], 1.0, 0.0, None)])
         act = SA.select_active_h0(base, f_nonpos, cfg)
         self.assertIsNotNone(act)
         self.assertEqual(act.axes, ("ax_a",))
 
         res = SA.marginalize_h0(base, dm, cfg, f_nonpos)
-        self.assertFalse(res.valid)
-        self.assertEqual(res.status, SA.TRIAL_INVALID)
-        self.assertEqual(res.stats["failure_reason"], SA.SLOPES_NONFINITE)
+        self.assertTrue(res.valid)
+        self.assertEqual(res.status, "ok")
         self.assertEqual(res.stats["pos_obs_nonpositive_log_reading_count"], 1)
+        self.assertEqual(res.stats["pos_obs_zero_curv_count"], 1)
+
+        # 2) 其他原因（如预测值 mu <= 0）导致正部观测信息行非有限时，照旧按场景 D (line 996) 走 SLOPES_NONFINITE 并标明 positive_observed：
+        real_info_row = laplace_glue.information_row
+
+        def info_row_mu_nonpos_on_pos_obs(o, pred, r, slope, mode):
+            if mode == laplace_glue.CURVATURE_POSITIVE_OBSERVED:
+                bad_pred = lk.Prediction("continuous", -0.5, pred.slope)
+                return real_info_row(o, bad_pred, r, slope, mode)
+            return real_info_row(o, pred, r, slope, mode)
+
+        f_pos_read = SA.make_findings(base, [(obs["st_log_p_res"], 1.0, 2.5, None)])
+        with mock.patch.object(laplace_glue, "information_row", side_effect=info_row_mu_nonpos_on_pos_obs):
+            res_bad = SA.marginalize_h0(base, dm, cfg, f_pos_read)
+        self.assertFalse(res_bad.valid)
+        self.assertEqual(res_bad.status, SA.TRIAL_INVALID)
+        self.assertEqual(res_bad.stats["failure_reason"], SA.SLOPES_NONFINITE)
         self.assertTrue(
-            any("positive_observed" in msg for msg in res.stats["failure_detail"]),
-            res.stats["failure_detail"],
+            any("positive_observed" in msg for msg in res_bad.stats["failure_detail"]),
+            res_bad.stats["failure_detail"],
         )
+
+
+class T6qTwoStageGaussNewtonTests(unittest.TestCase):
+    """写法约定 t6q 12.2 第 2 条 lines 956-970: two-stage GN (Stage 1 fisher -> Stage 2 positive_observed),
+    single-walk dual precision assembly, irreversible in-round switching without extra ODE walk, mandatory H_pos
+    endpoint closure across all stop stages/reasons, line 960 log+resolution y <= 0 zero row, and 6 node diagnostics."""
+
+    EXTRA_OBS_YAML = (
+        T6pPositiveObservedAxisCurvatureTests.STUDENT_T_OBS_YAML
+        + "  - {observation_id: st_log_p_plain, name_ja: 学生対無丸, name_en: StLogPPlain, kind: continuous,\n"
+        + "     reads: d.pos, unit: u, noise: {family: student_t, df: 5.0, on: log, scale: 0.25}}\n"
+        + "  - {observation_id: st_const_zero_slope, name_ja: 零斜学生, name_en: StZeroSlope, kind: continuous,\n"
+        + "     expr: \"2.0 + 0.0 * d.x\", unit: u, noise: {family: student_t, df: 4.0, on: linear, scale: 0.5}}\n"
+    )
+
+    def test_1_q_rem_fisher_above_switch_stays_in_fisher_stage_and_steps_along_h_fisher(self):
+        # At z = 0 on H0 (rates=False):
+        # - obs_y(1.0) = 6.0 (normal, scale 0.8) makes q_rem^Fisher(0) > 11.4 > ax_gn_switch_q_nats (5.0);
+        # - st_x(1.0) = 5.0 (student_t, df 4, scale 0.5, r(0) = 10 >= 2) has I_ef = 20/7 > 0 while I_pos = 0,
+        #   so H_fisher(0)^{-1} g(0) and H_pos(0)^{-1} g(0) differ by > 0.9 in L2 norm.
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.EXTRA_OBS_YAML,
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9},
+        )
+        cfg = dm.model.config
+        self.assertEqual(cfg.inference["ax_gn_switch_q_nats"], 5.0)
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        findings = SA.make_findings(base, [(obs["obs_y"], 1.0, 6.0, None), (obs["st_x"], 1.0, 5.0, None)])
+
+        ctx = SA._build_context(base, dm, cfg, (), findings)
+        z0 = np.zeros(2, dtype=float)
+        ev0 = SA._eval_point(ctx, (0, 1), z0, True)
+        self.assertTrue(ev0.ok)
+        dz_fisher, q_rem_f0, hld_f0, _ = SA._quadratic_metrics(ev0.g_ax, ev0.H_fisher)
+        dz_pos, _, _, _ = SA._quadratic_metrics(ev0.g_ax, ev0.H_pos)
+        self.assertGreater(q_rem_f0, float(cfg.inference["ax_gn_switch_q_nats"]))
+        self.assertGreater(float(np.linalg.norm(dz_fisher - dz_pos)), 0.9)
+
+        res = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res.valid)
+        self.assertEqual(len(res.rounds), 1)
+        r0 = res.rounds[0]
+        self.assertEqual(r0["stage"], SA.STAGE_FISHER)
+        self.assertFalse(r0["switched"])
+        self.assertEqual(r0["q_rem_fisher_start"], q_rem_f0)
+        self.assertEqual(r0["q_rem_start"], r0["q_rem_fisher_start"])
+        self.assertEqual(r0["half_logdet_H_start"], hld_f0)
+        self.assertEqual(r0["accepted_alpha"], 1.0)
+        want_z1 = z0 + float(r0["accepted_alpha"]) * dz_fisher
+        self.assertTrue(np.array_equal(res.z_star, want_z1))
+        self.assertIsNone(res.stats["switch_round"])
+        self.assertEqual(res.stats["phase1_steps"], 1)
+        self.assertEqual(res.stats["phase2_steps"], 0)
+
+    def test_2_q_rem_fisher_at_or_below_switch_switches_in_round_without_extra_ode_walk(self):
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.EXTRA_OBS_YAML,
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        findings = SA.make_findings(base, [(obs["obs_y"], 1.0, 6.0, None), (obs["st_x"], 1.0, 5.0, None)])
+
+        ctx = SA._build_context(base, dm, cfg, (), findings)
+        z0 = np.zeros(2, dtype=float)
+        ev0 = SA._eval_point(ctx, (0, 1), z0, True)
+        dz_fisher, q_rem_f0, _, _ = SA._quadratic_metrics(ev0.g_ax, ev0.H_fisher)
+        dz_pos, q_rem_p0, hld_p0, _ = SA._quadratic_metrics(ev0.g_ax, ev0.H_pos)
+        self.assertNotAlmostEqual(q_rem_f0, q_rem_p0, places=2)
+
+        # Reference 1-round run that does NOT switch at z = 0 (ax_gn_switch_q_nats = 5.0 < q_rem_f0):
+        real_eval = SA._eval_point
+        calls_no_sw: list[bool] = []
+        with mock.patch.object(
+            SA, "_eval_point", side_effect=lambda c_a, cols_a, z_a, ws_a: (calls_no_sw.append(ws_a) or real_eval(c_a, cols_a, z_a, ws_a))
+        ):
+            res_no_sw = SA.marginalize_h0(base, dm, cfg, findings)
+
+        # 1 ULP below q_rem_f0 does NOT switch, confirming sw_thresh == q_rem_f0 below sits on the exact boundary:
+        cfg_1ulp_below = dataclasses.replace(
+            cfg, inference={**cfg.inference, "ax_gn_switch_q_nats": float(np.nextafter(q_rem_f0, 0.0))}
+        )
+        res_1ulp_below = SA.marginalize_h0(base, dm, cfg_1ulp_below, findings)
+        self.assertEqual(res_1ulp_below.rounds[0]["stage"], SA.STAGE_FISHER)
+        self.assertFalse(res_1ulp_below.rounds[0]["switched"])
+        self.assertTrue(np.array_equal(res_1ulp_below.z_star, z0 + 1.0 * dz_fisher))
+
+        # Switching at z = 0 both with large ax_gn_switch_q_nats (1e6) and at exact boundary equality (== q_rem_f0):
+        for sw_thresh in (1.0e6, q_rem_f0):
+            cfg_sw = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_switch_q_nats": sw_thresh})
+            calls_sw: list[bool] = []
+            with mock.patch.object(
+                SA, "_eval_point", side_effect=lambda c_a, cols_a, z_a, ws_a: (calls_sw.append(ws_a) or real_eval(c_a, cols_a, z_a, ws_a))
+            ):
+                res_sw = SA.marginalize_h0(base, dm, cfg_sw, findings)
+            self.assertTrue(res_sw.valid)
+            # Identical _eval_point call sequence [True (z=0), False (alpha=1 trial), True (z* endpoint)] -> zero extra ODE walk!
+            self.assertEqual(calls_sw, calls_no_sw)
+            self.assertEqual(calls_sw, [True, False, True])
+            self.assertEqual(res_sw.stats["sens_walks"], res_no_sw.stats["sens_walks"])
+            self.assertEqual(res_sw.stats["value_walks"], res_no_sw.stats["value_walks"])
+            self.assertEqual((res_sw.stats["sens_walks"], res_sw.stats["value_walks"]), (2, 1))
+            r0 = res_sw.rounds[0]
+            self.assertEqual(r0["stage"], SA.STAGE_POSITIVE_OBSERVED)
+            self.assertTrue(r0["switched"])
+            self.assertEqual(r0["q_rem_fisher_start"], q_rem_f0)
+            self.assertEqual(r0["q_rem_start"], q_rem_p0)
+            self.assertEqual(r0["half_logdet_H_start"], hld_p0)
+            self.assertEqual(res_sw.stats["switch_round"], 0)
+            self.assertEqual(res_sw.stats["phase1_steps"], 0)
+            self.assertEqual(res_sw.stats["phase2_steps"], 1)
+            want_z1_pos = z0 + float(r0["accepted_alpha"]) * dz_pos
+            self.assertTrue(np.array_equal(res_sw.z_star, want_z1_pos))
+
+        # Switch + immediate Stage 2 q_rem_tol early stop at z = 0 uses only 1 sensitivity walk and 0 value walks:
+        # For st_x(1.0) = 0.15 on H0: q_rem^Fisher(0) = 50.4 / 652.3959 ≈ 0.0772537 <= ax_gn_switch_q_nats (5.0)
+        # and q_rem^pos(0) = 7.2 / 141.8481 ≈ 0.0507585 <= ax_gn_tol_nats (0.06), while q_rem^Fisher(0) > 0.06.
+        f_tiny = SA.make_findings(base, [(obs["st_x"], 1.0, 0.15, None)])
+        cfg_tiny = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_tol_nats": 0.06})
+        calls_tiny: list[bool] = []
+        with mock.patch.object(
+            SA, "_eval_point", side_effect=lambda c_a, cols_a, z_a, ws_a: (calls_tiny.append(ws_a) or real_eval(c_a, cols_a, z_a, ws_a))
+        ):
+            res_tiny = SA.marginalize_h0(base, dm, cfg_tiny, f_tiny)
+        self.assertTrue(res_tiny.valid)
+        self.assertIsNotNone(res_tiny.active)
+        cols_tiny = res_tiny.active.indices
+        self.assertGreaterEqual(len(cols_tiny), 1)
+        ctx_tiny = SA._build_context(base, dm, cfg_tiny, (), f_tiny)
+        z0_tiny = np.zeros(len(cols_tiny), dtype=float)
+        ev0_tiny = SA._eval_point(ctx_tiny, cols_tiny, z0_tiny, True)
+        self.assertTrue(ev0_tiny.ok)
+        q_rem_tiny_f0 = SA._quadratic_metrics(ev0_tiny.g_ax, ev0_tiny.H_fisher)[1]
+        q_rem_tiny_p0 = SA._quadratic_metrics(ev0_tiny.g_ax, ev0_tiny.H_pos)[1]
+        self.assertLessEqual(q_rem_tiny_f0, float(cfg_tiny.inference["ax_gn_switch_q_nats"]))
+        self.assertLessEqual(q_rem_tiny_p0, float(cfg_tiny.inference["ax_gn_tol_nats"]))
+        self.assertGreater(q_rem_tiny_f0, float(cfg_tiny.inference["ax_gn_tol_nats"]))
+
+        self.assertEqual(calls_tiny, [True])
+        self.assertEqual((res_tiny.stats["sens_walks"], res_tiny.stats["value_walks"], res_tiny.stats["gn_steps"]), (1, 0, 0))
+        self.assertEqual((res_tiny.stats["phase1_steps"], res_tiny.stats["phase2_steps"]), (0, 0))
+        self.assertEqual(res_tiny.stats["switch_round"], 0)
+        self.assertEqual(res_tiny.stats["stop_stage"], SA.STAGE_POSITIVE_OBSERVED)
+        self.assertEqual(res_tiny.stats["stop_reason"], SA.STOP_Q_REM_TOL)
+        self.assertEqual(res_tiny.stats["q_rem_star"], q_rem_tiny_p0)
+        self.assertEqual(len(res_tiny.rounds), 1)
+        self.assertEqual(res_tiny.rounds[0]["q_rem_fisher_start"], q_rem_tiny_f0)
+        self.assertEqual(res_tiny.rounds[0]["q_rem_start"], q_rem_tiny_p0)
+        self.assertIsNone(res_tiny.rounds[0]["accepted_alpha"])
+
+    def test_3_stage_switch_is_irreversible_even_if_later_q_rem_fisher_exceeds_switch_threshold(self):
+        # 3 readings of st_x(1.0) = 4.0 on 1 active axis ("ax_a",):
+        # - Round 0 (z = 0, r = 8 >= 2): q_rem^Fisher(0) ≈ 0.6722 <= ax_gn_switch_q_nats (0.70) -> switches to
+        #   positive_observed in Round 0, where H_pos(0) = [[1.0]] takes alpha = 1 step to z^(1) ≈ 4.2353;
+        # - Round 1 (z^(1) ≈ 4.2353, r ≈ -2.1647): Student-t score rises near |r| ~ 2 so q_rem^Fisher(z^(1)) ≈ 6.54
+        #   is > 9x ABOVE ax_gn_switch_q_nats (0.70)! Switch is irreversible, so Round 1 MUST stay positive_observed.
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.EXTRA_OBS_YAML,
+            cfg_overrides={"ax_gn_switch_q_nats": 0.70, "ax_gn_steps": 4, "ax_gn_tol_nats": 1.0e-9},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        findings = SA.make_findings(base, [(obs["st_x"], 1.0, 4.0, None)] * 3)
+
+        res = SA.marginalize_node(base, dm, cfg, (), findings, ("ax_a",))
+        self.assertTrue(res.valid)
+        self.assertEqual(res.stats["switch_round"], 0)
+        self.assertGreaterEqual(len(res.rounds), 3)
+        self.assertTrue(res.rounds[0]["switched"])
+        self.assertEqual(res.rounds[0]["stage"], SA.STAGE_POSITIVE_OBSERVED)
+        self.assertLessEqual(res.rounds[0]["q_rem_fisher_start"], 0.70)
+
+        # Verify that at the start of Round 1 (z^(1)), q_rem^Fisher(z^(1)) genuinely exceeds 0.70 by a wide margin:
+        ctx = SA._build_context(base, dm, cfg, (), findings)
+        z0_1d = np.zeros(1, dtype=float)
+        ev0_1d = SA._eval_point(ctx, (0,), z0_1d, True)
+        dz0_pos, _, _, _ = SA._quadratic_metrics(ev0_1d.g_ax, ev0_1d.H_pos)
+        z1 = z0_1d + float(res.rounds[0]["accepted_alpha"]) * dz0_pos
+        ev1 = SA._eval_point(ctx, (0,), z1, True)
+        _, q_rem_f1, _, _ = SA._quadratic_metrics(ev1.g_ax, ev1.H_fisher)
+        self.assertGreater(q_rem_f1, 6.0)
+        self.assertGreater(q_rem_f1, float(cfg.inference["ax_gn_switch_q_nats"]))
+
+        # Every round after switching stays in positive_observed with switched=False and q_rem_fisher_start=None:
+        for rnd in res.rounds[1:]:
+            self.assertEqual(rnd["stage"], SA.STAGE_POSITIVE_OBSERVED)
+            self.assertFalse(rnd["switched"])
+            self.assertIsNone(rnd["q_rem_fisher_start"])
+        # Confirm Round 1 stepped along H_pos(z^(1))^{-1} g(z^(1)) (not H_fisher(z^(1))^{-1} g(z^(1))):
+        _, want_q1_pos, _, _ = SA._quadratic_metrics(ev1.g_ax, ev1.H_pos)
+        self.assertEqual(res.rounds[1]["q_rem_start"], want_q1_pos)
+        self.assertEqual(res.stats["phase1_steps"], 0)
+        self.assertEqual(res.stats["phase2_steps"], res.stats["gn_steps"])
+
+    def test_4_endpoint_always_uses_h_pos_even_when_stopped_in_stage1_by_max_steps_or_not_improved(self):
+        # Sharp propensity disease (-5 * exp(16 * d.x) + 81 * d.x) stalls all 8 halving trials in Stage 1 while
+        # st_x(1.0) = 5.0 (outlier |r| = 10 >= 2) makes H_pos(0) == [[1.0]] != H_fisher(0) ≈ [[5.1143]].
+        sharp_stage1_d = (
+            "disease_id: sharp_stage1_d\n"
+            "name_ja: 一段急壁病\n"
+            "name_en: Stage1 Sharp\n"
+            "propensity:\n"
+            "  form: log_hazard_per_year\n"
+            "  intercept: -1.0\n"
+            "  terms:\n"
+            "    - {var: d.x, kernel: exp, scale: 16.0, weight: -5.0}\n"
+            "    - {var: d.x, kernel: linear, weight: 81.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+        )
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.EXTRA_OBS_YAML,
+            extra_diseases={"sharp_stage1_d.yaml": sharp_stage1_d},
+            cfg_overrides={"ax_gn_switch_q_nats": 1.0e-12, "ax_gn_steps": 2, "ax_gn_tol_nats": 1.0e-12},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+
+        # Case A: max_steps in Stage 1 ("fisher")
+        f_ms = SA.make_findings(base, [(obs["obs_y"], 1.0, 6.0, None), (obs["st_x"], 1.0, 10.0, None)])
+        res_ms = SA.marginalize_h0(base, dm, cfg, f_ms)
+        self.assertTrue(res_ms.valid)
+        self.assertEqual(res_ms.stats["stop_reason"], SA.STOP_MAX_STEPS)
+        self.assertEqual(res_ms.stats["stop_stage"], SA.STAGE_FISHER)
+        self.assertIsNone(res_ms.stats["switch_round"])
+        self.assertEqual((res_ms.stats["phase1_steps"], res_ms.stats["phase2_steps"]), (2, 0))
+
+        ctx_ms = SA._build_context(base, dm, cfg, (), f_ms)
+        ev_ms_end = SA._eval_point(ctx_ms, [0, 1], res_ms.z_star, True)
+        _, q_ms_want, hld_ms_want, quad_ms_want = SA._quadratic_metrics(ev_ms_end.g_ax, ev_ms_end.H_pos)
+        self.assertTrue(np.array_equal(res_ms.H_ax, ev_ms_end.H_pos))
+        self.assertEqual(res_ms.stats["q_rem_star"], q_ms_want)
+        self.assertEqual(res_ms.stats["half_logdet_H_star"], hld_ms_want)
+        self.assertEqual(res_ms.ln_z_nl, ev_ms_end.F + quad_ms_want)
+        self.assertGreater(float(np.max(np.abs(res_ms.H_ax - ev_ms_end.H_fisher))), 1.0)
+
+        # Case B: not_improved in Stage 1 ("fisher")
+        inst_ni = (SA.Instance("sharp_stage1_d", 0.0, 0.0),)
+        f_ni = SA.make_findings(base, [(obs["st_x"], 1.0, 5.0, None)])
+        res_ni = SA.marginalize_node(base, dm, cfg, inst_ni, f_ni, ("ax_a",))
+        self.assertTrue(res_ni.valid)
+        self.assertEqual(res_ni.stats["stop_reason"], SA.STOP_NOT_IMPROVED)
+        self.assertEqual(res_ni.stats["stop_stage"], SA.STAGE_FISHER)
+        self.assertIsNone(res_ni.stats["switch_round"])
+        self.assertEqual((res_ni.stats["phase1_steps"], res_ni.stats["phase2_steps"]), (0, 0))
+
+        ctx_ni = SA._build_context(base, dm, cfg, inst_ni, f_ni)
+        ev_ni_end = SA._eval_point(ctx_ni, [0], res_ni.z_star, True)
+        _, q_ni_want, hld_ni_want, quad_ni_want = SA._quadratic_metrics(ev_ni_end.g_ax, ev_ni_end.H_pos)
+        self.assertTrue(np.array_equal(res_ni.H_ax, ev_ni_end.H_pos))
+        self.assertEqual(res_ni.stats["q_rem_star"], q_ni_want)
+        self.assertEqual(res_ni.stats["half_logdet_H_star"], hld_ni_want)
+        self.assertEqual(res_ni.ln_z_nl, ev_ni_end.F + quad_ni_want)
+        self.assertGreater(float(np.max(np.abs(res_ni.H_ax - ev_ni_end.H_fisher))), 1.0)
+
+    def test_5_log_with_resolution_nonpositive_reading_zero_row_endpoint_count_and_no_res_path(self):
+        dm, obs = build_linear_model(rates=False, extra_obs=self.EXTRA_OBS_YAML)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        # Multi-step nonlinear run with two log+resolution non-positive readings (0.0 and -0.1 within [-0.25, 0.25) bin):
+        # _eval_point(..., want_sens=True) runs >= 3 times, yet pos_obs_nonpositive_log_reading_count is counted ONCE at z*!
+        findings = SA.make_findings(
+            base,
+            [
+                (obs["st_log_p_res"], 1.0, 0.0, None),
+                (obs["st_log_p_res"], 1.0, -0.1, None),
+                (obs["obs_exp_x"], 1.0, 8.0, None),
+            ],
+        )
+        res = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res.valid)
+        self.assertGreaterEqual(res.stats["sens_walks"], 3)
+        self.assertEqual(res.stats["pos_obs_nonpositive_log_reading_count"], 2)
+        self.assertEqual(res.stats["pos_obs_zero_curv_count"], 2)
+
+        # on: log WITHOUT resolution and y <= 0: likelihood.loglik returns -inf -> OBSERVATION_INVALID in _eval_point:
+        f_no_res = SA.make_findings(base, [(obs["st_log_p_plain"], 1.0, 0.0, None)])
+        res_no_res = SA.marginalize_h0(base, dm, cfg, f_no_res)
+        self.assertFalse(res_no_res.valid)
+        self.assertEqual(res_no_res.status, SA.TRIAL_INVALID)
+        self.assertEqual(res_no_res.stats["failure_reason"], SA.OBSERVATION_INVALID)
+
+    def test_6_h_fisher_and_h_pos_from_single_sensitivity_walk_match_hand_assembly_bit_for_bit(self):
+        dm, obs = build_linear_model(rates=True, extra_obs=self.EXTRA_OBS_YAML)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [0.5, 2.0]))
+        readings = [
+            (obs["st_x"], 0.5, 1.9, None),
+            (obs["st_x"], 2.0, 40.0, None),          # outlier I_pos = 0
+            (obs["st_x_rel"], 2.0, 4.8, None),
+            (obs["st_x_rel"], 0.5, "<1.0", None),
+            (obs["st_log_p_res"], 0.5, 0.0, None),   # line 960 y <= 0 -> I_pos = 0
+            (obs["st_log_p_res"], 2.0, 2.5, None),
+            (obs["obs_y"], 2.0, 1.3, None),
+            (obs["bin_y"], 0.5, True, None),
+            (obs["ord_y"], 2.0, "mid", None),
+        ]
+        findings = SA.make_findings(base, readings)
+        inst = (SA.Instance("lin_d", 0.0, 0.0),)
+        ctx = SA._build_context(base, dm, cfg, inst, findings)
+        cols = (0, 1)
+        d_ax = len(cols)
+        z_pt = np.array([0.25, -0.35], dtype=float)
+
+        real_run = integrate_sens.run
+        sens_results = []
+        read_calls = []
+        real_read = findings.read
+
+        def spy_run(*args, **kwargs):
+            out = real_run(*args, **kwargs)
+            sens_results.append((kwargs.get("sens", True), kwargs.get("t_stop"), kwargs.get("t_out"), out))
+            return out
+
+        def spy_read(*args, **kwargs):
+            read_calls.append((args[2], kwargs.get("slopes", True)))
+            return real_read(*args, **kwargs)
+
+        with mock.patch.object(integrate_sens, "run", side_effect=spy_run), mock.patch.object(
+            findings, "read", side_effect=spy_read
+        ):
+            ev = SA._eval_point(ctx, cols, z_pt, True)
+
+        self.assertTrue(ev.ok)
+        # Exactly 1 forward sensitivity walk across [t_init, 0] + [0, t_stop] (2 segments of the same single walk)
+        # and 2 findings.read calls (expected_fisher + positive_observed, no extra reads):
+        self.assertEqual(len(sens_results), len(ev.walk_record["segments"]))
+        self.assertEqual(len(sens_results), 2)
+        self.assertTrue(all(flag is True for flag, _, _, _ in sens_results))
+        self.assertEqual(
+            read_calls,
+            [(laplace_glue.CURVATURE_EXPECTED_FISHER, True), (laplace_glue.CURVATURE_POSITIVE_OBSERVED, True)],
+        )
+
+        # Extract y_t, present_t, and S_t from that single walk following _eval_point lines 991-1002 & 1057-1062,
+        # then assemble H_fisher & H_pos in the identical ctx.obs_times / findings.items / BLAS order:
+        state_by_t = {}
+        for _, t_stop_seg, _, sr in sens_results:
+            for idx_t, tt in enumerate(sr.t.tolist()):
+                state_by_t[float(tt)] = (
+                    sr.y[idx_t].copy(),
+                    sr.present[idx_t].copy(),
+                    sr.S[idx_t, :, :d_ax].copy(),
+                )
+            if t_stop_seg == 0.0 and 0.0 in ctx.obs_times:
+                state_by_t[0.0] = (
+                    sr.y_end.copy(),
+                    sr.present_end.copy(),
+                    sr.S_end[:, :d_ax].copy(),
+                )
+
+        H_hand_fisher = np.eye(d_ax, dtype=float)
+        H_hand_pos = np.eye(d_ax, dtype=float)
+        for ts in ctx.obs_times:
+            y_t, p_t, S_t = state_by_t[ts]
+            st_t = lk.State(
+                base.c,
+                np.where(p_t, y_t, 0.0),
+                p_t,
+                laplace_glue.input_vector(base.c, findings.inputs_at(ts)),
+                slopes=True,
+                t=ts,
+            )
+            rows_ef_ts = []
+            rows_pos_ts = []
+            for o_m, ts_m, r_m in findings.items:
+                if ts_m != ts:
+                    continue
+                pred_m = lk.predict(o_m, st_t)
+                self.assertTrue(pred_m.ok, pred_m.problem)
+                slope_m = np.asarray(pred_m.slope, dtype=float)
+                rows_ef_ts.append(
+                    laplace_glue.information_row(o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_EXPECTED_FISHER)
+                )
+                rows_pos_ts.append(
+                    laplace_glue.information_row(o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_POSITIVE_OBSERVED)
+                )
+            rk_ef = np.asarray(rows_ef_ts, dtype=float).reshape(-1, base.c.n)
+            rk_pos = np.asarray(rows_pos_ts, dtype=float).reshape(-1, base.c.n)
+            rs_ef = rk_ef @ S_t
+            rs_pos = rk_pos @ S_t
+            H_hand_fisher = H_hand_fisher + rs_ef.T @ rs_ef
+            H_hand_pos = H_hand_pos + rs_pos.T @ rs_pos
+        H_hand_fisher = 0.5 * (H_hand_fisher + H_hand_fisher.T)
+        H_hand_pos = 0.5 * (H_hand_pos + H_hand_pos.T)
+
+        self.assertTrue(np.array_equal(ev.H_fisher, H_hand_fisher))
+        self.assertTrue(np.array_equal(ev.H_pos, H_hand_pos))
+        self.assertFalse(np.array_equal(ev.H_fisher, ev.H_pos))
+
+    def test_7_six_node_diagnostics_consistent_across_two_stages_d_ax_zero_and_invalid(self):
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.EXTRA_OBS_YAML,
+            cfg_overrides={"ax_gn_tol_nats": 1.0e-8},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        # Mixed findings on H0:
+        # - obs_exp_x = 12.0 drives q_rem^Fisher(0) >> 5.0 so >= 1 step is accepted in Stage 1 ("fisher") before
+        #   switching to Stage 2 ("positive_observed") and accepting >= 1 step in Stage 2;
+        # - st_x = 25.0 is an outlier at z* (I_m = 0);
+        # - st_log_p_res = 0.0 has I_m = 0 per line 960;
+        # - st_log_p_res = 2.5 is an inlier at z* (I_m > 0);
+        # - st_const_zero_slope = 2.0 has pred.slope == 0 everywhere YET r = 0 -> I_m = 5 > 0 (must NOT be counted!).
+        findings = SA.make_findings(
+            base,
+            [
+                (obs["obs_exp_x"], 1.0, 12.0, None),
+                (obs["st_x"], 1.0, 25.0, None),
+                (obs["st_log_p_res"], 1.0, 0.0, None),
+                (obs["st_log_p_res"], 1.0, 2.5, None),
+                (obs["st_const_zero_slope"], 1.0, 2.0, None),
+            ],
+        )
+        res = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res.valid)
+        st = res.stats
+        self.assertGreaterEqual(st["phase1_steps"], 1)
+        self.assertGreaterEqual(st["phase2_steps"], 1)
+        self.assertEqual(st["phase1_steps"] + st["phase2_steps"], st["gn_steps"])
+
+        want_p1 = sum(1 for r in res.rounds if r["stage"] == SA.STAGE_FISHER and r["accepted_alpha"] is not None)
+        want_p2 = sum(
+            1 for r in res.rounds if r["stage"] == SA.STAGE_POSITIVE_OBSERVED and r["accepted_alpha"] is not None
+        )
+        self.assertEqual((st["phase1_steps"], st["phase2_steps"]), (want_p1, want_p2))
+
+        switched_rounds = [r["round"] for r in res.rounds if r["switched"]]
+        self.assertEqual(len(switched_rounds), 1)
+        self.assertEqual(st["switch_round"], switched_rounds[0])
+        self.assertEqual(st["stop_stage"], res.rounds[-1]["stage"])
+        self.assertEqual(st["stop_stage"], SA.STAGE_POSITIVE_OBSERVED)
+
+        want_max_step = max(
+            (float(r["accepted_step_norm"]) for r in res.rounds if r["accepted_alpha"] is not None),
+            default=0.0,
+        )
+        self.assertGreater(want_max_step, 0.0)
+        self.assertEqual(st["max_step_norm"], want_max_step)
+
+        # Hand-count uncensored continuous student_t readings with I_m == 0 at endpoint z*:
+        pt_star = res.trajectory.point(1.0)
+        st_star = lk.State(
+            base.c,
+            np.where(pt_star.present, pt_star.y, 0.0),
+            pt_star.present,
+            laplace_glue.input_vector(base.c, SA.case_inputs_at(base, 1.0)),
+            slopes=True,
+            t=1.0,
+        )
+        hand_zero_curv = 0
+        for o_m, _, r_m in findings.items:
+            if o_m.kind == "continuous" and o_m.noise.family == "student_t" and r_m.kind == "value":
+                pred_m = lk.predict(o_m, st_star)
+                if o_m.id == "st_const_zero_slope":
+                    self.assertTrue(np.all(np.asarray(pred_m.slope, dtype=float) == 0.0))
+                if laplace_glue.student_t_positive_observed_is_zero(o_m, pred_m, r_m):
+                    hand_zero_curv += 1
+        self.assertEqual(hand_zero_curv, 2)  # st_x=25.0 + st_log_p_res=0.0 (st_const_zero_slope NOT counted)
+        self.assertEqual(st["pos_obs_zero_curv_count"], hand_zero_curv)
+
+        # d_ax = 0 node:
+        res_d0 = SA.marginalize_h0(base, dm, cfg, SA.make_findings(base, [(obs["obs_weak"], 1.0, 0.0, None)]))
+        self.assertTrue(res_d0.valid)
+        self.assertEqual((res_d0.stats["phase1_steps"], res_d0.stats["phase2_steps"]), (0, 0))
+        self.assertIsNone(res_d0.stats["stop_stage"])
+        self.assertIsNone(res_d0.stats["switch_round"])
+        self.assertEqual(res_d0.stats["max_step_norm"], 0.0)
+        self.assertIsNone(res_d0.stats["pos_obs_zero_curv_count"])
+
+        # trial_invalid node: all 6 stage diagnostics are None (no valid endpoint z*)
+        res_inv = SA.marginalize_h0(base, dm, cfg, SA.make_findings(base, [(obs["obs_ln_x"], 1.0, 0.0, None)]))
+        self.assertFalse(res_inv.valid)
+        self.assertIsNone(res_inv.stats["phase1_steps"])
+        self.assertIsNone(res_inv.stats["phase2_steps"])
+        self.assertIsNone(res_inv.stats["stop_stage"])
+        self.assertIsNone(res_inv.stats["switch_round"])
+        self.assertIsNone(res_inv.stats["max_step_norm"])
+        self.assertIsNone(res_inv.stats["pos_obs_zero_curv_count"])
 
 
 if __name__ == "__main__":

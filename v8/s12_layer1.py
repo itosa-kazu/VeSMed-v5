@@ -1,4 +1,4 @@
-"""写法约定 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1017 行）：逐条所见理论噪声峰值 ell_max、无前推观测残差 r_m、
+"""写法约定 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1018 行）：逐条所见理论噪声峰值 ell_max、无前推观测残差 r_m、
 10 个生理/区室块递归归属（排除 rx.*、00 与 11）以及高残差均摊块和 block_sums。
 
 本文件不执行任何 ODE 前推，所有数值门槛由调用方自 model_config.yaml 的 inference_config 读入。
@@ -55,7 +55,7 @@ def ell_max(obs: observe.Observation, reading: likelihood.Reading) -> float:
     """约定 12.1 第 2 条（907 行）：该条所见在最优预测下的理论噪声峰值 ell_m^max。
 
     - 连续量数值读数：取 mu = y_m 处的对数密度（写了 resolution 的取 mu = y_m 处的四舍五入区间对数概率）；
-    - 连续量单侧删失读数（"<x" / ">x"）：取区间概率上确界 ln 1 = 0.0（见下方临时读法注释）；
+    - 连续量单侧删失读数（"<x" / ">x"）：取区间概率上确界 ln 1 = 0.0（见下方第十九问认可注释）；
     - 二分类（第 9 节 813 行）：阳性取 ln p_max，阴性取 ln(1 - p_min)；
     - 有序等级（第 9 节 814 行）：首末档上确界为 1（ln 1 = 0.0），中间档在两相邻切点中点 (c_{k-1} + c_k) / 2 处取到。
     """
@@ -82,7 +82,7 @@ def ell_max(obs: observe.Observation, reading: likelihood.Reading) -> float:
 
     if obs.kind == "continuous":
         if rd.kind in ("below", "above"):
-            # 临时读法：约定 12.1 第 2 条（907 行）只写「区间读数取区间概率」，未单列单侧截断 "<x" / ">x" 的最优预测点；
+            # 第十九问认可：约定 12.1 第 2 条（907 行）只写「区间读数取区间概率」，未单列单侧截断 "<x" / ">x" 的最优预测点；
             # 若取 mu = x 处的 ln 0.5 会使预测深入该侧时 r_m < 0，故此处取单侧累积概率理论上确界 ln 1 = 0.0，保证 r_m >= 0，
             # 并在 analyze_layer1 / audit_residuals 中按 censored_ell_max_sup_zero_count 单独计数。
             return 0.0
@@ -92,7 +92,7 @@ def ell_max(obs: observe.Observation, reading: likelihood.Reading) -> float:
         if not math.isfinite(y):
             raise ValueError(f"{obs.id}: 连续量读数须为有限实数，读到 {rd.value!r}")
         if obs.noise.on == "log" and not (y > 0.0):
-            # 临时读法：约定第 9 节（810 行）on: log 读数恒 > 0；若直接调用时传入 y_m <= 0，避免 mu = y_m 触发 ln(0) - ln(0) = NaN：
+            # 第十九问认可：约定第 9 节（810 行）on: log 读数恒 > 0；若直接调用时传入 y_m <= 0，避免 mu = y_m 触发 ln(0) - ln(0) = NaN：
             # 有 resolution 且区间右界 y_m + r/2 > 0 时取 mu -> 0+ 概率上确界 ln 1 = 0.0，否则密度/概率恒为 0 取 -inf，并按 nonpositive_log_reading_count 计数。
             if obs.resolution is not None and (y + 0.5 * float(obs.resolution)) > 0.0:
                 return 0.0
@@ -225,7 +225,7 @@ def _eval_findings_detail(
             raise ValueError(f"{obs.id} @ {tf:g} h: 对数似然 ln p = {ll_f!r} 非法")
 
         # 约定 12.1 第 2 条（906 行）：r_m = ell_m^max - ln p(y_m | P(t_m))。
-        # 临时读法：连续量带 scale_rel（噪声宽度随 mu 变）或 on: log + resolution（对数尺度四舍五入区间几何中点异于 y_m）时，
+        # 第十九问认可：连续量带 scale_rel（噪声宽度随 mu 变）或 on: log + resolution（对数尺度四舍五入区间几何中点异于 y_m）时，
         # mu = y_m 处的密度/区间概率未必是全局对 mu 的上确界，r_m 可能略小于 0；此处严禁夹断为 0，原样保留并分类计数、按 id 列出。
         rm = float(emax - ll_f)
         if rm < 0.0:
@@ -255,7 +255,7 @@ def _eval_findings_detail(
 
 
 def residuals(findings: laplace_glue.Findings, states: Any) -> np.ndarray:
-    """约定 12.1 第 2 条（905–907 行）、12.3 第 1 条（1004 行）与 12.4 第 4 条（1043 行）：
+    """约定 12.1 第 2 条（905–907 行）、12.3 第 1 条（1005 行）与 12.4 第 4 条（1044 行）：
     在给定状态序列/代表轨迹 ``states`` 上逐条计算 r_m = ell_m^max - ln p(y_m | P(t_m))（t_m = t_obs - delay_h）。"""
     r_out, _, _, _ = _eval_findings_detail(findings, states)
     return r_out
@@ -317,7 +317,7 @@ def _expand_obs_blocks(model: Any, obs: observe.Observation) -> tuple[tuple[str,
         elif schema.in_schema_dir(norm_file) and base_file in EXCLUDED_SCHEMA_FILES:
             continue
         else:
-            # 临时读法：约定 12.1 第 2 条（908–910 行）固定按 model/patient_schema/ 下 01–10 共 10 个文件名归块、00 与 11 不归块；
+            # 第十九问认可：约定 12.1 第 2 条（908–910 行）固定按 model/patient_schema/ 下 01–10 共 10 个文件名归块、00 与 11 不归块；
             # 若小型玩具测试模型把非 rx.* 状态格写在其他文件名（如 patient_schema/cells.yaml），不捏造第 11 个块名，
             # 仅不归入 01–10 任一块，并在 analyze_layer1 中按 unmapped_schema_cell_reads_count 单独计数列出。
             unmapped_cells.append(cname)
@@ -337,7 +337,7 @@ def block_sums(
     B: Sequence[Sequence[str]],
     only_above: float,
 ) -> dict[str, float]:
-    """约定 12.1 第 2 条（911 行）与 12.3 路 B 第一款（1017 行）：
+    """约定 12.1 第 2 条（911 行）与 12.3 路 B 第一款（1018 行）：
     对每条满足 r_m > only_above 且 B_m >= 1 的所见，将 r_m / B_m 均摊累加进所属各块（B_m = 0 不计入任何块）。"""
     if not (isinstance(only_above, (int, float)) and not isinstance(only_above, bool) and math.isfinite(float(only_above))):
         raise ValueError(f"only_above 须为有限实数，读到 {only_above!r}")
@@ -429,7 +429,7 @@ def analyze_layer1(
     states: Any,
     config: model_config.Config,
 ) -> Layer1Report:
-    """执行 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1017 行）块和汇总，收集全部边界与临时读法计数。"""
+    """执行 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1018 行）块和汇总，收集全部边界与临时读法计数。"""
     thresh = _nonneg_real(config.inference, ITEM_THRESHOLD_KEY)
     r_vec, emax_vec, ll_vec, diag = _eval_findings_detail(findings, states)
 

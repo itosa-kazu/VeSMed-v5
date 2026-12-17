@@ -1,5 +1,5 @@
-"""A model_config.yaml for the toy models of the tests (写法约定 t6k 0.1: every model directory has one; without it the
-model is not read).  Given numbers: the values of model/model_config.yaml (5 + 55 keys), comments left out.
+"""A model_config.yaml for the toy models of the tests (写法约定 t6q 0.1: every model directory has one; without it the
+model is not read).  Given numbers: the values of model/model_config.yaml (5 + 56 keys), comments left out.
 ``write(root)`` puts it at the top of a model directory unless the test wrote its own."""
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ inference_config:
   active_axis_min_info: 0.05
   active_axis_min_grad: 0.25
   ax_gn_steps: 12
+  ax_gn_switch_q_nats: 5.0
   ax_gn_tol_nats: 0.05
   ax_gn_backtrack_max: 8
   ax_refine_mass_cover: 0.99

@@ -1,4 +1,4 @@
-"""The new search of 写法约定 t6p section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
+"""The new search of 写法约定 t6q section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
@@ -15,7 +15,7 @@ The new path copies inference_config into the result as read, reads the case, wa
 coarse sweep, decomposes H0 observation residuals across the 10 blocks, evaluates H0 and refines single diseases until
 the stopping rule triggers, writes node-level numbers and all counts into ``res["s12"]`` (without dumping full state
 trajectories or large matrices), and stops by name at ``12.3`` (not built yet) with its own exit code.  A baseline or
-clock-shift stop (12.2 第 5 条 scenario B / line 996) stops by name with ``EXIT_SCENARIO_B``.  The old search
+clock-shift stop (12.2 第 5 条 scenario B / line 997) stops by name with ``EXIT_SCENARIO_B``.  The old search
 (``--search old``, the default) does not come here.
 """
 from __future__ import annotations
@@ -158,7 +158,7 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
             {f"axis_stop_{e.name}": 1},
             "12.2 第 2 条",
         )
-    out["h0"] = s12_search.summarize_h0(srch.h0)
+    out["h0"] = s12_search.summarize_h0(srch.h0, elapsed_s=srch.h0_seconds)
     out["single_search"] = srch.summary_single_search()
     out["single_search"]["seconds_total"] = time.perf_counter() - clock_search
     out["posterior"] = srch.summary_posterior()
@@ -181,7 +181,7 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     agg_counts["not_built"] = 1
 
     out["built"] = list(BUILT)
-    words = f"新路（约定 t6p 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
+    words = f"新路（约定 t6q 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
     return stop(out, words, EXIT_NOT_BUILT, agg_counts, NEXT)
 
 

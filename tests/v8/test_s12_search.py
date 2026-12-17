@@ -1,4 +1,4 @@
-"""12.4 第 1、2、4 条 (lines 1030-1034, 1038-1043) & s12 orchestration up to 12.3:
+"""12.4 第 1、2、4 条 (lines 1031-1035, 1039-1044) & s12 orchestration up to 12.3:
 - mandatory H0 and _unlisted_disease (even when _unlisted_disease has L1 = -inf);
 - single-disease refinement order (L1 > -inf descending) and 3-clause simultaneous stopping rule, single_max_refined cap,
   and candidate exhaustion, with per-clause first-met step and numbers;
@@ -280,7 +280,7 @@ class TestSingleSearchOrderAndStopping(unittest.TestCase):
 
 
 class TestQuantilesAndOnsetIntensityReport(unittest.TestCase):
-    """12.4 第 4 条 lines 1040-1042: discrete weighted quantiles on given (value, weight) tables and single-disease report."""
+    """12.4 第 4 条 lines 1041-1043: discrete weighted quantiles on given (value, weight) tables and single-disease report."""
 
     def test_weighted_quantiles_exact_on_given_tables_with_ties_and_boundaries(self):
         # 1) Unsorted input, exact cumulative thresholds (first cum >= q, no interpolation)
@@ -366,7 +366,7 @@ class TestQuantilesAndOnsetIntensityReport(unittest.TestCase):
 
 
 class TestAuditAndEndToEndS12(unittest.TestCase):
-    """12.4 第 4 条 line 1043 4-item audit on given representative trajectory, and end-to-end s12.run stopping at 12.3."""
+    """12.4 第 4 条 line 1044 4-item audit on given representative trajectory, and end-to-end s12.run stopping at 12.3."""
 
     def test_audit_item3_on_given_representative_trajectory_and_four_audit_items(self):
         m = Model().cell("d.x", scale="signed", category="balance", mean=0.0)
@@ -510,13 +510,39 @@ observations:
         self.assertEqual(set(s["onset_and_intensity"]), {"_unlisted_disease", "toy_a", "toy_b"})
         self.assertNotIn("()", s["onset_and_intensity"])
 
-        # No full trajectory or state matrix dumped in h0 or single_search
+        # No full trajectory or state matrix dumped in h0 or single_search; t6q timing & node diagnostics present
         self.assertNotIn("trajectory", s["h0"])
         self.assertNotIn("H_ax", s["h0"])
+        self.assertIsInstance(s["h0"]["elapsed_s"], float)
+        self.assertGreaterEqual(s["h0"]["elapsed_s"], 0.0)
+        for diag_key in (
+            "phase1_steps",
+            "phase2_steps",
+            "stop_stage",
+            "switch_round",
+            "max_step_norm",
+            "pos_obs_zero_curv_count",
+        ):
+            self.assertIn(diag_key, s["h0"])
+        self.assertEqual(s["h0"]["phase1_steps"] + s["h0"]["phase2_steps"], s["h0"]["counts"]["gn_steps"])
         for did_entry in s["single_search"]["diseases"].values():
             self.assertNotIn("representative_trajectory", did_entry)
             self.assertTrue(did_entry["nodes"])
             self.assertIn("counts", did_entry)
+            self.assertIsInstance(did_entry["elapsed_s"], float)
+            self.assertGreaterEqual(did_entry["elapsed_s"], 0.0)
+            self.assertIn("r_ok_nl_minus_lin_min", did_entry["counts"])
+            self.assertIn("r_ok_nl_minus_lin_max", did_entry["counts"])
+            for r_diag in did_entry["r_diagnostics"]:
+                for diag_key in (
+                    "phase1_steps",
+                    "phase2_steps",
+                    "stop_stage",
+                    "switch_round",
+                    "max_step_norm",
+                    "pos_obs_zero_curv_count",
+                ):
+                    self.assertIn(diag_key, r_diag)
 
     def test_missing_or_invalid_inference_config_keys_raise(self):
         cfg = _config.config()

@@ -1,9 +1,9 @@
-"""12.2 第 3 条 (lines 970-979): single-disease 2D fixed-budget graded partition quadrature (s12_single),
-covering Step A chronic right-tail fallback extension (line 971), Step B level-2 / level-3 subdivision,
-M_coarse == M_all vs M_coarse != M_all remainder / plateau cells, and unified partition generation order (lines 972-976),
+"""12.2 第 3 条 (lines 971-980): single-disease 2D fixed-budget graded partition quadrature (s12_single),
+covering Step A chronic right-tail fallback extension (line 972), Step B level-2 / level-3 subdivision,
+M_coarse == M_all vs M_coarse != M_all remainder / plateau cells, and unified partition generation order (lines 973-977),
 Step C shared active-axis selection (12.2 第 2 条 line 951), upgrade set R, weighted nonlinear offset delta_bar,
-partition sum E(d), diagnostic E2(d), scenario C/D failure accounting (12.2 第 5 条 lines 994-995), and LOO observation
-subsets (12.4 第 5 条 lines 1049-1053).
+partition sum E(d), diagnostic E2(d), scenario C/D failure accounting (12.2 第 5 条 lines 995-996), and LOO observation
+subsets (12.4 第 5 条 lines 1050-1054).
 
 Given tables and small self-contained toy systems only; no patient is fabricated."""
 from __future__ import annotations
@@ -1367,6 +1367,15 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
         self.assertEqual(res_nf.nodes[r0].failure_reason, SS.NL_MARGINAL_NONFINITE)
         self.assertFalse(res_nf.r_diagnostics[0].valid)
         self.assertEqual(res_nf.r_diagnostics[0].failure_reason, SS.NL_MARGINAL_NONFINITE)
+        for none_field in (
+            "phase1_steps",
+            "phase2_steps",
+            "stop_stage",
+            "switch_round",
+            "max_step_norm",
+            "pos_obs_zero_curv_count",
+        ):
+            self.assertIsNone(getattr(res_nf.r_diagnostics[0], none_field), none_field)
         dumped_nf = json.loads(json.dumps(res_nf.to_dict(), allow_nan=False))
         self.assertEqual(dumped_nf["counts"]["trial_invalid"], 1)
         self.assertEqual(dumped_nf["counts"]["trial_invalid_r_nonfinite"], 1)
@@ -1388,6 +1397,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
             "refine_plateau_gap_nats",
             "refine_plateau_max_extra_cells",
             "refine_chronic_tail_cells",
+            "ax_gn_switch_q_nats",
             "ax_gn_tol_nats",
             "ax_refine_mass_cover",
             "ax_refine_max_nodes",
@@ -1411,8 +1421,8 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
 
 
 class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
-    """t6p 12.2 第 2 条 line 951 & 第 3 条 lines 971-979: active-select fallback counters/rank, retained translation
-    counters, five tie-break counters, fewer-valid-L1 take-all, all-L2-invalid skip-L3, unified generation order (976),
+    """t6q 12.2 第 2 条 line 951 & 第 3 条 lines 972-980: active-select fallback counters/rank, retained translation
+    counters, five tie-break counters, fewer-valid-L1 take-all, all-L2-invalid skip-L3, unified generation order (977),
     and GN stop-reason / endpoint q_rem accounting."""
 
     def test_active_select_fallback_rank_separate_from_linear_invalid_and_all_fail_boundary(self):
@@ -1591,7 +1601,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         ):
             self.assertEqual(res_asym.counts[tb_key], 0, tb_key)
 
-        # 2) Step A tie-break counters (12.2 line 971): chronic disease (u_max > u_hi)
+        # 2) Step A tie-break counters (12.2 line 972): chronic disease (u_max > u_hi)
         chronic_yaml = (
             "disease_id: chronic_tb_d\n"
             "name_ja: 慢同値\n"
@@ -1647,7 +1657,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_rt.counts["tie_break_step_a_right_suppressed"], 0)
         self.assertTrue(res_rt.counts["tail_triggered"])
 
-        # 3) Step B split cutoff tie-break (12.2 lines 972-973) & Level-3 zoom tie-break (12.2 line 974):
+        # 3) Step B split cutoff tie-break (12.2 lines 973-974) & Level-3 zoom tie-break (12.2 line 975):
         sym_yaml = (
             "disease_id: sym_d\n"
             "name_ja: 対称病\n"
@@ -1687,7 +1697,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_l3.counts["tie_break_step_b_split_cutoff"], 0)
         self.assertEqual(res_l3.counts["tie_break_level3_zoom"], 1)
 
-        # 4) Unified partition generation order (12.2 line 976: surviving L2 -> L3 -> retained / plateau L1) &
+        # 4) Unified partition generation order (12.2 line 977: surviving L2 -> L3 -> retained / plateau L1) &
         #    active-select tie-break across all three segments:
         self.assertEqual(
             [n.source for n in res_sb.nodes],
@@ -1787,7 +1797,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_tie2.counts["active_select_reference_rank"], 3)
 
     def test_fewer_valid_l1_take_all_and_all_l2_invalid_skip_l3_and_gn_stop_counts(self):
-        # 1) level1_valid_fewer_than_refine_all_taken (12.2 line 973): triggered (2 < 5) vs untriggered (2 >= 2 & 0 valid)
+        # 1) level1_valid_fewer_than_refine_all_taken (12.2 line 974): triggered (2 < 5) vs untriggered (2 >= 2 & 0 valid)
         crash_yaml = (
             "disease_id: crash_fewer_d\n"
             "name_ja: 越界\n"
@@ -1855,8 +1865,10 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
 
         res_zero_valid = SS.evaluate_single(dm, base, sw.diseases["crash_fewer_d"], rd, sw.m_coarse, cfg_fewer)
         self.assertEqual(res_zero_valid.counts["level1_valid_fewer_than_refine_all_taken"], 0)
+        self.assertIsNone(res_zero_valid.counts["r_ok_nl_minus_lin_min"])
+        self.assertIsNone(res_zero_valid.counts["r_ok_nl_minus_lin_max"])
 
-        # 2) level2_all_invalid_skip_level3 (12.2 line 974): all 4 L2 subcells fail at z = 0 -> skip L3, keep zero-weight
+        # 2) level2_all_invalid_skip_level3 (12.2 line 975): all 4 L2 subcells fail at z = 0 -> skip L3, keep zero-weight
         #    L2 placeholders preserving disjoint partition area while retained L1 cell survives!
         bad_zero = SA.ZeroResult(
             False,
@@ -1900,6 +1912,17 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         for d_item in res_q.r_diagnostics:
             self.assertEqual(d_item.stop_reason, SA.STOP_Q_REM_TOL)
             self.assertLessEqual(d_item.q_rem_star, 0.05)
+            self.assertIsInstance(d_item.phase1_steps, int)
+            self.assertIsInstance(d_item.phase2_steps, int)
+            self.assertGreaterEqual(d_item.phase1_steps, 0)
+            self.assertGreaterEqual(d_item.phase2_steps, 0)
+            self.assertEqual(d_item.stop_stage, SA.STAGE_POSITIVE_OBSERVED)
+            self.assertGreaterEqual(d_item.max_step_norm, 0.0)
+            self.assertEqual(d_item.max_step_norm > 0.0, (d_item.phase1_steps + d_item.phase2_steps) > 0)
+            self.assertEqual(d_item.pos_obs_zero_curv_count, 0)
+        want_shifts_q = [d_item.nl_minus_lin for d_item in res_q.r_diagnostics if d_item.valid]
+        self.assertEqual(res_q.counts["r_ok_nl_minus_lin_min"], min(want_shifts_q))
+        self.assertEqual(res_q.counts["r_ok_nl_minus_lin_max"], max(want_shifts_q))
 
         # 3b) ax_gn_steps = 1, ax_gn_tol_nats = 1e-9 -> stops by max_steps:
         cfg_ms = dataclasses.replace(
@@ -1913,7 +1936,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
             self.assertEqual(d_item.stop_reason, SA.STOP_MAX_STEPS)
             self.assertTrue(math.isfinite(d_item.q_rem_star))
 
-        # 3c) t6p line 966 changed default ax_gn_backtrack_max from 4 -> 8:
+        # 3c) t6p line 966 (t6q line 965) changed default ax_gn_backtrack_max from 4 -> 8:
         #     - On rd_zero = [(obs_x, 1.0, 0.0, None)], H_ax along d.x loadings v = (1.2, -0.4) has eigenvalue 7.4, so the
         #       8th halving trial (alpha = 1/128) reaches x_try = 1/592 < 0.003125 inside the narrow improvement basin and
         #       then stops by q_rem_tol (whereas ax_gn_backtrack_max = 4 stopped at alpha = 1/8 with not_improved).
@@ -1937,6 +1960,10 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         dumped_ni = json.loads(json.dumps(res_ni.to_dict(), allow_nan=False))
         self.assertEqual(dumped_ni["counts"]["gn_stop_not_improved"], res_ni.counts["r_ok_size"])
         self.assertIsNotNone(dumped_ni["r_diagnostics"][0]["q_rem_star"])
+        self.assertEqual(dumped_ni["r_diagnostics"][0]["phase1_steps"], 0)
+        self.assertEqual(dumped_ni["r_diagnostics"][0]["phase2_steps"], 0)
+        self.assertEqual(dumped_ni["r_diagnostics"][0]["max_step_norm"], 0.0)
+        self.assertIn(dumped_ni["r_diagnostics"][0]["stop_stage"], (SA.STAGE_FISHER, SA.STAGE_POSITIVE_OBSERVED))
 
 
 if __name__ == "__main__":
