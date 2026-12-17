@@ -37,7 +37,7 @@ inference_config:
   active_axis_min_grad: 0.25
   ax_gn_steps: 12
   ax_gn_tol_nats: 0.05
-  ax_gn_backtrack_max: 4
+  ax_gn_backtrack_max: 8
   ax_refine_mass_cover: 0.99
   ax_refine_max_nodes: 8
   dual_is_samples: 64

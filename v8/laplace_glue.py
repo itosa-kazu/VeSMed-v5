@@ -3,12 +3,15 @@ as what ``laplace`` takes.  No reading of the convention is made here; every num
 
 - ``Findings`` is a ``laplace.Likelihood``: the case's readings (observation, case hour, raw value, unit), the
   state asked for at t - delay_h (``likelihood.state_time``); logp and ∂logp/∂y from ``likelihood.loglik`` times
-  ``Prediction.slope``; the curvature rows R = sqrt(Fisher information of the reading about the predicted value)
-  × slope (binary: 1/(p(1-p)); ordinal: Σ_k P_k (d ln P_k/dη)²; a continuous value: the location-scale
-  information of its noise family, (g'/s)² + 2 (s'/s)² for normal, (ν+1)/(ν+3) (g'/s)² + 2ν/(ν+3) (s'/s)² for
-  student_t, g = ln on a log scale; a "<x" / ">x" reading: the information of the indicator Y < x,
-  (f dz/dμ)² / (F (1 - F))).  A reading whose prediction cannot be computed makes logp -inf and is named in
-  ``problems``.  A reading with ``resolution`` gets the information of the unrounded value.
+  ``Prediction.slope``; the curvature rows R = sqrt(I_m) × slope under an explicit, mandatory curvature mode:
+  ``CURVATURE_EXPECTED_FISHER`` (写法约定 t6p 12.1 第 3 条 line 924, 12.2 第 2 条 line 951, and old Laplace path:
+  binary 1/(p(1-p)); ordinal Σ_k P_k (d ln P_k/dη)²; uncensored normal (g'/s)² + 2 (s'/s)²; uncensored student_t
+  (ν+1)/(ν+3) (g'/s)² + 2ν/(ν+3) (s'/s)²; "<x" / ">x" (f dz/dμ)² / (F (1 - F))) or ``CURVATURE_POSITIVE_OBSERVED``
+  (写法约定 t6p 12.2 第 2 条 lines 958-963: uncensored continuous student_t uses positive-part observed information
+  max(0, (ν+1)/(ν+r²)² [(ν-r²)(g'/s)² + 4ν r (g'/s)(s'/s) + 2ν r² (s'/s)²]) with r = (g(y) - g(μ))/s, while all
+  other observation/reading kinds share the exact expected-Fisher code path).  A reading whose prediction cannot be
+  computed makes logp -inf and is named in ``problems``.  A reading with ``resolution`` gets the information of the
+  unrounded value.
 - ``Onsets`` is a ``laplace.Hypothesis``: one onset per (disease, label); the onset's actions are the disease's
   on_onset, its local inputs (time since onset = 0 with slope 1, intensity = ξ) those its system reads.  A disease
   with fluxes joins the system at its onset (b6 第 13 条): each onset carries ``disease.compiled_for`` of the
@@ -38,6 +41,21 @@ import numpy as np
 
 from . import disease as D, integrate_sens, laplace, likelihood as lk
 from .integrate_sens import DIFF
+
+CURVATURE_EXPECTED_FISHER = "expected_fisher"
+CURVATURE_POSITIVE_OBSERVED = "positive_observed"
+_CURVATURE_MODES: tuple[str, str] = (
+    CURVATURE_EXPECTED_FISHER,
+    CURVATURE_POSITIVE_OBSERVED,
+)
+
+
+def _check_curvature_mode(mode: str) -> str:
+    if not isinstance(mode, str) or mode not in _CURVATURE_MODES:
+        raise ValueError(
+            f"曲率口径只认 {CURVATURE_EXPECTED_FISHER!r} / {CURVATURE_POSITIVE_OBSERVED!r}，读到 {mode!r}"
+        )
+    return mode
 
 
 
@@ -83,18 +101,98 @@ def fisher(o, pred: lk.Prediction, r: lk.Reading) -> float:
     return (dg / s) ** 2 + 2.0 * (ds / s) ** 2
 
 
-def information_row(o, pred: lk.Prediction, r: lk.Reading, slope: np.ndarray) -> np.ndarray:
-    """R = sqrt(Fisher information about the predicted value) × slope (d predicted value / d cells): the reading's
-    curvature row.
+def _student_t_observed_scalar_raw(nu: float, res: float, a: float, b: float) -> float:
+    """Raw scalar observed information (before ``max(0, ·)``, 写法约定 t6p 12.2 第 2 条 line 962):
+    ``(nu + 1) / (nu + r^2)^2 * [(nu - r^2) a^2 + 4 nu r a b + 2 nu r^2 b^2]`` for finite ``res``."""
+    if not (math.isfinite(res) and math.isfinite(a) and math.isfinite(b)):
+        return math.nan
+    r2 = res * res
+    nr2 = nu + r2
+    denom = nr2 * nr2
+    if math.isfinite(denom):
+        a2, b2 = a * a, b * b
+        if not (math.isfinite(a2) and math.isfinite(b2)):
+            return math.nan
+        return ((nu + 1.0) / denom) * ((nu - r2) * a2 + 4.0 * nu * res * a * b + 2.0 * nu * r2 * b2)
+    # |res| > ~1e77 where (nu + r^2)^2 overflows float64: factor out r^4 via u = 1 / res (exact algebraic identity).
+    u = 1.0 / res
+    u2 = u * u
+    du = 1.0 + nu * u2
+    a2, b2 = a * a, b * b
+    if not (math.isfinite(a2) and math.isfinite(b2)):
+        return math.nan
+    bracket_scaled = (nu * u2 - 1.0) * a2 + (4.0 * nu * u) * (a * b) + (2.0 * nu) * b2
+    return (((nu + 1.0) * u) / (du * du)) * (bracket_scaled * u)
+
+
+def student_t_observed_info_raw(o, pred: lk.Prediction, r: lk.Reading) -> float:
+    """Uncensored continuous ``student_t`` observed scalar information about ``mu`` before ``max(0, ·)``
+    (写法约定 t6p 12.2 第 2 条 lines 961-963, unrounded continuous formula whether or not ``o.resolution`` is set)."""
+    if o.kind != "continuous" or o.noise.family != "student_t":
+        raise ValueError(f"{o.id}: student_t_observed_info_raw 只用于连续 student_t 检查")
+    if r.kind != "value":
+        raise ValueError(f"{o.id}: 未删失连续检查读数要是具体数值")
+    mu = pred.value
+    s, ds = lk._sigma(o, mu)
+    res = (lk._g(o, float(r.value)) - lk._g(o, mu)) / s
+    if not math.isfinite(res):
+        return math.nan
+    dg = 1.0 / mu if o.noise.on == "log" else 1.0
+    return _student_t_observed_scalar_raw(float(o.noise.df), res, dg / s, ds / s)
+
+
+def information_row(o, pred: lk.Prediction, r: lk.Reading, slope: np.ndarray, mode: str) -> np.ndarray:
+    """R = sqrt(I_m) × slope (d predicted value / d cells): the reading's curvature row under ``mode``
+    (``CURVATURE_EXPECTED_FISHER`` or ``CURVATURE_POSITIVE_OBSERVED``, mandatory with no default;
+    写法约定 t6p 12.1 line 924 & 12.2 lines 951, 958-963).
 
     A continuous reading on the log scale informs g = ln mu; about mu its information carries g'² = 1/mu² (a value:
     c (g'/s)²; a "<x" / ">x": (f dz/dmu)² / (F (1 - F)), dz/dmu ∝ 1/mu).  A point of the fit that predicts a value near
     0 (a log-stored cell walked far down and read back through exp(...)) makes that square leave the floating-point
     range (Python raises OverflowError on it; a 0 in F (1 - F) raises ZeroDivisionError), while R itself, the
     information about g times dg/d cells = slope / mu, is an ordinary number.  Where the information about mu is a
-    number, R is formed as before (``fisher``).  Where it is not, nothing is squared on the scale of mu: the
-    information about g (for "<x" / ">x" the ratio f / sqrt(F (1 - F)) taken from the log density and the log tails)
-    times g' · slope, with the reciprocal of mu meeting the slope first."""
+    number, R is formed on the mu scale.  Where it is not, nothing is squared on the scale of mu: the information
+    about g (for "<x" / ">x" the ratio f / sqrt(F (1 - F)) taken from the log density and the log tails) times
+    g' · slope, with the reciprocal of mu meeting the slope first."""
+    _check_curvature_mode(mode)
+    if (
+        mode == CURVATURE_POSITIVE_OBSERVED
+        and o.kind == "continuous"
+        and r.kind not in ("below", "above")
+        and o.noise.family == "student_t"
+    ):
+        if r.kind != "value":
+            raise ValueError(f"{o.id}: 连续检查的读数要一个数、<数 或 >数")
+        slope_arr = np.asarray(slope, dtype=float)
+        log = o.noise.on == "log"
+        mu = pred.value
+        s, ds = lk._sigma(o, mu)
+        y = float(r.value)
+        res = (lk._g(o, y) - lk._g(o, mu)) / s
+        # 临时读法（约定 12.2 第 2 条 961-963 行）：on: log 且 y <= 0（含带 resolution 的读数）或 mu <= 0 时，
+        # 未取整连续式 g(x) = ln x 不在定义域 (0, +inf) 内，r_m 不是有限实数；此处不按 r_m -> -inf 极限静默置 0，
+        # 而返回 NaN 曲率行交由主轴件按场景 D（SLOPES_NONFINITE，标明 positive_observed）处理并记计数
+        # pos_obs_nonpositive_log_reading_count。
+        if not math.isfinite(res):
+            return np.full(slope_arr.shape, math.nan, dtype=float)
+        nu = float(o.noise.df)
+        if not log:
+            raw = _student_t_observed_scalar_raw(nu, res, 1.0 / s, ds / s)
+            if not math.isfinite(raw):
+                return np.full(slope_arr.shape, math.nan, dtype=float)
+            info = raw if raw > 0.0 else 0.0
+            return math.sqrt(info) * slope
+        q, w = 1.0 / mu / s, ds / s
+        if math.isfinite(q * q) and math.isfinite(w * w):
+            raw = _student_t_observed_scalar_raw(nu, res, q, w)
+            if math.isfinite(raw):
+                info = raw if raw > 0.0 else 0.0
+                return math.sqrt(info) * slope
+        raw_g = _student_t_observed_scalar_raw(nu, res, 1.0 / s, ds * mu / s)
+        if not math.isfinite(raw_g):
+            return np.full(slope_arr.shape, math.nan, dtype=float)
+        info_g = raw_g if raw_g > 0.0 else 0.0
+        return math.sqrt(info_g) * (slope_arr / mu)
     if o.kind != "continuous":
         return math.sqrt(fisher(o, pred, r)) * slope
     log = o.noise.on == "log"
@@ -142,9 +240,11 @@ class Findings:
         self.inputs_at = inputs_at or (lambda t: {})
         self.problems: list[str] = []
 
-    def read(self, ys: np.ndarray, present: np.ndarray, slopes: bool = True):
+    def read(self, ys: np.ndarray, present: np.ndarray, mode: str, slopes: bool = True):
         """(each reading's log-likelihood (-inf where its prediction fails), their sum in time order, grad, rows);
+        ``mode`` is mandatory (``CURVATURE_EXPECTED_FISHER`` or ``CURVATURE_POSITIVE_OBSERVED``);
         without ``slopes`` the grad and rows stay empty."""
+        _check_curvature_mode(mode)
         n = self.c.n
         grad, rows, each = np.zeros((len(self.times), n)), [[] for _ in self.times], np.full(len(self.items), -math.inf)
         total = 0.0
@@ -166,21 +266,21 @@ class Findings:
                 if slopes:
                     slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
                     grad[k] += d * slope
-                    rows[k].append(information_row(o, pred, r, slope))
+                    rows[k].append(information_row(o, pred, r, slope, mode))
         return each, total, grad, rows
 
     def __call__(self, ys: np.ndarray, present: np.ndarray) -> laplace.Reading:
-        _, total, grad, rows = self.read(ys, present)
+        _, total, grad, rows = self.read(ys, present, CURVATURE_EXPECTED_FISHER)
         logp = -math.inf if self.problems else total
         return laplace.Reading(logp, grad, [np.array(r, dtype=float).reshape(-1, self.c.n) for r in rows])
 
     def each(self, ys: np.ndarray, present: np.ndarray) -> np.ndarray:
         """Every reading's own log-likelihood at one course, in the readings' order (values only, no slopes)."""
-        return self.read(ys, present, slopes=False)[0]
+        return self.read(ys, present, CURVATURE_EXPECTED_FISHER, slopes=False)[0]
 
     def value(self, ys: np.ndarray, present: np.ndarray) -> float:
         """log p(findings | course) as ``__call__`` gives it, without slopes."""
-        _, total, _, _ = self.read(ys, present, slopes=False)
+        _, total, _, _ = self.read(ys, present, CURVATURE_EXPECTED_FISHER, slopes=False)
         return -math.inf if self.problems else total
 
     def subset(self, keep: Sequence[int]) -> "Findings":

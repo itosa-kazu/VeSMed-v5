@@ -1,9 +1,9 @@
-"""12.2 第 3 条 (lines 966-975): single-disease 2D fixed-budget graded partition quadrature (s12_single),
-covering Step A chronic right-tail fallback extension (line 967), Step B level-2 / level-3 subdivision,
-M_coarse == M_all vs M_coarse != M_all remainder / plateau cells, and unified partition generation order (lines 968-972),
+"""12.2 第 3 条 (lines 970-979): single-disease 2D fixed-budget graded partition quadrature (s12_single),
+covering Step A chronic right-tail fallback extension (line 971), Step B level-2 / level-3 subdivision,
+M_coarse == M_all vs M_coarse != M_all remainder / plateau cells, and unified partition generation order (lines 972-976),
 Step C shared active-axis selection (12.2 第 2 条 line 951), upgrade set R, weighted nonlinear offset delta_bar,
-partition sum E(d), diagnostic E2(d), scenario C/D failure accounting (12.2 第 5 条 lines 990-991), and LOO observation
-subsets (12.4 第 5 条 lines 1045-1049).
+partition sum E(d), diagnostic E2(d), scenario C/D failure accounting (12.2 第 5 条 lines 994-995), and LOO observation
+subsets (12.4 第 5 条 lines 1049-1053).
 
 Given tables and small self-contained toy systems only; no patient is fabricated."""
 from __future__ import annotations
@@ -1411,8 +1411,8 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
 
 
 class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
-    """t6n 12.2 第 2 条 line 951 & 第 3 条 lines 967-975: active-select fallback counters/rank, retained translation
-    counters, five tie-break counters, fewer-valid-L1 take-all, all-L2-invalid skip-L3, unified generation order (972),
+    """t6p 12.2 第 2 条 line 951 & 第 3 条 lines 971-979: active-select fallback counters/rank, retained translation
+    counters, five tie-break counters, fewer-valid-L1 take-all, all-L2-invalid skip-L3, unified generation order (976),
     and GN stop-reason / endpoint q_rem accounting."""
 
     def test_active_select_fallback_rank_separate_from_linear_invalid_and_all_fail_boundary(self):
@@ -1591,7 +1591,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         ):
             self.assertEqual(res_asym.counts[tb_key], 0, tb_key)
 
-        # 2) Step A tie-break counters (12.2 line 967): chronic disease (u_max > u_hi)
+        # 2) Step A tie-break counters (12.2 line 971): chronic disease (u_max > u_hi)
         chronic_yaml = (
             "disease_id: chronic_tb_d\n"
             "name_ja: 慢同値\n"
@@ -1647,7 +1647,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_rt.counts["tie_break_step_a_right_suppressed"], 0)
         self.assertTrue(res_rt.counts["tail_triggered"])
 
-        # 3) Step B split cutoff tie-break (12.2 lines 968-969) & Level-3 zoom tie-break (12.2 line 970):
+        # 3) Step B split cutoff tie-break (12.2 lines 972-973) & Level-3 zoom tie-break (12.2 line 974):
         sym_yaml = (
             "disease_id: sym_d\n"
             "name_ja: 対称病\n"
@@ -1687,7 +1687,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_l3.counts["tie_break_step_b_split_cutoff"], 0)
         self.assertEqual(res_l3.counts["tie_break_level3_zoom"], 1)
 
-        # 4) Unified partition generation order (12.2 line 972: surviving L2 -> L3 -> retained / plateau L1) &
+        # 4) Unified partition generation order (12.2 line 976: surviving L2 -> L3 -> retained / plateau L1) &
         #    active-select tie-break across all three segments:
         self.assertEqual(
             [n.source for n in res_sb.nodes],
@@ -1787,7 +1787,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_tie2.counts["active_select_reference_rank"], 3)
 
     def test_fewer_valid_l1_take_all_and_all_l2_invalid_skip_l3_and_gn_stop_counts(self):
-        # 1) level1_valid_fewer_than_refine_all_taken (12.2 line 969): triggered (2 < 5) vs untriggered (2 >= 2 & 0 valid)
+        # 1) level1_valid_fewer_than_refine_all_taken (12.2 line 973): triggered (2 < 5) vs untriggered (2 >= 2 & 0 valid)
         crash_yaml = (
             "disease_id: crash_fewer_d\n"
             "name_ja: 越界\n"
@@ -1856,7 +1856,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         res_zero_valid = SS.evaluate_single(dm, base, sw.diseases["crash_fewer_d"], rd, sw.m_coarse, cfg_fewer)
         self.assertEqual(res_zero_valid.counts["level1_valid_fewer_than_refine_all_taken"], 0)
 
-        # 2) level2_all_invalid_skip_level3 (12.2 line 970): all 4 L2 subcells fail at z = 0 -> skip L3, keep zero-weight
+        # 2) level2_all_invalid_skip_level3 (12.2 line 974): all 4 L2 subcells fail at z = 0 -> skip L3, keep zero-weight
         #    L2 placeholders preserving disjoint partition area while retained L1 cell survives!
         bad_zero = SA.ZeroResult(
             False,
@@ -1913,10 +1913,22 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
             self.assertEqual(d_item.stop_reason, SA.STOP_MAX_STEPS)
             self.assertTrue(math.isfinite(d_item.q_rem_star))
 
-        # 3c) sharp_single_d with obs_x = 0.0 -> stops by not_improved:
+        # 3c) t6p line 966 changed default ax_gn_backtrack_max from 4 -> 8:
+        #     - On rd_zero = [(obs_x, 1.0, 0.0, None)], H_ax along d.x loadings v = (1.2, -0.4) has eigenvalue 7.4, so the
+        #       8th halving trial (alpha = 1/128) reaches x_try = 1/592 < 0.003125 inside the narrow improvement basin and
+        #       then stops by q_rem_tol (whereas ax_gn_backtrack_max = 4 stopped at alpha = 1/8 with not_improved).
+        #     - On rd_y = [(obs_y, 1.0, 1.0, None)], d.y loadings (0.3, 0.9) are orthogonal to v, leaving H_ax v = v so
+        #       even at alpha = 1/128 (8th trial), x_try = 0.0125 > 0.003125 exhausts all 8 halvings -> not_improved.
         rd_zero = [(obs["obs_x"], 1.0, 0.0, None)]
-        sw_sh = SW.sweep(dm, base, rd_zero, cfg_eq2)
-        res_ni = SS.evaluate_single(dm, base, sw_sh.diseases["sharp_single_d"], rd_zero, sw_sh.m_coarse, cfg_eq2)
+        sw_sh0 = SW.sweep(dm, base, rd_zero, cfg_eq2)
+        res_sh0 = SS.evaluate_single(dm, base, sw_sh0.diseases["sharp_single_d"], rd_zero, sw_sh0.m_coarse, cfg_eq2)
+        self.assertGreater(res_sh0.counts["r_ok_size"], 0)
+        self.assertEqual(res_sh0.counts["gn_stop_q_rem_tol"], res_sh0.counts["r_ok_size"])
+        self.assertEqual(res_sh0.counts["gn_stop_not_improved"], 0)
+
+        rd_y = [(obs["obs_y"], 1.0, 1.0, None)]
+        sw_sh = SW.sweep(dm, base, rd_y, cfg_eq2)
+        res_ni = SS.evaluate_single(dm, base, sw_sh.diseases["sharp_single_d"], rd_y, sw_sh.m_coarse, cfg_eq2)
         self.assertGreater(res_ni.counts["r_ok_size"], 0)
         self.assertEqual(res_ni.counts["gn_stop_not_improved"], res_ni.counts["r_ok_size"])
         for d_item in res_ni.r_diagnostics:

@@ -1,7 +1,7 @@
-"""12.2 第 2 条 (lines 941-965): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
+"""12.2 第 2 条 (lines 941-969): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
 fixed-step strictly positive-definite Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and
 dual-disease nodes), plus t_m / t_obs,max horizon (line 903), scenario D & clock-shift rounding rule (12.2 第 5 条
-lines 991-992), and LOO findings subsets (12.4 第 5 条 lines 1045-1049).  Small given matrices and toy systems only;
+lines 995-996), and LOO findings subsets (12.4 第 5 条 lines 1049-1053).  Small given matrices and toy systems only;
 no patient."""
 from __future__ import annotations
 
@@ -17,7 +17,18 @@ from scipy import linalg as la, stats
 
 import _config
 from _model import Model
-from v8 import disease as D, integrate_sens, observe, ode_halt, s12_axis as SA, s12_base as SB, s12_tol
+from v8 import (
+    disease as D,
+    integrate_sens,
+    laplace_glue,
+    likelihood as lk,
+    observe,
+    ode_halt,
+    s12_axis as SA,
+    s12_base as SB,
+    s12_tol,
+    treatment,
+)
 
 H = 8766.0
 
@@ -541,7 +552,7 @@ class LinearGaussianExact(unittest.TestCase):
 
 
 class PositiveDefinitePrecision(unittest.TestCase):
-    """12.2 第 2 条 lines 958-959: H_ax = I + sum S^T H_obs^GN S >= I (propensity curvature omitted)."""
+    """12.2 第 2 条 lines 958-963: H_ax = I + sum (R_m S_ax)^T (R_m S_ax) >= I (propensity curvature omitted)."""
 
     def test_negative_propensity_curvature_leaves_h_ax_strictly_above_identity(self):
         convex_prop = (
@@ -577,7 +588,7 @@ class PositiveDefinitePrecision(unittest.TestCase):
 
 
 class BacktrackingAndFullRounds(unittest.TestCase):
-    """12.2 第 2 条 lines 960-962 & 第 5 条 scenario D line 991: backtracking up to ax_gn_backtrack_max, early exit vs full
+    """12.2 第 2 条 lines 964-966 & 第 5 条 scenario D line 995: backtracking up to ax_gn_backtrack_max, early exit vs full
     rounds, and per-round trace (F_start, ‖g_ax‖, tried α outcomes, accepted α, endpoint F(z*) & ‖g_ax(z*)‖)."""
 
     def test_exhausting_backtrack_max_stops_early_without_extra_sens_walk(self):
@@ -1155,7 +1166,7 @@ class DomainPreservingPhiInjection(unittest.TestCase):
 
 
 class ClockShiftBoundaryClampAndStop(unittest.TestCase):
-    """12.2 第 5 条 line 992: age-to-case clock shift clamps endpoint rounding within
+    """12.2 第 5 条 line 996: age-to-case clock shift clamps endpoint rounding within
     16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0) and applies once; larger overshoot raises AxisStop."""
 
     def test_clock_shift_within_16_eps_clamps_and_applies_once_beyond_stops(self):
@@ -1460,7 +1471,7 @@ class ClockShiftBoundaryClampAndStop(unittest.TestCase):
 
 
 class ActiveAxesRequiredAndShared(unittest.TestCase):
-    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1045-1049: mandatory explicit active set for k >= 1,
+    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1049-1053: mandatory explicit active set for k >= 1,
     ln π̃_lin − ln π̃_0 = Δ^act, findings-dependent active selection, no re-selection when active is passed, and LOO."""
 
     def test_k_ge_1_requires_explicit_active_while_h0_allows_none(self):
@@ -1756,7 +1767,7 @@ class StateTimeDelayAndObsMax(unittest.TestCase):
 
 
 class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
-    """12.2 第 2 条 lines 956, 960-965: Newton decrement q_rem(z) = ½ g_axᵀ H_ax⁻¹ g_ax early stopping against
+    """12.2 第 2 条 lines 956, 964-969: Newton decrement q_rem(z) = ½ g_axᵀ H_ax⁻¹ g_ax early stopping against
     ax_gn_tol_nats, stop_reason enumeration, round/endpoint diagnostics, and zero-walk per-finding ln p(Y_m | P) split."""
 
     def test_q_rem_half_logdet_z_norm_and_finding_loglik_split_exact(self):
@@ -1989,6 +2000,358 @@ class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
             bad_cfg = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_tol_nats": bad_tol})
             with self.assertRaises(ValueError):
                 SA.marginalize_h0(base, dm, bad_cfg, findings)
+
+
+class T6pPositiveObservedAxisCurvatureTests(unittest.TestCase):
+    """写法约定 t6p 12.2 第 2 条 lines 951, 958-969 & 第 5 条场景 D line 995:
+    tests ⑧–⑫ for positive-part observed student_t GN curvature H_ax, expected-Fisher preservation on active-axis
+    selection & 0-step linear estimate, endpoint quadratic completion, config-driven ax_gn_backtrack_max = 8, and
+    mode-distinguished Scenario D on non-finite positive_observed curvature rows."""
+
+    STUDENT_T_OBS_YAML = (
+        "  - {observation_id: st_x, name_ja: 学生X, name_en: StX, kind: continuous, reads: d.x, unit: u,\n"
+        "     noise: {family: student_t, df: 4.0, on: linear, scale: 0.5}}\n"
+        "  - {observation_id: st_x_rel, name_ja: 学生比X, name_en: StRelX, kind: continuous, reads: d.x, unit: u,\n"
+        "     noise: {family: student_t, df: 4.5, on: linear, scale: 0.5, scale_rel: 0.3},\n"
+        "     detection_limit: {lower: -5.0, upper: 20.0}}\n"
+        "  - {observation_id: st_log_p_res, name_ja: 学生対P, name_en: StLogPRes, kind: continuous, reads: d.pos, unit: u,\n"
+        "     noise: {family: student_t, df: 5.0, on: log, scale: 0.25}, resolution: 0.5}\n"
+        "  - observation_id: bin_y\n"
+        "    name_ja: 二値Y\n"
+        "    name_en: BinY\n"
+        "    kind: binary\n"
+        "    probability:\n"
+        "      link: logistic\n"
+        "      intercept: -0.2\n"
+        "      terms:\n"
+        "        - {var: d.y, kernel: linear, weight: 0.8}\n"
+        "  - observation_id: ord_y\n"
+        "    name_ja: 順序Y\n"
+        "    name_en: OrdY\n"
+        "    kind: ordinal\n"
+        "    levels: [\"low\", \"mid\", \"high\"]\n"
+        "    latent_score:\n"
+        "      intercept: 0.1\n"
+        "      terms:\n"
+        "        - {var: d.y, kernel: linear, weight: 0.7}\n"
+        "    cutpoints: [-0.5, 0.8]\n"
+    )
+
+    def test_8_h_ax_eigenvalues_stay_at_or_above_identity_with_student_t_outliers_and_scale_rel(self):
+        convex_prop = (
+            "disease_id: convex_st_d\n"
+            "name_ja: 凸率学生病\n"
+            "name_en: Convex Student\n"
+            "propensity:\n"
+            "  form: log_hazard_per_year\n"
+            "  intercept: -4.0\n"
+            "  terms:\n"
+            "    - {var: d.x, kernel: exp, scale: 2.0, weight: 3.5}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+        )
+        dm, obs = build_linear_model(
+            rates=True,
+            extra_obs=self.STUDENT_T_OBS_YAML,
+            extra_diseases={"convex_st_d.yaml": convex_prop},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [0.5, 2.0]))
+        readings = [
+            (obs["st_x"], 0.5, 40.0, None),         # huge outlier |r| >> sqrt(4) -> I_m = 0
+            (obs["st_x"], 2.0, 1.0, None),          # boundary |r| near sqrt(4)
+            (obs["st_x_rel"], 2.0, -30.0, None),    # outlier with scale_rel != 0
+            (obs["st_log_p_res"], 2.0, 2.5, None),  # log student_t with resolution
+        ]
+        findings = SA.make_findings(base, readings)
+        inst = (SA.Instance("convex_st_d", 0.0, 0.0),)
+        res = SA.marginalize_node(base, dm, cfg, inst, findings, ("ax_a", "ax_b"))
+        self.assertTrue(res.valid)
+        eigs = np.linalg.eigvalsh(res.H_ax)
+        self.assertTrue(np.all(eigs >= 1.0 - 1e-12), eigs)
+
+    def test_9_h_ax_equals_identity_plus_sum_of_outer_products_with_positive_observed_rows(self):
+        dm, obs = build_linear_model(
+            rates=True,
+            extra_obs=self.STUDENT_T_OBS_YAML,
+            cfg_overrides={"ax_gn_steps": 2, "ax_gn_tol_nats": 1.0e-9},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [0.5, 2.0]))
+        readings = [
+            (obs["st_x"], 0.5, 1.9, None),
+            (obs["st_x_rel"], 2.0, 4.8, None),
+            (obs["st_x_rel"], 0.5, "<1.0", None),
+            (obs["st_log_p_res"], 2.0, 2.5, None),
+            (obs["obs_y"], 2.0, 1.3, None),
+            (obs["bin_y"], 0.5, True, None),
+            (obs["ord_y"], 2.0, "mid", None),
+        ]
+        findings = SA.make_findings(base, readings)
+        inst = (SA.Instance("lin_d", 0.0, 0.0),)
+        zero = SA.eval_zero(base, dm, cfg, inst, findings)
+        act = SA.select_active(base, zero.trajectory, findings, cfg)
+        res = SA.marginalize_node(base, dm, cfg, inst, findings, act)
+        self.assertTrue(res.valid)
+        self.assertEqual(res.stats["stop_reason"], SA.STOP_MAX_STEPS)
+
+        # Recompute S_ax(t_m) at z* via _eval_point's own context and assemble I + sum (R_m^pos S_ax)^T (R_m^pos S_ax):
+        ctx = SA._build_context(base, dm, cfg, inst, findings)
+        cols = list(act.indices)
+        d_ax = len(cols)
+        z_star = res.z_star
+        J_init = ctx.pt_init.J[:, cols]
+        y0, d_init = SA._phi_inject(base.c, ctx.pt_init.y, ctx.pt_init.present, J_init @ z_star)
+        S0 = d_init[:, None] * J_init
+        inputs0_pre, changes_pre, onsets_pre = SA._pre_t0_schedule(ctx, 0.0)
+        r1 = integrate_sens.run(
+            c=base.c, y0=y0, present0=ctx.pt_init.present.copy(), t0=ctx.t_init, t_stop=0.0,
+            inputs0=inputs0_pre, changes=changes_pre, onsets=onsets_pre, S0=S0, t_out=[],
+            rtol=ctx.cfg.rtol, atol=ctx.atol, linear=integrate_sens.LINEAR, sens=True,
+            rest=(ctx.t_init < base.t_traj_start), max_steps=ctx.cfg.max_steps, own_jacobian=True,
+        )
+        r2 = integrate_sens.run(
+            c=ctx.c_all, y0=np.where(r1.present_end, r1.y_end, 0.0), present0=r1.present_end.copy(),
+            t0=0.0, t_stop=2.0,
+            inputs0={
+                **treatment.after_presentation(ctx.c_all, base.sch, base.plan, 0.0),
+                **D.local_inputs(ctx.c_all, ctx.active_d_onsets, 0.0),
+            },
+            changes=base.plan.changes(ctx.c_all, 0.0, 2.0), onsets=(), S0=r1.S_end[:, :d_ax].copy(),
+            t_out=[0.5, 2.0], rtol=ctx.cfg.rtol, atol=ctx.atol, linear=integrate_sens.LINEAR, sens=True,
+            rest=False, max_steps=ctx.cfg.max_steps, own_jacobian=True,
+        )
+        s_by_t = {float(tt): r2.S[idx_t, :, :d_ax] for idx_t, tt in enumerate(r2.t.tolist())}
+        y_by_t = {float(tt): r2.y[idx_t] for idx_t, tt in enumerate(r2.t.tolist())}
+        p_by_t = {float(tt): r2.present[idx_t] for idx_t, tt in enumerate(r2.t.tolist())}
+
+        H_want_pos = np.eye(d_ax, dtype=float)
+        H_want_ef = np.eye(d_ax, dtype=float)
+        for o_m, ts_m, r_m in findings.items:
+            st_m = lk.State(
+                base.c,
+                np.where(p_by_t[ts_m], y_by_t[ts_m], 0.0),
+                p_by_t[ts_m],
+                laplace_glue.input_vector(base.c, SA.case_inputs_at(base, ts_m)),
+                slopes=True,
+                t=ts_m,
+            )
+            pred_m = lk.predict(o_m, st_m)
+            slope_m = np.asarray(pred_m.slope, dtype=float)
+            row_pos = laplace_glue.information_row(
+                o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_POSITIVE_OBSERVED
+            ).reshape(1, base.c.n)
+            row_ef = laplace_glue.information_row(
+                o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_EXPECTED_FISHER
+            ).reshape(1, base.c.n)
+            rs_pos = row_pos @ s_by_t[ts_m]
+            rs_ef = row_ef @ s_by_t[ts_m]
+            H_want_pos = H_want_pos + rs_pos.T @ rs_pos
+            H_want_ef = H_want_ef + rs_ef.T @ rs_ef
+        H_want_pos = 0.5 * (H_want_pos + H_want_pos.T)
+        H_want_ef = 0.5 * (H_want_ef + H_want_ef.T)
+
+        np.testing.assert_allclose(res.H_ax, H_want_pos, rtol=1e-13, atol=1e-13)
+        self.assertGreater(float(np.max(np.abs(res.H_ax - H_want_ef))), 1e-3)
+
+    def test_10_active_set_and_zero_step_linear_estimate_stay_expected_fisher_while_h_ax_uses_positive_observed(self):
+        dm, obs = build_linear_model(rates=False, extra_obs=self.STUDENT_T_OBS_YAML)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        # At z = 0 on H0, d.x(1.0) = 0.0; reading y = 10.0 on st_x (df = 4, scale = 0.5) has r = 20 >= sqrt(4) = 2:
+        # - positive_observed gives I_m = 0 -> H_ax(0) == I_2 (half_logdet_H_start == 0.0);
+        # - expected_fisher gives I_m = (5/7) / 0.25 = 20/7 > 0 -> A_aa = 1.44 * 20/7 = 4.114..., A_bb = 0.16 * 20/7 = 0.457...
+        findings = SA.make_findings(base, [(obs["st_x"], 1.0, 10.0, None)])
+        J_t0 = base.at_t0.J
+
+        # 1) H0 active selection (select_active_h0 & marginalize_h0(active=None)) reads _h0_reference_trajectory
+        #    and multiplies J_t0.T @ (R_h0.T @ R_h0) @ J_t0 inside active_from_obs:
+        h0_ref_traj = SA._h0_reference_trajectory(base, findings)
+        pt_h0_ref = h0_ref_traj.point(1.0)
+        ys_h0_ref = np.array([np.where(pt_h0_ref.present, pt_h0_ref.y, 0.0)])
+        prs_h0_ref = np.array([pt_h0_ref.present])
+        _, _, grad_h0_ef, rows_h0_ef = findings.read(
+            ys_h0_ref, prs_h0_ref, laplace_glue.CURVATURE_EXPECTED_FISHER, slopes=True
+        )
+        R_h0_ef = np.asarray(rows_h0_ef[0], dtype=float).reshape(-1, base.c.n)
+        b_h0_want = J_t0.T @ grad_h0_ef[0]
+        H_h0_ef = R_h0_ef.T @ R_h0_ef
+        A_h0_select_want = J_t0.T @ H_h0_ef @ J_t0
+        A_h0_select_want = 0.5 * (A_h0_select_want + A_h0_select_want.T)
+
+        act_h0 = SA.select_active_h0(base, findings, cfg)
+        self.assertEqual(act_h0.axes, ("ax_a", "ax_b"))
+        self.assertTrue(np.array_equal(act_h0.b, b_h0_want))
+        self.assertTrue(np.array_equal(act_h0.A, A_h0_select_want))
+
+        # 0-step linear estimate delta_act in linear_estimate & marginalize_node multiplies RJ = R_obs @ J_act,
+        # A_act = 0.5 * (RJ.T @ RJ + (RJ.T @ RJ).T) on the z = 0 walked trajectory:
+        zero_h0 = SA.eval_zero(base, dm, cfg, (), findings)
+        pt_z0 = zero_h0.trajectory.point(1.0)
+        ys_z0 = np.array([np.where(pt_z0.present, pt_z0.y, 0.0)])
+        prs_z0 = np.array([pt_z0.present])
+        _, _, grad_z0_ef, rows_z0_ef = findings.read(
+            ys_z0, prs_z0, laplace_glue.CURVATURE_EXPECTED_FISHER, slopes=True
+        )
+        R_z0_ef = np.asarray(rows_z0_ef[0], dtype=float).reshape(-1, base.c.n)
+        J_act = J_t0[:, list(act_h0.indices)]
+        b_z0_act = J_act.T @ grad_z0_ef[0]
+        RJ_z0_act = R_z0_ef @ J_act
+        A_z0_act = 0.5 * (RJ_z0_act.T @ RJ_z0_act + (RJ_z0_act.T @ RJ_z0_act).T)
+        delta_h0_want = SA.delta_ax_gain(b_z0_act, A_z0_act)
+        lin_h0 = SA.linear_estimate(base, zero_h0, findings, act_h0)
+        self.assertEqual(lin_h0.delta_act, delta_h0_want)
+
+        res_h0 = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res_h0.valid)
+        self.assertTrue(np.array_equal(res_h0.active.A, A_h0_select_want))
+        self.assertEqual(res_h0.delta_act, delta_h0_want)
+        self.assertEqual(res_h0.ln_z_lin, res_h0.f0 + delta_h0_want)
+        self.assertEqual(res_h0.ln_pi_lin, res_h0.ln_pi0 + delta_h0_want)
+        # Round 0 starts at z = 0 where outlier positive_observed row is 0 -> H_ax(0) = I_2 -> half_logdet_H_start == 0.0,
+        # strictly differing from expected-Fisher 0.5 * ln det(I_2 + A_z0_act) > 0.8:
+        self.assertEqual(res_h0.rounds[0]["half_logdet_H_start"], 0.0)
+        self.assertGreater(0.5 * float(np.linalg.slogdet(np.eye(2) + A_z0_act)[1]), 0.8)
+
+        # 2) k = 1 node with explicit axis names ("ax_a", "ax_b") (act_obj is None -> marginalize_node builds active.A
+        #    via RJ_all = ev_cur.R_obs @ J_t0, A_all = 0.5 * (RJ_all.T @ RJ_all + (RJ_all.T @ RJ_all).T))
+        #    and standalone linear_estimate:
+        inst = (SA.Instance("lin_d", 0.0, 0.0),)
+        zero_1 = SA.eval_zero(base, dm, cfg, inst, findings)
+        pt_1 = zero_1.trajectory.point(1.0)
+        ys_1 = np.array([np.where(pt_1.present, pt_1.y, 0.0)])
+        prs_1 = np.array([pt_1.present])
+        _, _, _, rows_1_ef = findings.read(ys_1, prs_1, laplace_glue.CURVATURE_EXPECTED_FISHER, slopes=True)
+        R_1_ef = np.asarray(rows_1_ef[0], dtype=float).reshape(-1, base.c.n)
+        RJ_1_all = R_1_ef @ J_t0
+        A_1_all_want = 0.5 * (RJ_1_all.T @ RJ_1_all + (RJ_1_all.T @ RJ_1_all).T)
+
+        lin_1 = SA.linear_estimate(base, zero_1, findings, act_h0)
+        res_1 = SA.marginalize_node(base, dm, cfg, inst, findings, ("ax_a", "ax_b"))
+        self.assertTrue(res_1.valid)
+        self.assertTrue(np.array_equal(res_1.active.A, A_1_all_want))
+        self.assertEqual(res_1.delta_act, lin_1.delta_act)
+        self.assertEqual(res_1.ln_z_lin, lin_1.ln_z_lin)
+        self.assertEqual(res_1.ln_pi_lin, lin_1.ln_pi_lin)
+        # Also verify at z* after 1 step vs expected-Fisher H_ax (which for linear st_x without scale_rel is
+        # identically I_2 + A_z0_act at every z, whereas positive_observed gives exact I_2 on the outlier):
+        cfg_1s = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9})
+        res_1s = SA.marginalize_h0(base, dm, cfg_1s, findings)
+        np.testing.assert_array_equal(res_1s.H_ax, np.eye(2))
+        self.assertFalse(np.allclose(res_1s.H_ax, np.eye(2) + A_z0_act))
+
+    def test_11_endpoint_quadratic_completion_matches_stats_f_q_rem_and_half_logdet(self):
+        sharp_prop = (
+            "disease_id: sharp_q_d\n"
+            "name_ja: 急壁配方\n"
+            "name_en: Sharp Closure\n"
+            "propensity:\n"
+            "  form: log_hazard_per_year\n"
+            "  intercept: -1.0\n"
+            "  terms:\n"
+            "    - {var: d.x, kernel: exp, scale: 8.0, weight: -10.0}\n"
+            "    - {var: d.x, kernel: linear, weight: 81.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+        )
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.STUDENT_T_OBS_YAML,
+            extra_diseases={"sharp_q_d.yaml": sharp_prop},
+        )
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        f_st = SA.make_findings(base, [(obs["st_x_rel"], 1.0, 3.2, None), (obs["st_log_p_res"], 1.0, 2.5, None)])
+
+        # Check all three d_ax >= 1 stop modes: q_rem_tol, max_steps, and not_improved
+        res_q = SA.marginalize_h0(base, dm, cfg, f_st)
+        self.assertEqual(res_q.stats["stop_reason"], SA.STOP_Q_REM_TOL)
+
+        cfg_ms = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9})
+        res_ms = SA.marginalize_h0(base, dm, cfg_ms, f_st)
+        self.assertEqual(res_ms.stats["stop_reason"], SA.STOP_MAX_STEPS)
+
+        res_ni = SA.marginalize_node(
+            base, dm, cfg, (SA.Instance("sharp_q_d", 0.0, 0.0),),
+            SA.make_findings(base, [(obs["obs_weak"], 1.0, 0.0, None)]),
+            ("ax_a",),
+        )
+        self.assertEqual(res_ni.stats["stop_reason"], SA.STOP_NOT_IMPROVED)
+
+        for label, r_item in (("q_rem_tol", res_q), ("max_steps", res_ms), ("not_improved", res_ni)):
+            st = r_item.stats
+            q_direct = 0.5 * float(r_item.g_ax @ np.linalg.solve(r_item.H_ax, r_item.g_ax))
+            hld_direct = 0.5 * float(np.linalg.slogdet(r_item.H_ax)[1])
+            self.assertAlmostEqual(st["f_star"], r_item.f_star, places=15, msg=label)
+            self.assertAlmostEqual(st["q_rem_star"], q_direct, places=13, msg=label)
+            self.assertAlmostEqual(st["half_logdet_H_star"], hld_direct, places=13, msg=label)
+            self.assertAlmostEqual(
+                r_item.ln_z_nl,
+                st["f_star"] + st["q_rem_star"] - st["half_logdet_H_star"],
+                places=14,
+                msg=label,
+            )
+
+    def test_12_backtrack_limit_read_from_config_tries_at_most_8_when_set_to_8(self):
+        sharp_prop = (
+            "disease_id: sharp_bt8_d\n"
+            "name_ja: 八折半病\n"
+            "name_en: Eight Backtracks\n"
+            "propensity:\n"
+            "  form: log_hazard_per_year\n"
+            "  intercept: -1.0\n"
+            "  terms:\n"
+            "    - {var: d.x, kernel: exp, scale: 8.0, weight: -10.0}\n"
+            "    - {var: d.x, kernel: linear, weight: 81.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+        )
+        dm, obs = build_linear_model(rates=False, extra_diseases={"sharp_bt8_d.yaml": sharp_prop})
+        cfg8 = dm.model.config
+        self.assertEqual(cfg8.inference["ax_gn_backtrack_max"], 8)
+        base = SB.pre_base(dm.model, cfg8, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        inst = (SA.Instance("sharp_bt8_d", 0.0, 0.0),)
+
+        # 1) Stalling step under default ax_gn_backtrack_max == 8 tries exactly 8 halvings [1, 1/2, ..., 1/128]:
+        f_weak = SA.make_findings(base, [(obs["obs_weak"], 1.0, 0.0, None)])
+        res8 = SA.marginalize_node(base, dm, cfg8, inst, f_weak, ("ax_a",))
+        self.assertEqual(res8.stats["stop_reason"], SA.STOP_NOT_IMPROVED)
+        self.assertEqual(res8.stats["line_search_trials"], 8)
+        self.assertEqual(res8.stats["backtracks"], 8)
+        self.assertEqual([t["alpha"] for t in res8.rounds[0]["trials"]], [2.0 ** (-k) for k in range(8)])
+
+        # 2) Overriding ax_gn_backtrack_max == 6 tries exactly 6 halvings:
+        cfg6 = dataclasses.replace(cfg8, inference={**cfg8.inference, "ax_gn_backtrack_max": 6})
+        res6 = SA.marginalize_node(base, dm, cfg6, inst, f_weak, ("ax_a",))
+        self.assertEqual(res6.stats["line_search_trials"], 6)
+        self.assertEqual(res6.stats["backtracks"], 6)
+
+        # 3) Narrow basin on obs_x = 0.0 fails on trials 1..7 and succeeds on the 8th trial (alpha = 1/128):
+        f_narrow = SA.make_findings(base, [(obs["obs_x"], 1.0, 0.0, None)])
+        res_hit8 = SA.marginalize_node(base, dm, cfg8, inst, f_narrow, ("ax_a", "ax_b"))
+        self.assertEqual(len(res_hit8.rounds[0]["trials"]), 8)
+        self.assertEqual(res_hit8.rounds[0]["accepted_alpha"], 1.0 / 128.0)
+
+    def test_positive_observed_nonfinite_curvature_row_triggers_scenario_d_with_mode_and_counter(self):
+        dm, obs = build_linear_model(rates=False, extra_obs=self.STUDENT_T_OBS_YAML)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        # st_log_p_res has on: log and resolution: 0.5 -> reading y = 0.0 has finite interval likelihood P(0 < Y <= 0.25)
+        # and finite expected_fisher curvature row, while unrounded positive_observed has g(0.0) = -inf -> NaN row!
+        f_nonpos = SA.make_findings(base, [(obs["st_log_p_res"], 1.0, 0.0, None)])
+        act = SA.select_active_h0(base, f_nonpos, cfg)
+        self.assertIsNotNone(act)
+        self.assertEqual(act.axes, ("ax_a",))
+
+        res = SA.marginalize_h0(base, dm, cfg, f_nonpos)
+        self.assertFalse(res.valid)
+        self.assertEqual(res.status, SA.TRIAL_INVALID)
+        self.assertEqual(res.stats["failure_reason"], SA.SLOPES_NONFINITE)
+        self.assertEqual(res.stats["pos_obs_nonpositive_log_reading_count"], 1)
+        self.assertTrue(
+            any("positive_observed" in msg for msg in res.stats["failure_detail"]),
+            res.stats["failure_detail"],
+        )
 
 
 if __name__ == "__main__":

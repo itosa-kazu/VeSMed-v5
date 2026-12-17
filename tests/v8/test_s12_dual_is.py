@@ -1,5 +1,5 @@
-"""12.2 第 4 条 (lines 976-987), 12.2 第 5 条场景 D (line 991), 12.4 第 4 条 (lines 1034-1039) & 12.4 第 5 条 LOO 款
-(lines 1048-1049): dual-disease 4D fixed-budget deterministic Halton importance quadrature (s12_dual_is).
+"""12.2 第 4 条 (lines 980-991), 12.2 第 5 条场景 D (line 995), 12.4 第 4 条 (lines 1038-1043) & 12.4 第 5 条 LOO 款
+(lines 1052-1053): dual-disease 4D fixed-budget deterministic Halton importance quadrature (s12_dual_is).
 
 Pure given numbers and known-integral 4D integrands via callbacks; no patient is fabricated and no ODE is run."""
 from __future__ import annotations
@@ -95,7 +95,7 @@ class DualISConfigAndPrimitivesTests(unittest.TestCase):
                 SD.build_proposal(d1, d2, spec_b, broken)
 
     def test_halton_first_terms_against_hand_values(self) -> None:
-        # 12.2 第 4 条 line 983: 1-based deterministic Halton sequence in prime bases [2, 3, 5, 7].
+        # 12.2 第 4 条 line 987: 1-based deterministic Halton sequence in prime bases [2, 3, 5, 7].
         self.assertEqual(SD.HALTON_PRIMES, (2, 3, 5, 7))
         hand = np.array(
             [
@@ -497,7 +497,7 @@ class DualISQuadratureAndAdaptationTests(unittest.TestCase):
         self.assertLess(res_yes.ess, 6.0)  # still < dual_is_min_ess, yet capped at 2N!
 
     def test_loo_mode_reuses_batch1_two_component_q_mis_and_ignores_e_max(self) -> None:
-        # 12.4 第 5 条 LOO 款 lines 1048-1049:
+        # 12.4 第 5 条 LOO 款 lines 1052-1053:
         # First run full-obs where Batch 2 triggers (producing 3-component q_MIS^(2) on full_res).
         # Then run LOO with full_res.proposal and observation subset M_minus_1:
         # - reuses the 2-component Batch 1 q_MIS (NOT full_res's 3-component q_MIS^(2));
@@ -866,7 +866,7 @@ class DualISQuadratureAndAdaptationTests(unittest.TestCase):
         np.testing.assert_array_equal(res_empty_rok.representative_z_star, np.zeros(2, dtype=float))
 
     def test_batch2_reselection_caps_r_reuses_and_reverts_with_bit_exact_evidence(self) -> None:
-        # Reading (甲) for 12.2 第 4 条 lines 985 & 987:
+        # Reading (甲) for 12.2 第 4 条 lines 989 & 991:
         # - ax_refine_max_nodes = 3 (read from cfg.inference), dual_is_samples = 6 (2N = 12), ax_refine_mass_cover = 1.0
         # - Batch 1 selects R_1 = (2, 1, 0) (3 particles):
         #     * particle 2 succeeds with shift +0.50

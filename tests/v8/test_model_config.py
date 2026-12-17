@@ -178,7 +178,8 @@ class Reads(unittest.TestCase):
                          (50000, 100000))
         self.assertEqual((m.config.inference["ode_rtol_chronic"], m.config.inference["ode_rtol_acute"],
                           m.config.inference["ode_atol_zero"]), (1.0e-6, 1.0e-5, 1.0e-6))
-        self.assertEqual((m.config.inference["ax_gn_steps"], m.config.inference["ax_gn_tol_nats"]), (12, 0.05))
+        self.assertEqual((m.config.inference["ax_gn_steps"], m.config.inference["ax_gn_tol_nats"],
+                          m.config.inference["ax_gn_backtrack_max"]), (12, 0.05, 8))
         self.assertEqual(m.config.inference["refine_plateau_max_extra_cells"], 16)
         self.assertEqual(m.config.inference["post_rollout_samples"], 16)
         self.assertIs(m.background.config, m.config)
@@ -201,7 +202,8 @@ class Reads(unittest.TestCase):
         self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 55))
         self.assertEqual(list(cfg.model), list(MC.KEYS["model_config"]))
         self.assertEqual(list(cfg.inference), list(MC.KEYS["inference_config"]))
-        self.assertEqual((cfg.inference["ax_gn_steps"], cfg.inference["ax_gn_tol_nats"]), (12, 0.05))
+        self.assertEqual((cfg.inference["ax_gn_steps"], cfg.inference["ax_gn_tol_nats"],
+                          cfg.inference["ax_gn_backtrack_max"]), (12, 0.05, 8))
 
     def test_not_listed_as_unchecked(self):
         _, m = load(_config.CONFIG_YAML)
@@ -434,7 +436,7 @@ class Standalone(unittest.TestCase):
             self.assertEqual(len(e.exception.problems), 2, str(e.exception))
             (root / "model_config.yaml").write_bytes(_config.CONFIG_YAML.encode())
             cfg = MC.load(root)
-        # t6n 0.1: 5 model_config keys + 55 inference_config keys.
+        # t6p 0.1: 5 model_config keys + 55 inference_config keys.
         self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 55))
 
 
@@ -460,7 +462,7 @@ class SearchSwitch(unittest.TestCase):
         self.assertEqual(s["counts"]["not_built"], 1)
         self.assertEqual(
             s["stop"],
-            f"新路（约定 t6n 第 12 节）没搭完：已搭的步骤：{'、'.join(s12.BUILT)}；停在：12.3",
+            f"新路（约定 t6p 第 12 节）没搭完：已搭的步骤：{'、'.join(s12.BUILT)}；停在：12.3",
         )
         cs = s["coarse_sweep"]
         self.assertEqual(set(cs["diseases"]), {"toy_a", "toy_b"})
