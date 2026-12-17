@@ -39,6 +39,8 @@ from .yaml_load import Tree, YMap, YSeq, parse_bytes, where_join
 FILE = "model_config.yaml"            # 0.1: model/model_config.yaml, at the top of the model directory
 RULE = "约定 0.1"
 MODEL, INFERENCE = "model_config", "inference_config"
+# 现行约定版本，凡印「现行约定」的地方都读它，换约定只改这一处。
+CONVENTION = "t6q"
 
 # The kinds 0.1 gives (the words are 0.1's).
 POS_REAL = "有限正实数（> 0）"

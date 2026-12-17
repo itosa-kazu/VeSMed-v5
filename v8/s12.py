@@ -1,4 +1,5 @@
-"""The new search of 写法约定 t6q section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
+"""The new search of 写法约定 section 12 (``python -m v8.ask ... --search s12``, version ``model_config.CONVENTION``),
+as far as it is built.
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
@@ -96,7 +97,7 @@ def summary(base, model, observations) -> dict:
 def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     """Fill ``res["s12"]`` from the loaded disease model (``disease.DiseaseModel``) and the case; give the words it
     stops with.  ``observations``: the model's observation entries by id (to read the case's findings)."""
-    from . import case_io, disease, laplace_glue, s12_axis, s12_base, s12_layer1, s12_search, s12_sweep
+    from . import case_io, disease, laplace_glue, model_config, s12_axis, s12_base, s12_layer1, s12_search, s12_sweep
     if not isinstance(dm, disease.DiseaseModel):
         raise TypeError(f"s12.run 第一个参数须为 disease.DiseaseModel，读到 {type(dm).__name__}")
     model = dm.model
@@ -205,7 +206,7 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     agg_counts["not_built"] = 1
 
     out["built"] = list(BUILT)
-    words = f"新路（约定 t6q 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
+    words = f"新路（约定 {model_config.CONVENTION} 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
     return stop(out, words, EXIT_NOT_BUILT, agg_counts, NEXT)
 
 

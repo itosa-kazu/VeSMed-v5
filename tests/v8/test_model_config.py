@@ -487,7 +487,7 @@ class SearchSwitch(unittest.TestCase):
 
     def test_s12_stops_by_name_after_the_baseline(self):
         from test_ask import case_file, toy_root
-        from v8 import ask, s12
+        from v8 import ask, model_config as MC, s12
         with tempfile.TemporaryDirectory() as tmp:
             root, out = toy_root(tmp), Path(tmp) / "out"
             rc = ask.main([str(case_file(tmp)), str(root), "--out", str(out), "--search", "s12"])
@@ -501,7 +501,7 @@ class SearchSwitch(unittest.TestCase):
         self.assertEqual(s["counts"]["not_built"], 1)
         self.assertEqual(
             s["stop"],
-            f"新路（约定 t6q 第 12 节）没搭完：已搭的步骤：{'、'.join(s12.BUILT)}；停在：12.3",
+            f"新路（约定 {MC.CONVENTION} 第 12 节）没搭完：已搭的步骤：{'、'.join(s12.BUILT)}；停在：12.3",
         )
         cs = s["coarse_sweep"]
         self.assertEqual(set(cs["diseases"]), {"toy_a", "toy_b"})
@@ -523,7 +523,7 @@ class SearchSwitch(unittest.TestCase):
             self.assertNotIn("representative_trajectory", entry)
         want = json.loads(json.dumps(dict(_config.config().inference)))
         self.assertEqual(s["inference_config"], want)
-        self.assertEqual([r["step"] for r in res["steps"]], ["0 读模型", "s12 新路（约定 t6k 第 12 节）"])
+        self.assertEqual([r["step"] for r in res["steps"]], ["0 读模型", f"s12 新路（约定 {MC.CONVENTION} 第 12 节）"])
         self.assertEqual([r["stops"] for r in res["steps"]], [[], [s["stop"]]])
         self.assertNotIn("search", res)
         self.assertIn(s["stop"], explained)
@@ -563,6 +563,50 @@ class SearchSwitch(unittest.TestCase):
         self.assertIn("没给病例", words)
         with self.assertRaises(TypeError):
             s12.run(dm.model, {})
+
+    def test_current_convention_version_read_from_model_config_convention(self):
+        import contextlib
+        import io
+        from unittest import mock
+        from test_ask import case_file, toy_root
+        from v8 import ask, model_config as MC, s12
+
+        self.assertEqual(MC.CONVENTION, "t6q")
+        self.assertIn(f"写法约定\n    {MC.CONVENTION} section 12", ask.run.__doc__)
+        self.assertNotIn("t6k", ask.run.__doc__)
+
+        help_buf = io.StringIO()
+        with contextlib.redirect_stdout(help_buf):
+            with self.assertRaises(SystemExit) as cm_help:
+                ask.main(["--help"])
+        self.assertEqual(cm_help.exception.code, 0)
+        self.assertIn(f"写法约定 {MC.CONVENTION} section 12", help_buf.getvalue())
+        self.assertNotIn("t6k", help_buf.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = toy_root(tmp), Path(tmp) / "out"
+            cpath = case_file(tmp)
+            rc = ask.main([str(cpath), str(root), "--out", str(out), "--search", "s12"])
+            res = json.loads((out / "result.json").read_text(encoding="utf-8"))
+            prog = (out / "进度.txt").read_text(encoding="utf-8")
+            self.assertEqual(rc, s12.EXIT_NOT_BUILT)
+            self.assertIn(f"新路（约定 {MC.CONVENTION} 第 12 节）没搭完", res["s12"]["stop"])
+            self.assertEqual(res["steps"][1]["step"], f"s12 新路（约定 {MC.CONVENTION} 第 12 节）")
+            self.assertIn(f"s12 新路（约定 {MC.CONVENTION} 第 12 节）", prog)
+
+            # Swapping MC.CONVENTION updates both s12 stop words, ask progress row and --search help from one place
+            out_patch = Path(tmp) / "out_patch"
+            with mock.patch.object(MC, "CONVENTION", "t6z"):
+                rc_p = ask.main([str(cpath), str(root), "--out", str(out_patch), "--search", "s12"])
+                res_p = json.loads((out_patch / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual(rc_p, s12.EXIT_NOT_BUILT)
+                self.assertIn("新路（约定 t6z 第 12 节）没搭完", res_p["s12"]["stop"])
+                self.assertEqual(res_p["steps"][1]["step"], "s12 新路（约定 t6z 第 12 节）")
+                patch_help = io.StringIO()
+                with contextlib.redirect_stdout(patch_help):
+                    with self.assertRaises(SystemExit):
+                        ask.main(["--help"])
+                self.assertIn("写法约定 t6z section 12", patch_help.getvalue())
 
 
 if __name__ == "__main__":
