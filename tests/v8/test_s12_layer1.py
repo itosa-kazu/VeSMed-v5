@@ -348,7 +348,9 @@ class TestBlocksAndBlockSums(unittest.TestCase):
         ]
         mech_yaml = """\
 module_id: mech_alg
-variables_written: []
+variables_written: [inflam.a]
+fluxes:
+  - {target: inflam.a, role: production, source: bg.age_years, kernel: linear, weight: 0.0}
 derived:
   - name: d.inner
     name_ja: 内層
@@ -595,6 +597,188 @@ observations:
                 "06_hematology_coagulation.yaml",
             ),
         )
+
+
+class TestUndeclaredObsInputStop(unittest.TestCase):
+    """Card 15 item 2: observations reading ``bg.*`` / ``input.*`` outside compiled ``c.inputs`` stop by
+    ``laplace_glue.OBS_INPUT_UNDECLARED`` across ``Findings.__init__``, ``s12_layer1._build_state``, ``s12_sweep`` and
+    ``s12.run``."""
+
+    def test_findings_init_and_layer1_build_state_and_s12_run_share_obs_input_undeclared(self):
+        import json
+        from v8 import case_names, s12, s12_sweep
+
+        tx_yaml = """\
+module_id: tx_unused
+treatments:
+  - treatment_id: drug_unused
+    name_ja: 未使用薬
+    name_en: Unused drug
+    mode: continuous
+    default_route: po
+"""
+        bg_yaml = """\
+module_id: bg_unused
+background_inputs:
+  - {name: bg.unused_flag, name_ja: 未使用背景, name_en: Unused bg, kind: binary, prior: {link: constant, probability: 0.2}}
+"""
+        obs_yaml = """\
+module_id: obs_undecl
+observations:
+  - observation_id: obs_undecl_tx
+    name_ja: 未宣言治療所見
+    name_en: Undeclared tx obs
+    kind: continuous
+    expr: "inflam.x + input.drug_unused"
+    unit: u
+    noise: {family: normal, on: linear, scale: 1.0}
+
+  - observation_id: obs_undecl_bg
+    name_ja: 未宣言背景所見
+    name_en: Undeclared bg obs
+    kind: continuous
+    expr: "resp.p + bg.unused_flag"
+    unit: u
+    noise: {family: normal, on: linear, scale: 1.0}
+"""
+        dis_yaml = """\
+disease_id: toy_d
+name_ja: 玩具病
+name_en: Toy disease
+propensity: {form: log_hazard_per_year, intercept: -2.0}
+onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.5}
+intensity: {distribution: normal, mean: 0.0, sd: 1.0}
+"""
+        model, obs = _load_obs_toy(
+            {
+                "treatments/00_tx.yaml": tx_yaml,
+                "background_mechanisms/00_bg.yaml": bg_yaml,
+                "observations/01_obs.yaml": obs_yaml,
+            }
+        )
+        c = model.compiled
+        self.assertEqual(c.inputs, ())
+
+        # 1) Evidence path: Findings.__init__ raises UndeclaredObsInput (subclass of ValueError) with OBS_INPUT_UNDECLARED
+        self.assertTrue(issubclass(laplace_glue.UndeclaredObsInput, ValueError))
+        with self.assertRaises(laplace_glue.UndeclaredObsInput) as cm_one:
+            laplace_glue.Findings(c, [(obs["obs_undecl_tx"], 0.0, 1.0, None)])
+        exc_one = cm_one.exception
+        self.assertEqual(exc_one.stop_name, laplace_glue.OBS_INPUT_UNDECLARED)
+        self.assertEqual(exc_one.items, (("obs_undecl_tx", "input.drug_unused"),))
+        self.assertEqual(
+            str(exc_one),
+            f"{laplace_glue.OBS_INPUT_UNDECLARED}：所见 obs_undecl_tx 读外部输入 input.drug_unused，"
+            "它不在编译后的 c.inputs 里（没有通路读它）",
+        )
+
+        # Multiple undeclared external inputs listed line-by-line in order, deduplicated across timestamps
+        with self.assertRaises(laplace_glue.UndeclaredObsInput) as cm_two:
+            laplace_glue.Findings(
+                c,
+                [
+                    (obs["obs_undecl_tx"], 0.0, 1.0, None),
+                    (obs["obs_undecl_tx"], 6.0, 1.5, None),
+                    (obs["obs_undecl_bg"], 2.0, 2.0, None),
+                ],
+            )
+        self.assertEqual(
+            cm_two.exception.items,
+            (("obs_undecl_tx", "input.drug_unused"), ("obs_undecl_bg", "bg.unused_flag")),
+        )
+        self.assertEqual(len(str(cm_two.exception).splitlines()), 2)
+
+        # 2) Layer 1: _build_state directly given an extra name in given_in raises the exact same exception & stop name
+        y_vec = np.zeros(c.n, dtype=float)
+        pr = np.ones(c.n, dtype=bool)
+        with self.assertRaises(laplace_glue.UndeclaredObsInput) as cm_l1:
+            L1._build_state(c, y_vec, pr, {"input.drug_unused": 1.0}, 0.0, observation_id="obs_undecl_tx")
+        self.assertEqual(cm_l1.exception.stop_name, laplace_glue.OBS_INPUT_UNDECLARED)
+        self.assertEqual(str(cm_l1.exception), str(exc_one))
+
+        with self.assertRaises(laplace_glue.UndeclaredObsInput) as cm_l1_default:
+            L1._build_state(c, y_vec, pr, {"bg.unused_flag": 1.0}, 0.0)
+        self.assertEqual(cm_l1_default.exception.stop_name, laplace_glue.OBS_INPUT_UNDECLARED)
+        self.assertIn(laplace_glue.OBS_INPUT_UNDECLARED, str(cm_l1_default.exception))
+        self.assertIn("bg.unused_flag", str(cm_l1_default.exception))
+
+        # 3) s12_sweep & s12.run: sweep stops naturally via Findings, and s12.run catches and records obs_input_stop
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            for rel, doc_txt in {
+                "patient_schema/00_population_axes.yaml": (
+                    "module_id: axes\n"
+                    "population:\n"
+                    "  reference_age_years: 20.0\n"
+                    "  axes:\n"
+                    "    - {axis_id: ax_a, name_ja: 軸A, name_en: Axis A}\n"
+                    "  variables:\n"
+                    "    - {name: inflam.x, mean: 0.0, sd: 0.1}\n"
+                    "    - {name: resp.p, mean: 2.0, sd: 0.1}\n"
+                ),
+                "patient_schema/01_inflammation_immune.yaml": (
+                    "module_id: s01\n"
+                    "variables:\n"
+                    "  - {name: inflam.x, name_ja: 格X, name_en: Cell X, unit: u, scale: signed, category: balance}\n"
+                ),
+                "patient_schema/02_respiratory.yaml": (
+                    "module_id: s02\n"
+                    "variables:\n"
+                    "  - {name: resp.p, name_ja: 格P, name_en: Cell P, unit: u, scale: linear, category: concentration}\n"
+                ),
+                "treatments/00_tx.yaml": tx_yaml,
+                "background_mechanisms/00_bg.yaml": bg_yaml,
+                "observations/01_obs.yaml": obs_yaml,
+                "diseases/toy_d.yaml": dis_yaml,
+            }.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(doc_txt, encoding="utf-8")
+            _config.write(root)
+            dm = D.load(root)
+            self.assertEqual(dm.problems, [])
+            nms = case_names.load(root)
+            os_ = nms.observations.entries
+
+            base = SB.pre_base(dm.model, dm.model.config, SB.CaseInputs(40.0, {}, [], [0.0]))
+            with self.assertRaises(laplace_glue.UndeclaredObsInput) as cm_sw:
+                s12_sweep.sweep(dm, base, [(os_["obs_undecl_tx"], 0.0, 1.0, "u")], dm.model.config)
+            self.assertEqual(cm_sw.exception.stop_name, laplace_glue.OBS_INPUT_UNDECLARED)
+
+            case_path = Path(tmp) / "case.json"
+            case_path.write_text(
+                json.dumps(
+                    {
+                        "t0_text": "来院時",
+                        "age_years": 40,
+                        "age_source": "40歳",
+                        "findings": [
+                            {"observation_id": "obs_undecl_tx", "time": {"day": 0}, "value": 1.0, "unit": "u", "source": "s1"},
+                            {"observation_id": "obs_undecl_bg", "time": {"day": 0}, "value": 2.0, "unit": "u", "source": "s2"},
+                        ],
+                        "background": [],
+                        "treatments": [],
+                        "unmatched": [],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            res: dict = {}
+            words = s12.run(dm, res, case_path, nms, os_)
+            s = res["s12"]
+            self.assertEqual(s["exit_code"], s12.EXIT_SCENARIO_B)
+            self.assertEqual(s["counts"], {"obs_input_undeclared": 2})
+            self.assertEqual(
+                s["obs_input_stop"],
+                {
+                    "stop_name": laplace_glue.OBS_INPUT_UNDECLARED,
+                    "items": [
+                        {"observation_id": "obs_undecl_tx", "input": "input.drug_unused"},
+                        {"observation_id": "obs_undecl_bg", "input": "bg.unused_flag"},
+                    ],
+                },
+            )
+            self.assertIn(laplace_glue.OBS_INPUT_UNDECLARED, words)
 
 
 if __name__ == "__main__":
