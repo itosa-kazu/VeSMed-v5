@@ -1,21 +1,22 @@
-"""写法约定 12.2 第 4 条 (lines 973-984), 12.2 第 5 条场景 D (line 988), 12.4 第 4 条 (lines 1031-1036) & 12.4 第 5 条 LOO 款
-(lines 1045-1046): dual-disease 4D fixed-budget deterministic Halton quasi-Monte Carlo defensive importance quadrature
+"""写法约定 12.2 第 4 条 (lines 976-987), 12.2 第 5 条场景 D (line 991), 12.4 第 4 条 (lines 1034-1039) & 12.4 第 5 条 LOO 款
+(lines 1048-1049): dual-disease 4D fixed-budget deterministic Halton quasi-Monte Carlo defensive importance quadrature
 for E(d1, d2) and ESS.
 
 Importance particles are 4D summation nodes in standardized coordinates x~ = (u~_1, xi~_1, u~_2, xi~_2) truncated to
 u~_i <= u~_max,d_i with exact normalization:
-- Defensive mixture proposal q_MIS (lines 974-981): q_prior (truncated standard normal on u~_i, standard normal or
+- Defensive mixture proposal q_MIS (lines 977-984): q_prior (truncated standard normal on u~_i, standard normal or
   standard Student-t on xi~_i) mixed with q_local (4D independent truncated normal: Path A scales raw moments by
   ``dual_prop_scale`` and floors at ``dual_prop_min_sd``; Path B centers at given 4D block optimum with SD
   ``dual_path_b_prop_sd``; symmetrized 1/2 [q_raw(x1, x2) + q_raw(x2, x1)] when d1 == d2).
 - Deterministic 1-based 4D Halton sequence in prime bases [2, 3, 5, 7] mapped via exact componentwise inverse CDFs
-  (line 980), zero random numbers and zero seeds.
+  (line 983), zero random numbers and zero seeds.
 - Shared active-axis selection once on the Batch 1 valid particle maximizing W_raw^0 = exp(ln pi~_0 - ln q_MIS) (ties
-  by generation order; reused in Batch 2 if triggered), 0-step linear estimate ln pi~_lin, upgrade set R covering
-  ``ax_refine_mass_cover`` clamped to [1, ``ax_refine_max_nodes``], nonlinear offset delta_bar over R_ok, and log-space
-  evidence / ESS reduction (lines 982-983).
-- Optional single adaptive batch of N particles from q_adapt up to hard cap 2N (line 984), and LOO mode reusing the
-  full-observation 2-component q_MIS without consulting E_max (12.4 第 5 条 lines 1045-1046).
+  by generation order; non-finite observation gradient/curvature marks ``trial_invalid`` and advances to the next
+  candidate, all candidates failing -> ``failed_physical_boundary``, line 951; reused in Batch 2 if triggered), 0-step
+  linear estimate ln pi~_lin, upgrade set R covering ``ax_refine_mass_cover`` clamped to [1, ``ax_refine_max_nodes``],
+  nonlinear offset delta_bar over R_ok, and log-space evidence / ESS reduction (lines 985-986).
+- Optional single adaptive batch of N particles from q_adapt up to hard cap 2N (line 987), and LOO mode reusing the
+  full-observation 2-component q_MIS without consulting E_max (12.4 第 5 条 lines 1048-1049).
 
 This module runs no ODEs and does not call ``s12_axis`` directly; base evaluation, active-axis selection, linear
 estimation, and nonlinear axis upgrades are supplied by the caller via ``DualCallbacks``.
@@ -42,6 +43,17 @@ SLOPES_NONFINITE = "SLOPES_NONFINITE"
 PI0_NONFINITE = "PI0_NONFINITE"
 LINEAR_ESTIMATE_NONFINITE = "LINEAR_ESTIMATE_NONFINITE"
 NL_MARGINAL_NONFINITE = "NL_MARGINAL_NONFINITE"
+
+STOP_Q_REM_TOL = "q_rem_tol"
+STOP_NOT_IMPROVED = "not_improved"
+STOP_MAX_STEPS = "max_steps"
+STOP_NO_ACTIVE_AXES = "no_active_axes"
+_VALID_STOP_REASONS: frozenset[str] = frozenset({
+    STOP_Q_REM_TOL,
+    STOP_NOT_IMPROVED,
+    STOP_MAX_STEPS,
+    STOP_NO_ACTIVE_AXES,
+})
 
 SOURCE_PATH_A = "path_a"
 SOURCE_PATH_B = "path_b"
@@ -174,7 +186,7 @@ def _read_dual_config(config: model_config.Config) -> _DualConfig:
 # ----------------------------------------- Halton & 1D truncated normal ---
 
 def radical_inverse(index: int, base: int) -> float:
-    """1-based radical inverse phi_base(index) as one exact integer numerator / denominator division (line 980)."""
+    """1-based radical inverse phi_base(index) as one exact integer numerator / denominator division (line 983)."""
     if not (isinstance(index, int) and not isinstance(index, bool) and index >= 1):
         raise ValueError(f"Halton 序号须为 >= 1 的正整数，读到 {index!r}")
     if not (isinstance(base, int) and not isinstance(base, bool) and base >= 2):
@@ -190,7 +202,7 @@ def radical_inverse(index: int, base: int) -> float:
 
 
 def halton_4d(n: int) -> np.ndarray:
-    """12.2 第 4 条 line 980: 1-based 4D deterministic Halton sequence j = 1, ..., n in prime bases [2, 3, 5, 7]."""
+    """12.2 第 4 条 line 983: 1-based 4D deterministic Halton sequence j = 1, ..., n in prime bases [2, 3, 5, 7]."""
     if not (isinstance(n, int) and not isinstance(n, bool) and n >= 0):
         raise ValueError(f"Halton 点数须为非负整数，读到 {n!r}")
     if n == 0:
@@ -270,7 +282,7 @@ def trunc_norm_ppf(q: float | np.ndarray, mu: float, sigma: float, u_max: float)
 
 
 def prior_sample_count(n_samples: int, prior_mix: float) -> int:
-    """12.2 第 4 条 line 980: N_prior = max(1, round(dual_prop_prior_mix * N))."""
+    """12.2 第 4 条 line 983: N_prior = max(1, round(dual_prop_prior_mix * N))."""
     if not (isinstance(n_samples, int) and not isinstance(n_samples, bool) and n_samples >= 1):
         raise ValueError(f"dual_is_samples 须为正整数，读到 {n_samples!r}")
     pm = float(prior_mix)
@@ -318,7 +330,7 @@ def _mixture_logpdf(weights_and_logs: Sequence[tuple[float, float]]) -> float:
 
 @dataclass(frozen=True)
 class DiseasePriorSpec:
-    """Standardized prior specification of one disease instance (12.2 第 1 条 lines 939-940, 第 4 条 line 975)."""
+    """Standardized prior specification of one disease instance (12.2 第 1 条 lines 939-940, 第 4 条 line 978)."""
     disease_id: str
     u_max: float
     intensity_family: str
@@ -389,7 +401,7 @@ class DiseasePriorSpec:
 
 @dataclass(frozen=True)
 class PathALocalSpec:
-    """12.2 第 4 条 line 977: caller-supplied 4D moments (mean, raw_sd) for Path A before scale and min_sd floor."""
+    """12.2 第 4 条 line 980: caller-supplied 4D moments (mean, raw_sd) for Path A before scale and min_sd floor."""
     mean: tuple[float, float, float, float]
     raw_sd: tuple[float, float, float, float]
 
@@ -404,7 +416,7 @@ class PathALocalSpec:
 
 @dataclass(frozen=True)
 class PathBLocalSpec:
-    """12.2 第 4 条 line 978: caller-supplied 4D block-optimum center for Path B."""
+    """12.2 第 4 条 line 981: caller-supplied 4D block-optimum center for Path B."""
     center: tuple[float, float, float, float]
 
     def __init__(self, center: Sequence[float]) -> None:
@@ -413,7 +425,7 @@ class PathBLocalSpec:
 
 @dataclass(frozen=True)
 class PriorProposal:
-    """12.2 第 4 条 line 975: 4D standardized prior component q_prior(x~) truncated to u~_i <= u~_max,d_i."""
+    """12.2 第 4 条 line 978: 4D standardized prior component q_prior(x~) truncated to u~_i <= u~_max,d_i."""
     d1: DiseasePriorSpec
     d2: DiseasePriorSpec
 
@@ -451,7 +463,7 @@ class PriorProposal:
 
 @dataclass(frozen=True)
 class LocalProposal:
-    """12.2 第 4 条 lines 976-979 & 984: 4D independent truncated-normal proposal (optionally symmetrized for d1 == d2)."""
+    """12.2 第 4 条 lines 979-982 & 987: 4D independent truncated-normal proposal (optionally symmetrized for d1 == d2)."""
     source: str
     mean: tuple[float, float, float, float]
     sd: tuple[float, float, float, float]
@@ -504,7 +516,7 @@ class LocalProposal:
             s0, s1, s2, s3 = self.sd
             um0, um1 = self.u_max
         else:
-            # 临时读法：约定 12.2 第 4 条 979-980 行，对调序分布 q_raw^swap(x~_1, x~_2) = q_raw(x~_2, x~_1) 在
+            # 临时读法：约定 12.2 第 4 条 982-983 行，对调序分布 q_raw^swap(x~_1, x~_2) = q_raw(x~_2, x~_1) 在
             # (u~_1, xi~_1, u~_2, xi~_2) 四维上的边缘分布依次为原 q_raw 的第 3、4、1、2 维边缘；后 ceil(n/2) 颗粒子
             # 对自 j = 1 起始的素数基 [2, 3, 5, 7] Halton 点按该四维边缘逐维做逆 CDF（而非将前半批点直接对调坐标）。
             m0, m1, m2, m3 = self.mean[2], self.mean[3], self.mean[0], self.mean[1]
@@ -547,7 +559,7 @@ class LocalProposal:
 
 @dataclass(frozen=True)
 class DualProposal:
-    """12.2 第 4 条 lines 974-981 & 12.4 第 5 条 line 1045: reusable 2-component Batch 1 proposal q_MIS."""
+    """12.2 第 4 条 lines 977-984 & 12.4 第 5 条 line 1048: reusable 2-component Batch 1 proposal q_MIS."""
     d1: DiseasePriorSpec
     d2: DiseasePriorSpec
     n_samples: int
@@ -562,7 +574,7 @@ class DualProposal:
         return self.d1.disease_id == self.d2.disease_id
 
     def log_q_mis(self, x: Sequence[float] | np.ndarray) -> float:
-        """12.2 第 4 条 line 981: ln [ (N_local / N) q_local(x~) + (N_prior / N) q_prior(x~) ]."""
+        """12.2 第 4 条 line 984: ln [ (N_local / N) q_local(x~) + (N_prior / N) q_prior(x~) ]."""
         w_loc = self.n_local / self.n_samples
         w_pri = self.n_prior / self.n_samples
         lp_loc = self.q_local.logpdf(x) if self.n_local > 0 else -math.inf
@@ -570,8 +582,8 @@ class DualProposal:
         return _mixture_logpdf(((w_loc, lp_loc), (w_pri, lp_pri)))
 
     def sample_batch1(self) -> tuple[np.ndarray, tuple[str, ...]]:
-        """12.2 第 4 条 line 980: deterministic Batch 1 particles (prior stratum followed by local stratum)."""
-        # 临时读法：约定 12.2 第 4 条 980 行，首批 N 颗粒子的生成序固定为先排先验层 j = 1..N_prior（下标 0..N_prior-1），
+        """12.2 第 4 条 line 983: deterministic Batch 1 particles (prior stratum followed by local stratum)."""
+        # 临时读法：约定 12.2 第 4 条 983 行，首批 N 颗粒子的生成序固定为先排先验层 j = 1..N_prior（下标 0..N_prior-1），
         # 再排局域层 j = 1..N_local（下标 N_prior..N-1），若触发第二批则适应层粒子接在下标 N..2N-1，供同值按生成序决胜。
         pts_pri = self.q_prior.sample_halton(self.n_prior)
         pts_loc, strata_loc = self.q_local.sample_halton(self.n_local)
@@ -619,7 +631,7 @@ def build_local_proposal(
     local_spec: PathALocalSpec | PathBLocalSpec,
     config: model_config.Config,
 ) -> LocalProposal:
-    """12.2 第 4 条 lines 976-979: build Path A or Path B 4D truncated-normal local proposal (symmetrized if d1 == d2)."""
+    """12.2 第 4 条 lines 979-982: build Path A or Path B 4D truncated-normal local proposal (symmetrized if d1 == d2)."""
     cfg = _read_dual_config(config)
     same = _check_pair_specs(d1, d2)
     if isinstance(local_spec, PathALocalSpec):
@@ -648,7 +660,7 @@ def build_proposal(
     local_spec: PathALocalSpec | PathBLocalSpec,
     config: model_config.Config,
 ) -> DualProposal:
-    """12.2 第 4 条 lines 974-981: construct full-observation 2-component defensive mixture proposal q_MIS."""
+    """12.2 第 4 条 lines 977-984: construct full-observation 2-component defensive mixture proposal q_MIS."""
     cfg = _read_dual_config(config)
     _check_pair_specs(d1, d2)
     n_samples = cfg.dual_is_samples
@@ -689,7 +701,7 @@ def weighted_moments_4d(
     if not valid_idx:
         raise ValueError("没有有效粒子（全部权重为 0），无法计算加权矩")
 
-    # 临时读法：约定 12.2 第 4 条 984 行，第一批加权矩按归一化权重 p_n = W_n / sum_m W_m（失效粒子 p_n = 0）取一阶矩
+    # 临时读法：约定 12.2 第 4 条 987 行，第一批加权矩按归一化权重 p_n = W_n / sum_m W_m（失效粒子 p_n = 0）取一阶矩
     # mu_k = sum_n p_n x~_{n,k} 与二阶中心矩平方根 s_k = sqrt(sum_n p_n (x~_{n,k} - mu_k)^2)，不用 1 - sum p_n^2 分母，
     # 防止单粒子占优 ESS -> 1 时除零；随后再按 max(dual_prop_min_sd, dual_prop_scale * s_k) 缩放与保底，同病双实例对称化
     # 且按与 q_local 相同的前 floor(N/2)、后 ceil(N/2) 自 j = 1 分半方式抽样。
@@ -713,7 +725,7 @@ def build_adapt_proposal(
     batch1_log_weights: Sequence[float],
     config: model_config.Config,
 ) -> LocalProposal:
-    """12.2 第 4 条 line 984: construct adaptive proposal q_adapt from Batch 1 weighted moments."""
+    """12.2 第 4 条 line 987: construct adaptive proposal q_adapt from Batch 1 weighted moments."""
     cfg = _read_dual_config(config)
     same = _check_pair_specs(d1, d2)
     mean_t, raw_sd_t = weighted_moments_4d(batch1_points, batch1_log_weights)
@@ -732,7 +744,7 @@ def log_q_mis_batch2(
     q_adapt: LocalProposal,
     x: Sequence[float] | np.ndarray,
 ) -> float:
-    """12.2 第 4 条 line 984: 3-component mixture q_MIS^(2) = (N_local/2N) q_local + (N_prior/2N) q_prior + (1/2) q_adapt."""
+    """12.2 第 4 条 line 987: 3-component mixture q_MIS^(2) = (N_local/2N) q_local + (N_prior/2N) q_prior + (1/2) q_adapt."""
     two_n = 2.0 * proposal.n_samples
     w_loc = proposal.n_local / two_n
     w_pri = proposal.n_prior / two_n
@@ -746,12 +758,12 @@ def log_q_mis_batch2(
 # ------------------------------------ pure selection & IS accounting rules ---
 
 def multiplicity_log_factorial(d1_id: str, d2_id: str) -> float:
-    """12.2 第 1 条 line 940 & 第 4 条 line 983: sum_d ln(m_d!) = ln(2!) = ln(2) when d1 == d2, else 0.0."""
+    """12.2 第 1 条 line 940 & 第 4 条 line 986: sum_d ln(m_d!) = ln(2!) = ln(2) when d1 == d2, else 0.0."""
     return math.log(2.0) if str(d1_id) == str(d2_id) else 0.0
 
 
 def pick_reference_particle(ln_pi0s: Sequence[float], ln_q_mis: Sequence[float]) -> int | None:
-    """12.2 第 2 条 line 951 & 第 4 条 line 982: pick valid Batch 1 particle maximizing W_raw^0 = exp(ln pi~_0 - ln q_MIS)
+    """12.2 第 2 条 line 951 & 第 4 条 line 985: pick valid Batch 1 particle maximizing W_raw^0 = exp(ln pi~_0 - ln q_MIS)
     with ties broken by generation order."""
     if len(ln_pi0s) != len(ln_q_mis):
         raise ValueError(f"ln_pi0s 与 ln_q_mis 长度须一致，读到 {len(ln_pi0s)} 与 {len(ln_q_mis)}")
@@ -778,7 +790,7 @@ def select_upgrade_particles(
     mass_cover: float,
     max_nodes: int,
 ) -> tuple[int, ...]:
-    """12.2 第 4 条 line 982: sort valid particles by W_n^(0) = exp(ln pi~_lin(n) - ln q_MIS(x~_n)) descending (ties by
+    """12.2 第 4 条 line 985: sort valid particles by W_n^(0) = exp(ln pi~_lin(n) - ln q_MIS(x~_n)) descending (ties by
     generation order), take cumulative normalized weight >= ``mass_cover`` clamped to [1, ``max_nodes``]."""
     if len(ln_pi_lins) != len(ln_q_mis):
         raise ValueError(f"ln_pi_lins 与 ln_q_mis 长度须一致，读到 {len(ln_pi_lins)} 与 {len(ln_q_mis)}")
@@ -818,7 +830,7 @@ def evidence_and_ess(
     total_particles: int,
     log_mult_fact: float,
 ) -> tuple[float, float, tuple[float, ...]]:
-    """12.2 第 4 条 line 983 & 12.4 第 4 条 line 1033: E = ln((1 / N_total) sum W_n) - sum ln(m_d!), ESS = (sum W)^2 / sum W^2,
+    """12.2 第 4 条 line 986 & 12.4 第 4 条 line 1036: E = ln((1 / N_total) sum W_n) - sum ln(m_d!), ESS = (sum W)^2 / sum W^2,
     and normalized posterior weights p_n = W_n / sum W_m (all reduced in log space).
 
     Failed particles have W_n = 0 (ln_weight = -inf) and enter ONLY ``total_particles`` in the denominator of E.
@@ -840,7 +852,7 @@ def evidence_and_ess(
             valid_pairs.append((i, lw_f))
 
     if not valid_pairs:
-        # 临时读法：约定 12.2 第 4 条 982-984 行与 12.4 第 5 条 1045 行，全部粒子失效（sum W_n = 0）时记
+        # 临时读法：约定 12.2 第 4 条 985-987 行与 12.4 第 5 条 1048 行，全部粒子失效（sum W_n = 0）时记
         # E = -inf、ESS = 0.0；因无正权重粒子可计算加权矩构造 q_adapt，全观测与 LOO 模式均不再追加第二批。
         return -math.inf, 0.0, (0.0,) * total_particles
 
@@ -880,7 +892,7 @@ class LinearEval:
 
 @dataclass(frozen=True)
 class UpgradeEval:
-    """Caller callback output for one R-particle's fixed-step GN axis upgrade (12.2 第 2 条 lines 952-962)."""
+    """Caller callback output for one R-particle's fixed-step GN axis upgrade (12.2 第 2 条 lines 952-964)."""
     valid: bool
     ln_pi_marg: float
     nl_minus_lin: float
@@ -890,6 +902,8 @@ class UpgradeEval:
     ln_z_nl: float | None = None
     failure_reason: str | None = None
     trajectory: Any = None
+    stop_reason: str | None = None
+    q_rem_star: float | None = None
 
 
 @dataclass(frozen=True)
@@ -911,7 +925,7 @@ class DualCallbacks:
 
 @dataclass(frozen=True)
 class ParticleRecord:
-    """One 4D importance particle record (12.2 第 4 条 lines 980-984, 12.4 第 4 条 line 1033).
+    """One 4D importance particle record (12.2 第 4 条 lines 983-987, 12.4 第 4 条 line 1036).
 
     Unnormalized weights are stored strictly on the log scale (``ln_weight = ln_pi_marg - ln_q_mis``, ``-inf`` when
     invalid and serialized as ``None`` in JSON) alongside the underflow/overflow-safe normalized posterior weight
@@ -971,6 +985,8 @@ class UpgradeParticleDiag:
     z_star: np.ndarray
     in_final_r: bool
     in_final_r_ok: bool
+    stop_reason: str | None = None
+    q_rem_star: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -984,6 +1000,8 @@ class UpgradeParticleDiag:
             "ln_z_nl": _json_num(self.ln_z_nl),
             "nl_minus_lin": _json_num(self.nl_minus_lin),
             "grad_norm": _json_num(self.grad_norm),
+            "q_rem_star": _json_num(self.q_rem_star),
+            "stop_reason": self.stop_reason,
             "z_star": _json_array(self.z_star),
             "in_final_r": bool(self.in_final_r),
             "in_final_r_ok": bool(self.in_final_r_ok),
@@ -1117,7 +1135,7 @@ def _combine_pool_margins(
     invalid_upgraded: set[int] | frozenset[int],
 ) -> tuple[tuple[int, ...], float, tuple[float, ...], tuple[float, ...]]:
     """Combine upgraded outcomes (ok, ln_pi_marg, nl_minus_lin) on ``r_indices`` with remaining linear estimates via
-    W^(0)-weighted delta_bar over R_ok (12.2 第 3 条 line 970 & 第 4 条 line 982).
+    W^(0)-weighted delta_bar over R_ok (12.2 第 3 条 line 973 & 第 4 条 line 985).
 
     Particles in ``invalid_upgraded`` failed scenario D during an upgrade attempt and stay ``-inf`` even if excluded
     from a later re-selected ``r_indices``; valid Batch 1 upgraded particles outside ``r_indices`` revert to
@@ -1170,7 +1188,7 @@ def evaluate_dual_with_proposal(
     observations: Any = None,
     loo: bool = False,
 ) -> DualISResult:
-    """12.2 第 4 条 (lines 973-984) & 12.4 第 5 条 LOO 款 (lines 1045-1046): run dual-disease 4D Halton IS using an
+    """12.2 第 4 条 (lines 976-987) & 12.4 第 5 条 LOO 款 (lines 1048-1049): run dual-disease 4D Halton IS using an
     already-constructed 2-component ``DualProposal``."""
     if not isinstance(proposal, DualProposal):
         raise TypeError(f"proposal 须为两成分 DualProposal，读到 {type(proposal)!r}")
@@ -1254,10 +1272,11 @@ def evaluate_dual_with_proposal(
     valid_pi0_b1_count = sum(1 for v in working_pi0 if math.isfinite(v))
 
     # --- Shared active-axis selection once on Batch 1 highest W_raw^0 valid particle ---
-    # 临时读法：约定 12.2 第 4 条 982、984 行（对齐 12.2 第 3 条 970-972 行与第 5 条场景 D 988 行），若当前最高
-    # W_raw^0 候选粒子在定活跃主轴回调时因观测斜率非有限返回 None，将该粒子判为 trial_invalid（记 SLOPES_NONFINITE）并
-    # 顺延取下一颗最高 W_raw^0 的首批有效粒子；若 R_ok 为空但仍有 R 外有效粒子存活，则 delta_bar = 0.0，代表粒子取存活
-    # 粒子中 ln pi~_lin 最高者（同值按生成序）配 z_ax* = 0。
+    # 约定 12.2 第 2 条 951 行（与第 4 条 985、987 行，第 3 条 973、975 行及第 5 条场景 D 991 行）：取首批有效粒子中
+    # W_raw^(0) = exp(ln pi~_0 - ln q_MIS) 最高者（同值按生成序）定集；若定集粒子上观测梯度/曲率出现非有限值，照场景 D
+    # 判 trial_invalid（记 SLOPES_NONFINITE）剔除、记下回退次数并顺延取下一颗有效粒子重定；若首批全部候选粒子均失败则该假设
+    # 标记 failed_physical_boundary、不进 H_exact。若 R_ok 为空但仍有 R 外有效粒子存活，照步骤 C 同一容错规矩取
+    # delta_bar = 0.0，代表粒子取存活粒子中 ln pi~_lin 最高者配 z_ax* = 0。
     ref_idx: int | None = None
     active_axes: Any = None
     while True:
@@ -1331,6 +1350,20 @@ def evaluate_dual_with_proposal(
             x_t = all_pts_list[idx]
             b_num = batches[idx]
             if uev.valid:
+                if uev.stop_reason is not None:
+                    sr_val: str | None = str(uev.stop_reason)
+                    if sr_val not in _VALID_STOP_REASONS:
+                        raise ValueError(f"粒子 {idx} 的 GN stop_reason 非法: {uev.stop_reason!r}")
+                else:
+                    sr_val = None
+                if uev.q_rem_star is not None:
+                    if isinstance(uev.q_rem_star, bool) or not isinstance(uev.q_rem_star, (int, float, np.number)):
+                        raise TypeError(f"粒子 {idx} 的 q_rem_star 须为实数或 None，读到 {uev.q_rem_star!r}")
+                    qr_val: float | None = float(uev.q_rem_star)
+                    qr_ok = math.isfinite(qr_val)
+                else:
+                    qr_val = None
+                    qr_ok = True
                 mp = float(uev.ln_pi_marg)
                 sh = float(uev.nl_minus_lin)
                 gn = float(uev.grad_norm)
@@ -1339,7 +1372,13 @@ def evaluate_dual_with_proposal(
                 lz_nl = uev.ln_z_nl if uev.ln_z_nl is not None else (
                     (float(lz_lin) + sh) if (lz_lin is not None and math.isfinite(float(lz_lin))) else None
                 )
-                if math.isfinite(mp) and math.isfinite(sh) and math.isfinite(gn) and bool(np.all(np.isfinite(zs))):
+                if (
+                    math.isfinite(mp)
+                    and math.isfinite(sh)
+                    and math.isfinite(gn)
+                    and bool(np.all(np.isfinite(zs)))
+                    and qr_ok
+                ):
                     upgrade_outcomes[idx] = (True, mp, sh)
                     r_diags_list.append(
                         UpgradeParticleDiag(
@@ -1356,6 +1395,8 @@ def evaluate_dual_with_proposal(
                             z_star=zs,
                             in_final_r=True,
                             in_final_r_ok=True,
+                            stop_reason=sr_val,
+                            q_rem_star=qr_val,
                         )
                     )
                 else:
@@ -1378,6 +1419,8 @@ def evaluate_dual_with_proposal(
                             z_star=zs,
                             in_final_r=True,
                             in_final_r_ok=False,
+                            stop_reason=sr_val,
+                            q_rem_star=qr_val,
                         )
                     )
             else:
@@ -1400,6 +1443,8 @@ def evaluate_dual_with_proposal(
                         z_star=np.zeros(d_ax, dtype=float),
                         in_final_r=True,
                         in_final_r_ok=False,
+                        stop_reason=None,
+                        q_rem_star=None,
                     )
                 )
 
@@ -1417,7 +1462,7 @@ def evaluate_dual_with_proposal(
     evidence_b1, ess_b1, norm_weights_b1 = evidence_and_ess(ln_weights_b1, n, log_mult)
     has_valid_b1 = any(math.isfinite(v) for v in ln_weights_b1)
 
-    # --- Check single adaptive doubling trigger (line 984 & LOO line 1045, hard cap 2N) ---
+    # --- Check single adaptive doubling trigger (line 987 & LOO line 1048, hard cap 2N) ---
     if not has_valid_b1:
         should_adapt = False
     elif loo:
@@ -1481,7 +1526,7 @@ def evaluate_dual_with_proposal(
                 trial_invalid_pi0_b2 += 1
                 fail_reasons.append(record_reason(ev2.failure_reason or TRIAL_INVALID))
 
-        # Reuse the single shared active_axes fixed in Batch 1 (never re-selected in Batch 2, line 951 & 984).
+        # Reuse the single shared active_axes fixed in Batch 1 (never re-selected in Batch 2, line 951 & 987).
         ln_pi_lins.extend([-math.inf] * n)
         valid_b2_indices = tuple(n + i2 for i2 in range(n) if math.isfinite(working_pi0[n + i2]))
         if valid_b2_indices:
@@ -1513,11 +1558,11 @@ def evaluate_dual_with_proposal(
                     trial_invalid_linear_b2 += 1
                     fail_reasons[gi] = record_reason(lev2.failure_reason or SLOPES_NONFINITE)
 
-        # 3-component balance heuristic mixture density q_MIS^(2) over all 2N particles (line 984):
+        # 3-component balance heuristic mixture density q_MIS^(2) over all 2N particles (line 987):
         final_total = 2 * n
         final_lq = [log_q_mis_batch2(proposal, q_adapt, all_pts_matrix[idx]) for idx in range(final_total)]
 
-        # 临时读法：约定 12.2 第 4 条 982、984 行，触发第二批合并 2N 颗粒子后，在 2N 有效池（排除首批升级时已失效的
+        # 临时读法：约定 12.2 第 4 条 985、987 行，触发第二批合并 2N 颗粒子后，在 2N 有效池（排除首批升级时已失效的
         # 粒子）上按 q_MIS^(2) 下的 W_n^(0,2) = exp(ln pi~_lin(n) - ln q_MIS^(2)(x~_n)) 重选最终升级集合 R = R^(2)，
         # 个数仍严格夹在 [1, ax_refine_max_nodes]；R^(2) 中已在首批升级过的粒子直接复用结果、不重调回调，仅对
         # R^(2) \ R_1 新粒子调升级回调；首批已升级有效但未进入 R^(2) 的粒子不再用其首批非线性值，统一退回
@@ -1565,6 +1610,8 @@ def evaluate_dual_with_proposal(
             z_star=d.z_star,
             in_final_r=(d.particle_index in r_set),
             in_final_r_ok=(d.particle_index in r_ok_set),
+            stop_reason=d.stop_reason,
+            q_rem_star=d.q_rem_star,
         )
         for d in r_diags_list
     )
@@ -1626,6 +1673,19 @@ def evaluate_dual_with_proposal(
         + trial_invalid_r_nonfinite
     )
 
+    # 临时读法：约定 12.2 第 2 条 960-962 行与第 4 条 985、987 行中，两病 GN 三种终止计数在最终有效升级集合 final_r_ok
+    # 上统计（与 r_ok_size 同口径；第一批升级有效但第二批移出 R^(2) 退回线性+偏移的粒子保留在 r_diagnostics 中并标
+    # in_final_r=False，不计入最终 R_ok 的 GN 终止计数）。
+    gn_stop_q_rem_tol = sum(
+        1 for idx in final_r_ok if upgrade_evals_by_idx[idx].stop_reason == STOP_Q_REM_TOL
+    )
+    gn_stop_not_improved = sum(
+        1 for idx in final_r_ok if upgrade_evals_by_idx[idx].stop_reason == STOP_NOT_IMPROVED
+    )
+    gn_stop_max_steps = sum(
+        1 for idx in final_r_ok if upgrade_evals_by_idx[idx].stop_reason == STOP_MAX_STEPS
+    )
+
     counts: dict[str, Any] = {
         "n_per_batch": n,
         "n_prior_batch1": proposal.n_prior,
@@ -1642,6 +1702,9 @@ def evaluate_dual_with_proposal(
         "r_batch1_size": len(r_batch1_indices),
         "r_size": len(r_indices_tuple),
         "r_ok_size": len(final_r_ok),
+        "gn_stop_q_rem_tol": gn_stop_q_rem_tol,
+        "gn_stop_not_improved": gn_stop_not_improved,
+        "gn_stop_max_steps": gn_stop_max_steps,
         "r_upgrade_calls_batch1": r_upgrade_calls_batch1,
         "r_upgrade_calls_batch2_new": r_upgrade_calls_batch2_new,
         "r_upgrade_calls_total": r_upgrade_calls_batch1 + r_upgrade_calls_batch2_new,
@@ -1701,7 +1764,7 @@ def evaluate_dual(
     e_max: float,
     observations: Any = None,
 ) -> DualISResult:
-    """12.2 第 4 条 (lines 973-984): construct defensive proposal q_MIS for (d1, d2) and compute E(d1, d2) and ESS."""
+    """12.2 第 4 条 (lines 976-987): construct defensive proposal q_MIS for (d1, d2) and compute E(d1, d2) and ESS."""
     proposal = build_proposal(d1, d2, local_spec, config)
     return evaluate_dual_with_proposal(
         proposal,
@@ -1720,7 +1783,7 @@ def evaluate_dual_loo(
     *,
     observations: Any = None,
 ) -> DualISResult:
-    """12.4 第 5 条 LOO 款 (lines 1045-1046): reuse full-observation 2-component ``DualProposal`` on ``observations``
+    """12.4 第 5 条 LOO 款 (lines 1048-1049): reuse full-observation 2-component ``DualProposal`` on ``observations``
     without consulting ``E_max`` (adapts to 2N whenever Batch 1 ESS < ``dual_is_min_ess``)."""
     return evaluate_dual_with_proposal(
         proposal,

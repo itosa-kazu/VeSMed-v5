@@ -1,5 +1,5 @@
-"""12.2 第 4 条 (lines 973-984), 12.2 第 5 条场景 D (line 988), 12.4 第 4 条 (lines 1031-1036) & 12.4 第 5 条 LOO 款
-(lines 1045-1046): dual-disease 4D fixed-budget deterministic Halton importance quadrature (s12_dual_is).
+"""12.2 第 4 条 (lines 976-987), 12.2 第 5 条场景 D (line 991), 12.4 第 4 条 (lines 1034-1039) & 12.4 第 5 条 LOO 款
+(lines 1048-1049): dual-disease 4D fixed-budget deterministic Halton importance quadrature (s12_dual_is).
 
 Pure given numbers and known-integral 4D integrands via callbacks; no patient is fabricated and no ODE is run."""
 from __future__ import annotations
@@ -95,7 +95,7 @@ class DualISConfigAndPrimitivesTests(unittest.TestCase):
                 SD.build_proposal(d1, d2, spec_b, broken)
 
     def test_halton_first_terms_against_hand_values(self) -> None:
-        # 12.2 第 4 条 line 980: 1-based deterministic Halton sequence in prime bases [2, 3, 5, 7].
+        # 12.2 第 4 条 line 983: 1-based deterministic Halton sequence in prime bases [2, 3, 5, 7].
         self.assertEqual(SD.HALTON_PRIMES, (2, 3, 5, 7))
         hand = np.array(
             [
@@ -497,7 +497,7 @@ class DualISQuadratureAndAdaptationTests(unittest.TestCase):
         self.assertLess(res_yes.ess, 6.0)  # still < dual_is_min_ess, yet capped at 2N!
 
     def test_loo_mode_reuses_batch1_two_component_q_mis_and_ignores_e_max(self) -> None:
-        # 12.4 第 5 条 LOO 款 lines 1045-1046:
+        # 12.4 第 5 条 LOO 款 lines 1048-1049:
         # First run full-obs where Batch 2 triggers (producing 3-component q_MIS^(2) on full_res).
         # Then run LOO with full_res.proposal and observation subset M_minus_1:
         # - reuses the 2-component Batch 1 q_MIS (NOT full_res's 3-component q_MIS^(2));
@@ -866,7 +866,7 @@ class DualISQuadratureAndAdaptationTests(unittest.TestCase):
         np.testing.assert_array_equal(res_empty_rok.representative_z_star, np.zeros(2, dtype=float))
 
     def test_batch2_reselection_caps_r_reuses_and_reverts_with_bit_exact_evidence(self) -> None:
-        # Reading (甲) for 12.2 第 4 条 lines 982 & 984:
+        # Reading (甲) for 12.2 第 4 条 lines 985 & 987:
         # - ax_refine_max_nodes = 3 (read from cfg.inference), dual_is_samples = 6 (2N = 12), ax_refine_mass_cover = 1.0
         # - Batch 1 selects R_1 = (2, 1, 0) (3 particles):
         #     * particle 2 succeeds with shift +0.50
@@ -1036,6 +1036,217 @@ class DualISQuadratureAndAdaptationTests(unittest.TestCase):
         sum_u = math.fsum(math.exp(lw - top_w) for lw in want_ln_weights)
         want_e = float(top_w + math.log(sum_u) - math.log(12.0))
         self.assertEqual(res.evidence, want_e)
+
+    def test_gn_three_stop_reason_counts_endpoint_q_rem_and_all_active_select_fail(self) -> None:
+        # 1) Single-batch run with R = (0, 1, 2, 3) covering all three GN stop reasons + one z = 0 trial_invalid:
+        cfg_1b = make_cfg(
+            dual_is_samples=6,
+            ax_refine_max_nodes=4,
+            ax_refine_mass_cover=0.99,
+            dual_is_min_ess=1.5,
+        )
+        d1 = SD.DiseasePriorSpec("d1", u_max=1.8, intensity_family="normal")
+        d2 = SD.DiseasePriorSpec("d2", u_max=1.6, intensity_family="normal")
+        prop = SD.build_proposal(d1, d2, SD.PathBLocalSpec((0.0, 0.0, 0.0, 0.0)), cfg_1b)
+        pts_1b, _ = prop.sample_batch1()
+        lq_1b = [prop.log_q_mis(pts_1b[i]) for i in range(6)]
+        w0_offsets = [0.0, -0.4, -0.8, -1.2, -5.0, -6.0]
+        lins_1b = [lq_1b[i] + w0_offsets[i] for i in range(6)]
+
+        def upg_1b(r_idxs: Any, xs: np.ndarray, act: Any, obs: Any) -> dict[int, SD.UpgradeEval]:
+            self.assertEqual(tuple(r_idxs), (0, 1, 2, 3))
+            return {
+                0: SD.UpgradeEval(
+                    valid=True,
+                    ln_pi_marg=lins_1b[0] + 0.10,
+                    nl_minus_lin=0.10,
+                    grad_norm=0.05,
+                    z_star=np.array([0.12]),
+                    stop_reason=SD.STOP_Q_REM_TOL,
+                    q_rem_star=0.0125,
+                ),
+                1: SD.UpgradeEval(
+                    valid=True,
+                    ln_pi_marg=lins_1b[1] + 0.05,
+                    nl_minus_lin=0.05,
+                    grad_norm=0.80,
+                    z_star=np.array([0.0]),
+                    stop_reason=SD.STOP_NOT_IMPROVED,
+                    q_rem_star=0.425,
+                ),
+                2: SD.UpgradeEval(
+                    valid=True,
+                    ln_pi_marg=lins_1b[2] + 0.30,
+                    nl_minus_lin=0.30,
+                    grad_norm=0.35,
+                    z_star=np.array([-0.4]),
+                    stop_reason=SD.STOP_MAX_STEPS,
+                    q_rem_star=0.1875,
+                ),
+                3: SD.UpgradeEval(
+                    valid=False,
+                    ln_pi_marg=-math.inf,
+                    nl_minus_lin=math.nan,
+                    grad_norm=math.nan,
+                    z_star=np.zeros(1, dtype=float),
+                    failure_reason="INIT_OUT_OF_DOMAIN",
+                ),
+            }
+
+        res_1b = SD.evaluate_dual_with_proposal(
+            prop,
+            SD.DualCallbacks(
+                eval_pi0=lambda xs, obs: list(lins_1b),
+                select_active=lambda idx, x, obs: ("ax_a",),
+                eval_linear=lambda idxs, xs, act, obs: [lins_1b[gi] for gi in idxs],
+                upgrade_nodes=upg_1b,
+            ),
+            cfg_1b,
+            e_max=0.0,
+        )
+        self.assertEqual(res_1b.r_ok_indices, (0, 1, 2))
+        self.assertEqual(res_1b.counts["gn_stop_q_rem_tol"], 1)
+        self.assertEqual(res_1b.counts["gn_stop_not_improved"], 1)
+        self.assertEqual(res_1b.counts["gn_stop_max_steps"], 1)
+        self.assertEqual([d.q_rem_star for d in res_1b.r_diagnostics], [0.0125, 0.425, 0.1875, None])
+        self.assertEqual(
+            [d.stop_reason for d in res_1b.r_diagnostics],
+            [SD.STOP_Q_REM_TOL, SD.STOP_NOT_IMPROVED, SD.STOP_MAX_STEPS, None],
+        )
+        dumped_1b = json.loads(json.dumps(res_1b.to_dict(), allow_nan=False))
+        self.assertEqual(dumped_1b["counts"]["gn_stop_q_rem_tol"], 1)
+        self.assertEqual(dumped_1b["counts"]["gn_stop_not_improved"], 1)
+        self.assertEqual(dumped_1b["counts"]["gn_stop_max_steps"], 1)
+        self.assertEqual(
+            [d["q_rem_star"] for d in dumped_1b["r_diagnostics"]],
+            [0.0125, 0.425, 0.1875, None],
+        )
+
+        # 2) Adaptive Batch 2 run: evicted Batch 1 particle keeps its diagnostic q_rem_star / stop_reason with
+        #    in_final_r=False, while counts["gn_stop_*"] tally final_r_ok only:
+        cfg_2b = make_cfg(
+            dual_is_samples=6,
+            ax_refine_max_nodes=2,
+            ax_refine_mass_cover=1.0,
+            dual_is_min_ess=5.0,
+            dual_is_adapt_gap_nats=15.0,
+        )
+        prop_2b = SD.build_proposal(d1, d2, SD.PathBLocalSpec((0.0, 0.0, 0.0, 0.0)), cfg_2b)
+        pts_b1, _ = prop_2b.sample_batch1()
+        lq_b1 = [prop_2b.log_q_mis(pts_b1[i]) for i in range(6)]
+        lin_b1 = [lq_b1[i] + (0.0 if i == 0 else (-12.0 if i == 1 else -20.0)) for i in range(6)]
+        b_seen = 0
+
+        def ep0_2b(xs: np.ndarray, obs: Any) -> list[float]:
+            nonlocal b_seen
+            b_seen += 1
+            if b_seen == 1:
+                return list(lin_b1)
+            return [8.0 if k == 0 else -30.0 for k in range(len(xs))]
+
+        def elin_2b(idxs: Any, xs: np.ndarray, act: Any, obs: Any) -> list[float]:
+            return [(lin_b1[gi] if gi < 6 else (8.0 if gi == 6 else -30.0)) for gi in idxs]
+
+        def upg_2b(r_idxs: Any, xs: np.ndarray, act: Any, obs: Any) -> dict[int, SD.UpgradeEval]:
+            out: dict[int, SD.UpgradeEval] = {}
+            for gi in r_idxs:
+                base_val = lin_b1[gi] if gi < 6 else 8.0
+                if gi == 0:
+                    out[gi] = SD.UpgradeEval(
+                        True, base_val + 0.2, 0.2, 0.04, np.array([0.1]),
+                        stop_reason=SD.STOP_Q_REM_TOL, q_rem_star=0.02,
+                    )
+                elif gi == 1:
+                    out[gi] = SD.UpgradeEval(
+                        True, base_val + 0.1, 0.1, 0.70, np.array([0.0]),
+                        stop_reason=SD.STOP_NOT_IMPROVED, q_rem_star=0.55,
+                    )
+                else:
+                    out[gi] = SD.UpgradeEval(
+                        True, base_val + 0.3, 0.3, 0.25, np.array([-0.2]),
+                        stop_reason=SD.STOP_MAX_STEPS, q_rem_star=0.09,
+                    )
+            return out
+
+        res_2b = SD.evaluate_dual_with_proposal(
+            prop_2b,
+            SD.DualCallbacks(
+                eval_pi0=ep0_2b,
+                select_active=lambda idx, x, obs: ("ax_a",),
+                eval_linear=elin_2b,
+                upgrade_nodes=upg_2b,
+            ),
+            cfg_2b,
+            e_max=0.0,
+        )
+        self.assertTrue(res_2b.adapted)
+        self.assertEqual(set(res_2b.r_ok_indices), {0, 6})
+        self.assertEqual(res_2b.counts["gn_stop_q_rem_tol"], 1)
+        self.assertEqual(res_2b.counts["gn_stop_not_improved"], 0)
+        self.assertEqual(res_2b.counts["gn_stop_max_steps"], 1)
+        evicted_diag = [d for d in res_2b.r_diagnostics if d.particle_index == 1][0]
+        self.assertFalse(evicted_diag.in_final_r)
+        self.assertEqual(evicted_diag.stop_reason, SD.STOP_NOT_IMPROVED)
+        self.assertEqual(evicted_diag.q_rem_star, 0.55)
+
+        # 3) Non-finite q_rem_star marks NL_MARGINAL_NONFINITE; unknown stop_reason raises ValueError:
+        res_nf_q = SD.evaluate_dual_with_proposal(
+            prop,
+            SD.DualCallbacks(
+                eval_pi0=lambda xs, obs: list(lins_1b),
+                select_active=lambda idx, x, obs: ("ax_a",),
+                eval_linear=lambda idxs, xs, act, obs: [lins_1b[gi] for gi in idxs],
+                upgrade_nodes=lambda r_idxs, xs, act, obs: {
+                    gi: SD.UpgradeEval(
+                        True, lins_1b[gi], 0.0, 0.0, np.array([0.0]),
+                        stop_reason=SD.STOP_Q_REM_TOL,
+                        q_rem_star=(math.nan if gi == r_idxs[0] else 0.01),
+                    )
+                    for gi in r_idxs
+                },
+            ),
+            cfg_1b,
+            e_max=0.0,
+        )
+        self.assertEqual(res_nf_q.counts["trial_invalid_r_nonfinite"], 1)
+        self.assertEqual(res_nf_q.counts["gn_stop_q_rem_tol"], 3)
+
+        with self.assertRaises(ValueError):
+            SD.evaluate_dual_with_proposal(
+                prop,
+                SD.DualCallbacks(
+                    eval_pi0=lambda xs, obs: list(lins_1b),
+                    select_active=lambda idx, x, obs: ("ax_a",),
+                    eval_linear=lambda idxs, xs, act, obs: [lins_1b[gi] for gi in idxs],
+                    upgrade_nodes=lambda r_idxs, xs, act, obs: {
+                        gi: SD.UpgradeEval(True, lins_1b[gi], 0.0, 0.0, np.array([0.0]), stop_reason="unknown_reason")
+                        for gi in r_idxs
+                    },
+                ),
+                cfg_1b,
+                e_max=0.0,
+            )
+
+        # 4) 12.2 第 2 条 line 951: all Batch 1 candidates failing select_active -> failed_physical_boundary, no Batch 2:
+        sel_attempts: list[int] = []
+        res_all_sel_fail = SD.evaluate_dual_with_proposal(
+            prop_2b,
+            SD.DualCallbacks(
+                eval_pi0=lambda xs, obs: list(lin_b1),
+                select_active=lambda idx, x, obs: (sel_attempts.append(idx) or None),
+                eval_linear=lambda idxs, xs, act, obs: (_ for _ in ()).throw(AssertionError("eval_linear must not run")),
+                upgrade_nodes=lambda r_idxs, xs, act, obs: (_ for _ in ()).throw(AssertionError("upgrade must not run")),
+            ),
+            cfg_2b,
+            e_max=0.0,
+        )
+        self.assertEqual(len(sel_attempts), 6)
+        self.assertEqual(res_all_sel_fail.counts["trial_invalid_active_select"], 6)
+        self.assertEqual(res_all_sel_fail.counts["trial_invalid"], 6)
+        self.assertFalse(res_all_sel_fail.adapted)
+        self.assertTrue(res_all_sel_fail.failed_physical_boundary)
+        self.assertEqual(res_all_sel_fail.evidence, -math.inf)
+        self.assertIsNone(res_all_sel_fail.reference_particle_index)
 
 
 if __name__ == "__main__":

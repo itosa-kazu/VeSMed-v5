@@ -1,7 +1,7 @@
-"""12.2 第 2 条 (lines 941-963): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
+"""12.2 第 2 条 (lines 941-965): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
 fixed-step strictly positive-definite Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and
 dual-disease nodes), plus t_m / t_obs,max horizon (line 903), scenario D & clock-shift rounding rule (12.2 第 5 条
-lines 988-989), and LOO findings subsets (12.4 第 5 条 lines 1042-1046).  Small given matrices and toy systems only;
+lines 991-992), and LOO findings subsets (12.4 第 5 条 lines 1045-1049).  Small given matrices and toy systems only;
 no patient."""
 from __future__ import annotations
 
@@ -577,7 +577,7 @@ class PositiveDefinitePrecision(unittest.TestCase):
 
 
 class BacktrackingAndFullRounds(unittest.TestCase):
-    """12.2 第 2 条 line 960 & 第 5 条 scenario D line 988: backtracking up to ax_gn_backtrack_max, early exit vs full
+    """12.2 第 2 条 lines 960-962 & 第 5 条 scenario D line 991: backtracking up to ax_gn_backtrack_max, early exit vs full
     rounds, and per-round trace (F_start, ‖g_ax‖, tried α outcomes, accepted α, endpoint F(z*) & ‖g_ax(z*)‖)."""
 
     def test_exhausting_backtrack_max_stops_early_without_extra_sens_walk(self):
@@ -912,7 +912,8 @@ class BaseIntegrandLooAndSensitivity(unittest.TestCase):
 
         # Missing inference_config key raises KeyError (never silently defaulted)
         for key in ("ode_rtol_acute", "ode_atol_zero", "ode_max_steps_acute",
-                    "active_axis_min_info", "active_axis_min_grad", "ax_gn_steps", "ax_gn_backtrack_max"):
+                    "active_axis_min_info", "active_axis_min_grad",
+                    "ax_gn_steps", "ax_gn_tol_nats", "ax_gn_backtrack_max"):
             bad_inf = dict(cfg.inference)
             del bad_inf[key]
             bad_cfg = dataclasses.replace(cfg, inference=bad_inf)
@@ -1154,7 +1155,7 @@ class DomainPreservingPhiInjection(unittest.TestCase):
 
 
 class ClockShiftBoundaryClampAndStop(unittest.TestCase):
-    """12.2 第 5 条 line 989: age-to-case clock shift clamps endpoint rounding within
+    """12.2 第 5 条 line 992: age-to-case clock shift clamps endpoint rounding within
     16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0) and applies once; larger overshoot raises AxisStop."""
 
     def test_clock_shift_within_16_eps_clamps_and_applies_once_beyond_stops(self):
@@ -1459,7 +1460,7 @@ class ClockShiftBoundaryClampAndStop(unittest.TestCase):
 
 
 class ActiveAxesRequiredAndShared(unittest.TestCase):
-    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1042-1046: mandatory explicit active set for k >= 1,
+    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1045-1049: mandatory explicit active set for k >= 1,
     ln π̃_lin − ln π̃_0 = Δ^act, findings-dependent active selection, no re-selection when active is passed, and LOO."""
 
     def test_k_ge_1_requires_explicit_active_while_h0_allows_none(self):
@@ -1752,6 +1753,242 @@ class StateTimeDelayAndObsMax(unittest.TestCase):
         self.assertTrue(z_post.valid)
         self.assertEqual((z_post.trajectory.t_init, z_post.trajectory.t_end), (-2.0, 4.0))
         self.assertEqual(float(z_post.trajectory.point(4.0).y[base.c.index()["d.x"]]), 1.5)
+
+
+class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
+    """12.2 第 2 条 lines 956, 960-965: Newton decrement q_rem(z) = ½ g_axᵀ H_ax⁻¹ g_ax early stopping against
+    ax_gn_tol_nats, stop_reason enumeration, round/endpoint diagnostics, and zero-walk per-finding ln p(Y_m | P) split."""
+
+    def test_q_rem_half_logdet_z_norm_and_finding_loglik_split_exact(self):
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 3, "ax_gn_tol_nats": 1.0e-6})
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        readings = [
+            (obs["obs_exp_x"], 1.0, 5.0, None),
+            (obs["obs_y"], 1.0, -0.2, None),
+            (obs["obs_x"], 1.0, 1.5, None),
+        ]
+        findings = SA.make_findings(base, readings)
+        inst = (SA.Instance("lin_d", 0.0, 0.0),)  # t_on = -10 h, xi = 0.2 -> post-onset x_base = 1.6, y_base = 1.0
+        zero = SA.eval_zero(base, dm, cfg, inst, findings)
+        act = SA.select_active(base, zero.trajectory, findings, cfg)
+        self.assertEqual(act.axes, ("ax_a", "ax_b"))
+
+        res = SA.marginalize_node(base, dm, cfg, inst, findings, act)
+        self.assertTrue(res.valid)
+        self.assertGreaterEqual(len(res.rounds), 2)
+
+        S_x = np.array([1.2, -0.4], dtype=float)
+        S_y = np.array([0.3, 0.9], dtype=float)
+        g_prop = 0.4 * S_x
+
+        def exact_terms(z_vec: np.ndarray) -> tuple[list[float], np.ndarray, np.ndarray]:
+            x_val = 1.6 + float(S_x @ z_vec)
+            y_val = 1.0 + float(S_y @ z_vec)
+            exp_x = math.exp(x_val)
+            lls = [
+                float(stats.norm.logpdf(5.0, loc=exp_x, scale=0.5)),
+                float(stats.norm.logpdf(-0.2, loc=y_val, scale=0.8)),
+                float(stats.norm.logpdf(1.5, loc=x_val, scale=0.5)),
+            ]
+            g_obs = (
+                ((5.0 - exp_x) / 0.25) * exp_x * S_x
+                + ((-0.2 - y_val) / 0.64) * S_y
+                + ((1.5 - x_val) / 0.25) * S_x
+            )
+            g_tot = g_obs + g_prop - z_vec
+            H_tot = (
+                np.eye(2, dtype=float)
+                + ((exp_x / 0.5) ** 2 + (1.0 / 0.5) ** 2) * np.outer(S_x, S_x)
+                + ((1.0 / 0.8) ** 2) * np.outer(S_y, S_y)
+            )
+            return lls, g_tot, H_tot
+
+        z_track = np.zeros(2, dtype=float)
+        for rnd in res.rounds:
+            _, g_r, H_r = exact_terms(z_track)
+            dz_r = np.linalg.solve(H_r, g_r)
+            want_q_r = 0.5 * float(g_r @ dz_r)
+            want_hld_r = 0.5 * float(np.linalg.slogdet(H_r)[1])
+            want_zn_r = float(np.linalg.norm(z_track))
+            self.assertAlmostEqual(rnd["q_rem_start"], want_q_r, places=13)
+            self.assertAlmostEqual(rnd["half_logdet_H_start"], want_hld_r, places=13)
+            self.assertAlmostEqual(rnd["z_norm_start"], want_zn_r, places=13)
+            if rnd["accepted_alpha"] is not None:
+                z_track = z_track + float(rnd["accepted_alpha"]) * dz_r
+
+        np.testing.assert_allclose(res.z_star, z_track, rtol=0, atol=1e-13)
+        want_q_star = 0.5 * float(res.g_ax @ np.linalg.solve(res.H_ax, res.g_ax))
+        want_hld_star = 0.5 * float(np.linalg.slogdet(res.H_ax)[1])
+        want_zn_star = float(np.linalg.norm(res.z_star))
+        self.assertAlmostEqual(res.stats["q_rem_star"], want_q_star, places=14)
+        self.assertAlmostEqual(res.stats["half_logdet_H_star"], want_hld_star, places=14)
+        self.assertAlmostEqual(res.stats["z_norm_star"], want_zn_star, places=14)
+        self.assertAlmostEqual(
+            res.ln_z_nl,
+            res.f_star + res.stats["q_rem_star"] - res.stats["half_logdet_H_star"],
+            places=14,
+        )
+
+        # Per-finding log-likelihood split at z = 0 and z* with zero extra walks:
+        self.assertEqual(res.stats["sens_walks"], res.stats["gn_steps"] + 1)
+        lls_0, _, _ = exact_terms(np.zeros(2, dtype=float))
+        lls_star, _, _ = exact_terms(res.z_star)
+        split = res.stats["finding_logliks"]
+        self.assertEqual(len(split), 3)
+        self.assertEqual([(it["index"], it["observation_id"]) for it in split],
+                         [(0, "obs_exp_x"), (1, "obs_y"), (2, "obs_x")])
+        for m_idx, item in enumerate(split):
+            self.assertAlmostEqual(item["ln_p_0"], lls_0[m_idx], places=13)
+            self.assertAlmostEqual(item["ln_p_star"], lls_star[m_idx], places=13)
+        delta_ll_sum = sum(it["ln_p_star"] - it["ln_p_0"] for it in split)
+        delta_prop = float(g_prop @ res.z_star)
+        delta_prior_z = -0.5 * float(res.z_star @ res.z_star)
+        self.assertAlmostEqual(delta_ll_sum + delta_prop + delta_prior_z, res.f_star - res.f0, places=13)
+
+        # marginalize_h0 shares the exact same path:
+        res_h0 = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res_h0.valid)
+        self.assertAlmostEqual(
+            res_h0.stats["q_rem_star"],
+            0.5 * float(res_h0.g_ax @ np.linalg.solve(res_h0.H_ax, res_h0.g_ax)),
+            places=14,
+        )
+        self.assertEqual([it["observation_id"] for it in res_h0.stats["finding_logliks"]],
+                         ["obs_exp_x", "obs_y", "obs_x"])
+        dumped = json.loads(json.dumps(res.to_dict(), allow_nan=False))
+        self.assertEqual(dumped["stats"]["stop_reason"], res.stats["stop_reason"])
+        self.assertEqual(len(dumped["stats"]["finding_logliks"]), 3)
+
+    def test_q_rem_already_within_tolerance_at_zero_stops_in_zero_steps_with_one_sens_walk(self):
+        # Default config has ax_gn_tol_nats = 0.05.  At z = 0 on H0 (d.x = 0), obs_x = 0.15 (sigma = 0.5) activates
+        # both axes (A_aa = 5.76 >= 0.05, A_bb = 0.64 >= 0.05) while q_rem(0) = 0.288 / 7.4 ≈ 0.038919 <= 0.05.
+        dm, obs = build_linear_model(rates=False)
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        findings = SA.make_findings(base, [(obs["obs_x"], 1.0, 0.15, None)])
+
+        res = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res.valid)
+        self.assertEqual(res.active.d_ax, 2)
+        want_q0 = 0.288 / 7.4
+        self.assertLessEqual(want_q0, float(cfg.inference["ax_gn_tol_nats"]))
+        self.assertEqual(res.stats["gn_steps"], 0)
+        self.assertEqual(res.stats["sens_walks"], 1)
+        self.assertEqual(res.stats["value_walks"], 0)
+        self.assertEqual(res.stats["line_search_trials"], 0)
+        self.assertEqual(res.stats["stop_reason"], SA.STOP_Q_REM_TOL)
+        self.assertFalse(res.stats["early_stopped"])
+        self.assertFalse(res.stats["final_sens_ran"])
+        np.testing.assert_array_equal(res.z_star, np.zeros(2, dtype=float))
+        self.assertAlmostEqual(res.stats["q_rem_star"], want_q0, places=14)
+        self.assertEqual(len(res.rounds), 1)
+        self.assertEqual(res.rounds[0]["trials"], [])
+        self.assertIsNone(res.rounds[0]["accepted_alpha"])
+        self.assertAlmostEqual(res.rounds[0]["q_rem_start"], want_q0, places=14)
+
+        # Boundary equality q_rem(0) == ax_gn_tol_nats still early-stops in 0 steps; 1 ULP lower takes 1 step:
+        q0_exact = float(res.stats["q_rem_star"])
+        cfg_eq = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_tol_nats": q0_exact})
+        res_eq = SA.marginalize_h0(base, dm, cfg_eq, findings)
+        self.assertEqual((res_eq.stats["gn_steps"], res_eq.stats["sens_walks"], res_eq.stats["stop_reason"]),
+                         (0, 1, SA.STOP_Q_REM_TOL))
+
+        cfg_below = dataclasses.replace(
+            cfg, inference={**cfg.inference, "ax_gn_tol_nats": float(np.nextafter(q0_exact, 0.0))}
+        )
+        res_below = SA.marginalize_h0(base, dm, cfg_below, findings)
+        self.assertEqual(res_below.stats["gn_steps"], 1)
+        self.assertEqual(res_below.stats["sens_walks"], 2)
+
+    def test_multi_step_early_stop_on_q_rem_tol_uses_accepted_steps_plus_one_sens_walks(self):
+        # Unaltered default config (ax_gn_steps = 12, ax_gn_tol_nats = 0.05) on nonlinear obs_exp_x = 8.0:
+        # takes >= 2 accepted GN steps before q_rem drops <= 0.05, then stops immediately with 0 extra walks.
+        dm, obs = build_linear_model(rates=False)
+        cfg = dm.model.config
+        tol = float(cfg.inference["ax_gn_tol_nats"])
+        max_steps = int(cfg.inference["ax_gn_steps"])
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        findings = SA.make_findings(base, [(obs["obs_exp_x"], 1.0, 8.0, None)])
+
+        res = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res.valid)
+        k_steps = int(res.stats["gn_steps"])
+        self.assertGreaterEqual(k_steps, 2)
+        self.assertLess(k_steps, max_steps)
+        self.assertEqual(res.stats["stop_reason"], SA.STOP_Q_REM_TOL)
+        self.assertFalse(res.stats["early_stopped"])
+        self.assertFalse(res.stats["final_sens_ran"])
+        self.assertEqual(res.stats["sens_walks"], k_steps + 1)
+        self.assertLessEqual(res.stats["q_rem_star"], tol)
+        self.assertEqual(len(res.rounds), k_steps + 1)
+        for r_prev in res.rounds[:-1]:
+            self.assertGreater(r_prev["q_rem_start"], tol)
+            self.assertIsNotNone(r_prev["accepted_alpha"])
+        self.assertLessEqual(res.rounds[-1]["q_rem_start"], tol)
+        self.assertEqual(res.rounds[-1]["trials"], [])
+        self.assertIsNone(res.rounds[-1]["accepted_alpha"])
+        self.assertAlmostEqual(res.rounds[-1]["q_rem_start"], res.stats["q_rem_star"], places=14)
+
+    def test_max_steps_stop_reason_sens_walks_and_recorded_endpoint_q_rem(self):
+        # With ax_gn_steps = 2 on obs_exp_x = 8.0, rounds 0 and 1 both have q_rem_start > 0.05, so all 2 updates run,
+        # 1 endpoint sensitivity walk runs (sens_walks = 2 + 1 = 3), stop_reason == "max_steps", and q_rem_star is logged.
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 2})
+        cfg = dm.model.config
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        findings = SA.make_findings(base, [(obs["obs_exp_x"], 1.0, 8.0, None)])
+
+        res = SA.marginalize_h0(base, dm, cfg, findings)
+        self.assertTrue(res.valid)
+        self.assertEqual(res.stats["gn_steps"], 2)
+        self.assertEqual(res.stats["stop_reason"], SA.STOP_MAX_STEPS)
+        self.assertFalse(res.stats["early_stopped"])
+        self.assertTrue(res.stats["final_sens_ran"])
+        self.assertEqual(res.stats["sens_walks"], 2 + 1)
+        self.assertIsNotNone(res.stats["q_rem_star"])
+        self.assertTrue(math.isfinite(res.stats["q_rem_star"]))
+        want_q_end = 0.5 * float(res.g_ax @ np.linalg.solve(res.H_ax, res.g_ax))
+        self.assertAlmostEqual(res.stats["q_rem_star"], want_q_end, places=14)
+        dumped = json.loads(json.dumps(res.to_dict(), allow_nan=False))
+        self.assertEqual(dumped["stats"]["stop_reason"], SA.STOP_MAX_STEPS)
+        self.assertAlmostEqual(dumped["stats"]["q_rem_star"], want_q_end, places=14)
+
+        # Verify remaining stop_reason values ("no_active_axes" when d_ax = 0; "not_improved" when halving stalls):
+        res_no_ax = SA.marginalize_h0(base, dm, cfg, SA.make_findings(base, [(obs["obs_weak"], 1.0, 0.0, None)]))
+        self.assertEqual(res_no_ax.stats["stop_reason"], SA.STOP_NO_ACTIVE_AXES)
+        self.assertEqual(res_no_ax.stats["q_rem_star"], 0.0)
+
+        sharp_prop = (
+            "disease_id: sharp_stop_d\n"
+            "name_ja: 急壁\n"
+            "name_en: Sharp\n"
+            "propensity:\n"
+            "  form: log_hazard_per_year\n"
+            "  intercept: -1.0\n"
+            "  terms:\n"
+            "    - {var: d.x, kernel: exp, scale: 8.0, weight: -10.0}\n"
+            "    - {var: d.x, kernel: linear, weight: 81.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+        )
+        dm_sh, obs_sh = build_linear_model(rates=False, extra_diseases={"sharp_stop_d.yaml": sharp_prop})
+        base_sh = SB.pre_base(dm_sh.model, dm_sh.model.config,
+                              SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        res_ni = SA.marginalize_node(
+            base_sh, dm_sh, dm_sh.model.config,
+            (SA.Instance("sharp_stop_d", 0.0, 0.0),),
+            SA.make_findings(base_sh, [(obs_sh["obs_weak"], 1.0, 0.0, None)]),
+            ("ax_a",),
+        )
+        self.assertEqual(res_ni.stats["stop_reason"], SA.STOP_NOT_IMPROVED)
+        self.assertTrue(res_ni.stats["early_stopped"])
+        self.assertTrue(math.isfinite(res_ni.stats["q_rem_star"]))
+
+        # Out-of-domain ax_gn_tol_nats values (<= 0, NaN, bool) raise ValueError at runtime too:
+        for bad_tol in (0.0, -0.05, math.nan, math.inf, True):
+            bad_cfg = dataclasses.replace(cfg, inference={**cfg.inference, "ax_gn_tol_nats": bad_tol})
+            with self.assertRaises(ValueError):
+                SA.marginalize_h0(base, dm, bad_cfg, findings)
 
 
 if __name__ == "__main__":

@@ -508,7 +508,7 @@ class CoarseSetModeAndReader(unittest.TestCase):
 
 
 class FailuresAndSFailRule(unittest.TestCase):
-    """12.1 line 928 & 12.2 item 5 (Scenario C): s_fail strict < rule, 5 failure reason counters, all -inf -> L1 = -inf."""
+    """12.1 lines 928-930 & 12.2 item 5 (Scenario C, line 990): s_fail strict < rule, 5 failure reason counters, all -inf -> L1 = -inf."""
 
     def test_translation_s_fail_keeps_only_points_strictly_before_s_fail(self):
         # d.hb starts around 14.0; drain_d drains d.hb at constant rate -1.0/h via signed_rate? Wait: d.hb is non-negative
