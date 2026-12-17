@@ -110,23 +110,16 @@ def _build_state(
     pr: np.ndarray,
     given_in: Mapping[str, Any],
     ts: float,
+    observation_id: str = "(未指明)",
 ) -> likelihood.State:
-    """Construct a slope-free ``likelihood.State``, preserving any observation-only inputs from ``inputs_at(ts)``
-    that ``flux_compile`` omitted from ``c.inputs`` (without mutating ``likelihood._per_system``'s shared map)."""
+    """Construct a slope-free ``likelihood.State`` on ``c.inputs``; stop by ``OBS_INPUT_UNDECLARED`` if ``given_in``
+    carries undeclared inputs outside ``c.inputs``."""
+    # 临时读法（卡 15）：第一层删掉把不在 c.inputs 里的外部输入补进 State 的分支，改成与证据路一样抛 OBS_INPUT_UNDECLARED 按名停。
     in_vec = laplace_glue.input_vector(c, given_in)
     st = likelihood.State(c, y_vec, pr, in_vec, slopes=False, t=ts)
     extra_names = [k for k in given_in if k not in st.input and k not in st.cell and k not in st.derived]
     if extra_names:
-        base_len = len(st.inputs)
-        new_input = dict(st.input)
-        extra_vals = [
-            float(given_in[k][0] if isinstance(given_in[k], tuple) else given_in[k])
-            for k in extra_names
-        ]
-        for offset, k in enumerate(extra_names):
-            new_input[k] = base_len + offset
-        st.input = new_input
-        st.inputs = np.concatenate([st.inputs, np.asarray(extra_vals, dtype=float)])
+        raise laplace_glue.UndeclaredObsInput([(observation_id, str(k)) for k in extra_names])
     return st
 
 
@@ -136,6 +129,7 @@ def _resolve_state_at(
     states: Any,
     slot_of: Mapping[float, int],
     ts: float,
+    observation_id: str = "(未指明)",
 ) -> likelihood.State:
     """Read or construct a slope-free ``likelihood.State`` at state-reading time ``ts`` (12.1 第 1 条 903 行)."""
     if isinstance(states, tuple) and len(states) == 2:
@@ -145,7 +139,7 @@ def _resolve_state_at(
         k = slot_of[ts]
         pr = np.asarray(present[k], dtype=bool)
         y_vec = np.where(pr, np.asarray(ys[k], dtype=float), 0.0)
-        return _build_state(c, y_vec, pr, inputs_at(ts), ts)
+        return _build_state(c, y_vec, pr, inputs_at(ts), ts, observation_id=observation_id)
 
     if hasattr(states, "point") and callable(states.point):
         raw = states.point(ts)
@@ -164,7 +158,7 @@ def _resolve_state_at(
         return raw
     pr = np.asarray(raw.present, dtype=bool)
     y_vec = np.where(pr, np.asarray(raw.y, dtype=float), 0.0)
-    return _build_state(c, y_vec, pr, inputs_at(ts), ts)
+    return _build_state(c, y_vec, pr, inputs_at(ts), ts, observation_id=observation_id)
 
 
 def _eval_findings_detail(
@@ -186,6 +180,7 @@ def _eval_findings_detail(
             "nonpositive_log_reading_count": 0,
         }
 
+    laplace_glue.check_obs_inputs(findings.c, [obs for obs, _, _ in findings.items])
     slot_of = {float(t): k for k, t in enumerate(findings.times)}
     st_cache: dict[float, likelihood.State] = {}
 
@@ -204,7 +199,7 @@ def _eval_findings_detail(
         tf = float(ts)
         st = st_cache.get(tf)
         if st is None:
-            st = _resolve_state_at(findings.c, findings.inputs_at, states, slot_of, tf)
+            st = _resolve_state_at(findings.c, findings.inputs_at, states, slot_of, tf, observation_id=obs.id)
             st_cache[tf] = st
 
         if obs.kind == "continuous" and rd.kind in ("below", "above"):

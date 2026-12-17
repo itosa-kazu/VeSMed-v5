@@ -50,6 +50,42 @@ _CURVATURE_MODES: tuple[str, str] = (
     CURVATURE_POSITIVE_OBSERVED,
 )
 
+# 所见读到未编入 c.inputs 的外部输入（bg.* / input.*）时的停名常量与异常（全仓只在这一处定义）。
+OBS_INPUT_UNDECLARED = "OBS_INPUT_UNDECLARED"
+
+
+class UndeclaredObsInput(ValueError):
+    """所见读了不在编译后 ``c.inputs`` 里的外部输入（``bg.*`` / ``input.*``）。"""
+
+    def __init__(self, items: Sequence[tuple[str, str]]):
+        pairs = tuple((str(oid), str(name)) for oid, name in items)
+        if not pairs:
+            raise ValueError("UndeclaredObsInput 至少要有一条 (observation_id, name)")
+        self.stop_name: str = OBS_INPUT_UNDECLARED
+        self.items: tuple[tuple[str, str], ...] = pairs
+        words = "\n".join(
+            f"{OBS_INPUT_UNDECLARED}：所见 {oid} 读外部输入 {name}，它不在编译后的 c.inputs 里（没有通路读它）"
+            for oid, name in pairs
+        )
+        super().__init__(words)
+
+
+def check_obs_inputs(c, observations: Sequence[Any]) -> None:
+    """判法只看所见 ``Observation.names()`` 里的名字以 ``bg.`` 或 ``input.`` 开头且不在 ``c.inputs``。"""
+    # 临时读法（卡 15）：所见读到不在编译后 c.inputs 里的 bg.* / input.* 外部输入时，证据路与第一层统一按 OBS_INPUT_UNDECLARED 停。
+    declared = set(c.inputs)
+    bad: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for o in observations:
+        for name in o.names():
+            if (name.startswith("bg.") or name.startswith("input.")) and name not in declared:
+                pair = (str(o.id), str(name))
+                if pair not in seen:
+                    seen.add(pair)
+                    bad.append(pair)
+    if bad:
+        raise UndeclaredObsInput(bad)
+
 
 def _check_curvature_mode(mode: str) -> str:
     if not isinstance(mode, str) or mode not in _CURVATURE_MODES:
@@ -278,6 +314,7 @@ class Findings:
     def __init__(self, c, readings: Sequence[tuple[Any, float, Any, str | None]],
                  inputs_at: Callable[[float], Mapping[str, Any]] | None = None, times: Sequence[float] | None = None):
         self.c, self.readings = c, list(readings)
+        check_obs_inputs(self.c, [o for o, _, _, _ in self.readings])
         self.items = [(o, lk.state_time(o, t), lk.reading(o, raw, unit)) for o, t, raw, unit in self.readings]
         own = sorted({ts for _, ts, _ in self.items})
         self.times = tuple(own) if times is None else tuple(times)

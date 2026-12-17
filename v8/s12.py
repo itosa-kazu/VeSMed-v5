@@ -1,4 +1,5 @@
-"""The new search of 写法约定 t6q section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
+"""The new search of 写法约定 section 12 (``python -m v8.ask ... --search s12``, version ``model_config.CONVENTION``),
+as far as it is built.
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
@@ -96,7 +97,7 @@ def summary(base, model, observations) -> dict:
 def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     """Fill ``res["s12"]`` from the loaded disease model (``disease.DiseaseModel``) and the case; give the words it
     stops with.  ``observations``: the model's observation entries by id (to read the case's findings)."""
-    from . import case_io, disease, s12_axis, s12_base, s12_layer1, s12_search, s12_sweep
+    from . import case_io, disease, laplace_glue, model_config, s12_axis, s12_base, s12_layer1, s12_search, s12_sweep
     if not isinstance(dm, disease.DiseaseModel):
         raise TypeError(f"s12.run 第一个参数须为 disease.DiseaseModel，读到 {type(dm).__name__}")
     model = dm.model
@@ -112,8 +113,25 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     if err is not None:
         return stop(out, f"病例读不起来：{err}", EXIT_SCENARIO_B, {"case_unreadable": 1})
     if ci.age_years is None:
+        # 写法约定 6.4 第 1 条（555 行）：缺就诊年龄或 <= 0 停下报错
         return stop(out, "年龄读不到（约定 6.4 第 1 条）", EXIT_SCENARIO_B, {"no_age": 1})
+    cs = case_io.case_stop(ci)
+    if cs is not None:
+        out["case_stop"] = cs.to_dict()
+        stop_counts: dict[str, int] = {f"case_stop_{sn}": cs.stop_counts[sn] for sn in cs.stop_names}
+        stop_counts["case_refused_findings"] = sum(1 for r in ci.refused if r.section == "findings")
+        stop_counts["case_refused_background"] = sum(1 for r in ci.refused if r.section == "background")
+        stop_counts["case_refused_treatments"] = sum(1 for r in ci.refused if r.section == "treatments")
+        return stop(out, cs.words, case_io.EXIT_CASE_REFUSED, stop_counts)
     readings = ci.readings(observations)
+    try:
+        laplace_glue.check_obs_inputs(model.compiled, [o for o, _, _, _ in readings])
+    except laplace_glue.UndeclaredObsInput as e:
+        out["obs_input_stop"] = {
+            "stop_name": e.stop_name,
+            "items": [{"observation_id": oid, "input": name} for oid, name in e.items],
+        }
+        return stop(out, str(e), EXIT_SCENARIO_B, {"obs_input_undeclared": len(e.items)})
     case = s12_base.CaseInputs(ci.age_years, ci.reported(), ci.treatment_entries(), [t for _, t, _, _ in readings])
 
     # 1. 12.1 第 1 条：病前基线与基准无病轨迹
@@ -131,19 +149,26 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     out["pre_base"] = summary(base, model, [o for o, _, _, _ in readings])
     out["pre_base"]["seconds_total"] = time.perf_counter() - clock
 
-    # 2. 12.1 第 3 条：一级正向粗求积
-    clock_sweep = time.perf_counter()
-    sw = s12_sweep.sweep(dm, base, readings, cfg)
-    out["coarse_sweep"] = s12_sweep.summary(sw)
-    out["coarse_sweep"]["seconds_total"] = time.perf_counter() - clock_sweep
+    try:
+        # 2. 12.1 第 3 条：一级正向粗求积
+        clock_sweep = time.perf_counter()
+        sw = s12_sweep.sweep(dm, base, readings, cfg)
+        out["coarse_sweep"] = s12_sweep.summary(sw)
+        out["coarse_sweep"]["seconds_total"] = time.perf_counter() - clock_sweep
 
-    # 3. 12.1 第 2 条：基准无病轨迹 P_H0(t_m)（z = 0）残差、10 块归属、高残差块和与 B_m = 0 清单
-    clock_l1 = time.perf_counter()
-    findings = s12_axis.make_findings(base, readings)
-    p_h0_traj = s12_axis._h0_reference_trajectory(base, findings)
-    l1_rep = s12_layer1.analyze_layer1(model, findings, p_h0_traj, cfg)
-    out["layer1"] = l1_rep.to_dict()
-    out["layer1"]["seconds_total"] = time.perf_counter() - clock_l1
+        # 3. 12.1 第 2 条：基准无病轨迹 P_H0(t_m)（z = 0）残差、10 块归属、高残差块和与 B_m = 0 清单
+        clock_l1 = time.perf_counter()
+        findings = s12_axis.make_findings(base, readings)
+        p_h0_traj = s12_axis._h0_reference_trajectory(base, findings)
+        l1_rep = s12_layer1.analyze_layer1(model, findings, p_h0_traj, cfg)
+        out["layer1"] = l1_rep.to_dict()
+        out["layer1"]["seconds_total"] = time.perf_counter() - clock_l1
+    except laplace_glue.UndeclaredObsInput as e:
+        out["obs_input_stop"] = {
+            "stop_name": e.stop_name,
+            "items": [{"observation_id": oid, "input": name} for oid, name in e.items],
+        }
+        return stop(out, str(e), EXIT_SCENARIO_B, {"obs_input_undeclared": len(e.items)})
 
     # 4. 12.2 第 2/3 条 & 12.4 第 1、2、4 条：H0、单病次序与停法、精确集合后验、起病滞后/强度报法与四项审计
     clock_search = time.perf_counter()
@@ -181,7 +206,7 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     agg_counts["not_built"] = 1
 
     out["built"] = list(BUILT)
-    words = f"新路（约定 t6q 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
+    words = f"新路（约定 {model_config.CONVENTION} 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
     return stop(out, words, EXIT_NOT_BUILT, agg_counts, NEXT)
 
 

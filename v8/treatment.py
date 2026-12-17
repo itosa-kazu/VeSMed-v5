@@ -184,8 +184,10 @@ def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str], age_t0: float
     if "dose" in e and not (finite(dose) and dose >= 0):
         bad(f"dose 要一个不为负的有限数，给的是 {dose!r}", f"{where}.dose")
     if "relative_dose" in e and not (finite(rel) and rel > 0):
+        # 写法约定 第 8 节第 2 条（727 行起）：relative_dose 用错地方，停下报错
         bad(f"relative_dose 要一个 > 0 的有限数（约定 t6c 8 第 2 条），给的是 {rel!r}", f"{where}.relative_dose")
     if "relative_dose" in e and ("dose" in e or "dose_unit" in e):
+        # 写法约定 第 8 节第 2 条（727 行起）：relative_dose 与 dose / dose_unit 互斥，停下报错
         bad("relative_dose 与 dose / dose_unit 互斥（约定 t6c 8 第 2 条），两样都写了", f"{where}.relative_dose")
     if "raw_dose_note" in e and not isinstance(e["raw_dose_note"], str):
         bad(f"raw_dose_note 是原文药名与剂量（文字），给的是 {e['raw_dose_note']!r}", f"{where}.raw_dose_note")
@@ -193,6 +195,7 @@ def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str], age_t0: float
     if "stop_unreported" in e and not isinstance(unreported, bool):
         bad(f"stop_unreported 要 true / false，给的是 {unreported!r}", f"{where}.stop_unreported")
     if unreported is True and stop is not None:
+        # 写法约定 第 8 节第 2 条（727 行起）：stop_unreported: true 配数值 stop_h，停下报错
         bad(f"stop_unreported: true（病历没写停药时刻）又写了 stop_h = {stop!r}：约定 t6c 8 第 2 条只写了它和 "
             "stop_h: null 一起用", f"{where}.stop_unreported")
     route = e.get("route")
@@ -202,6 +205,7 @@ def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str], age_t0: float
     if out or t is None:
         return None, out
     if "dose_unit" in e and e["dose_unit"] != t.dose_unit:
+        # 写法约定 第 8 节第 2 条（727 行起）：dose_unit 与治疗定义不一致，停下报错
         bad(f"给的剂量单位是 {e['dose_unit']!r}，{t.treatment_id} 的 dose_unit 是 {t.dose_unit!r}：约定没写这两个单位"
             "之间的换算，程序不换", f"{where}.dose_unit")
     if dose is not None and t.standard_dose is None:
@@ -210,9 +214,11 @@ def one(tx: TreatmentSchema, e: Any, where: str, notes: list[str], age_t0: float
     if dose is not None and t.mode == "pulse_and_hold" and t.standard_dose is not None:
         bad(f"{t.treatment_id} 是 pulse_and_hold 又有剂量概念：约定 8 第 1 条说这时病例传入 dose 停下报错", f"{where}.dose")
     if rel is not None and t.standard_dose is None:
+        # 写法约定 第 8 节第 2 条（727 行起）：无剂量概念的治疗传了 relative_dose，停下报错
         bad(f"{t.treatment_id} 没有剂量概念（开启时为 1.0），病例却给了 relative_dose = {rel!r}：约定 t6c 8 第 2 条"
             "没写这时 input 取什么", f"{where}.relative_dose")
     if rel is not None and t.mode == "pulse_and_hold":
+        # 写法约定 第 8 节第 2 条（727 行起）：pulse_and_hold 治疗传了 relative_dose，停下报错
         bad(f"{t.treatment_id} 是 pulse_and_hold（脉冲里 input = 1.0，约定 8 第 4 条），病例却给了 relative_dose = "
             f"{rel!r}：约定 t6c 8 第 2 条没写这时取哪个", f"{where}.relative_dose")
     if "start_h" in e and start is None and t.mode != "continuous":
