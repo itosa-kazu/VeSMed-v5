@@ -1,12 +1,12 @@
-"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6k 0.1).
+"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6q 0.1).
 
 0.1, literally: the file has two top-level sections; 「缺段、缺键、多出未识别键、类型错误或超出下方定义域均在加载时按
 `文件:行号: 键名: 哪里不对` 报错停下」.  ``model_config``: five keys, each 「必写有限正实数（> 0）」.  ``inference_config``:
-section 12's 55 scalar numbers (and 2.4's two step limits and three ODE tolerance keys; no list items), each key's type
+section 12's 56 scalar numbers (and 2.4's two step limits and three ODE tolerance keys; no list items), each key's type
 and range as 0.1 lists them: 28 「正整数类（int >= 1，严格须为 YAML 整数类型，不收 `2.0` 这类浮点数及布尔值）」, three of
-them also min <= max; 1 「非负整数类（int >= 0，严格须为 YAML 整数类型）」 (``refine_plateau_max_extra_cells``); 26 reals
+them also min <= max; 1 「非负整数类（int >= 0，严格须为 YAML 整数类型）」 (``refine_plateau_max_extra_cells``); 27 reals
 (``ax_refine_mass_cover`` in (0, 1.0]; ``dual_prop_prior_mix`` in (0, 1.0); ``refine_plateau_gap_nats`` and
-``dual_skip_high_residual_item_nats`` >= 0; the other 22 strictly > 0).  0.1 writes no order relation between the two
+``dual_skip_high_residual_item_nats`` >= 0; the other 23 strictly > 0).  0.1 writes no order relation between the two
 step limits or among the three ODE tolerances, so none is checked.
 
 ``KEYS`` below is the one place in the program where these names, types and ranges are written: copied from 0.1
@@ -48,7 +48,7 @@ OPEN_ONE_CLOSED = "实数，0 < p <= 1.0"
 POS_INT = "正整数（int >= 1）"
 NONNEG_INT = "非负整数（int >= 0）"
 
-# 写法约定 t6p 0.1, section by section, key by key, in 0.1's order (5 + 55 keys).
+# 写法约定 t6q 0.1, section by section, key by key, in 0.1's order (5 + 56 keys).
 KEYS: dict[str, dict[str, str]] = {
     MODEL: {
         "presentation_window_h": POS_REAL,
@@ -89,7 +89,7 @@ KEYS: dict[str, dict[str, str]] = {
         "post_rollout_samples": POS_INT,
         # 非负整数类（int >= 0，1 项）
         "refine_plateau_max_extra_cells": NONNEG_INT,
-        # 实数类（共 26 项）
+        # 实数类（共 27 项）
         "ax_refine_mass_cover": OPEN_ONE_CLOSED,
         "dual_prop_prior_mix": OPEN_ONE,
         "refine_plateau_gap_nats": NONNEG_REAL,
@@ -102,6 +102,7 @@ KEYS: dict[str, dict[str, str]] = {
         "coarse_max_lag_h": POS_REAL,
         "active_axis_min_info": POS_REAL,
         "active_axis_min_grad": POS_REAL,
+        "ax_gn_switch_q_nats": POS_REAL,
         "ax_gn_tol_nats": POS_REAL,
         "dual_prop_scale": POS_REAL,
         "dual_prop_min_sd": POS_REAL,
