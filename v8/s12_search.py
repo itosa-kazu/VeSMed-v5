@@ -486,6 +486,7 @@ def summarize_h0(h0: s12_axis.NodeResult | H0Outcome) -> dict[str, Any]:
                 "value_walks": int(st.get("value_walks", 0)),
                 "ode_steps_accepted": int(st.get("ode_steps_accepted", 0)),
                 "ode_steps_rejected": int(st.get("ode_steps_rejected", 0)),
+                "pos_obs_nonpositive_log_reading_count": int(st.get("pos_obs_nonpositive_log_reading_count", 0)),
                 "trial_failures": dict(st.get("trial_failures") or {}),
                 "failure_reason": st.get("failure_reason"),
             },
@@ -1135,6 +1136,14 @@ def run_single_search(
         dual_status=DUAL_NOT_BUILT,
     )
 
+    pos_obs_nonpos_total = (
+        int(h0.stats.get("pos_obs_nonpositive_log_reading_count", 0)) if isinstance(h0, s12_axis.NodeResult) else 0
+    ) + sum(
+        int(sr.counts.get("pos_obs_nonpositive_log_reading_count", 0))
+        for sr in single_results.values()
+        if isinstance(sr, s12_single.SingleResult)
+    )
+
     counts = {
         "h0_failed_count": h0_failed_count,
         "single_candidates_total": len(l1_table),
@@ -1158,6 +1167,7 @@ def run_single_search(
         "audit_empty_findings_count": audit_empty_findings_count,
         "audit_h_star_negative_residual_count": audit_h_star_neg_res_count,
         "audit_high_residual_count": len(high_res_items),
+        "pos_obs_nonpositive_log_reading_count": pos_obs_nonpos_total,
         "ode_walks_12_2_total": total_walks,
     }
 

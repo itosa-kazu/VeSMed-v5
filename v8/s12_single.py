@@ -1535,6 +1535,9 @@ def evaluate_single(
     gn_stop_max_steps = sum(
         1 for idx in acc.r_ok_indices if r_results[idx].stats.get("stop_reason") == s12_axis.STOP_MAX_STEPS
     )
+    pos_obs_nonpos_log_total = sum(
+        int(nr.stats.get("pos_obs_nonpositive_log_reading_count", 0)) for nr in r_results.values()
+    )
 
     counts: dict[str, Any] = {
         "coarse_total_cells": len(orig_l1_cells),
@@ -1593,6 +1596,7 @@ def evaluate_single(
         "e2_parent_invalid_by_reason": dict(e2_parent_invalid_by_reason),
         "gn_backtrack_trial_failures": dict(gn_backtrack_trial_failures),
         "gn_backtrack_trial_failures_total": int(sum(gn_backtrack_trial_failures.values())),
+        "pos_obs_nonpositive_log_reading_count": pos_obs_nonpos_log_total,
         "failed_physical_boundary": bool(acc.failed_physical_boundary),
         "ode_walks": total_ode_walks,
         "ode_walks_step_a": ode_walks_step_a,

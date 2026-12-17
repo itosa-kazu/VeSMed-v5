@@ -11,20 +11,22 @@ Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and dual-dise
   ∇ ln λ (line 957).  INIT_OUT_OF_DOMAIN remains only as a fallback check if μ itself is non-finite / out of 1.2.
 - Base integrand and active axes (12.2 第 2 条 lines 949-951): ln π̃_0(n) = F_n(0) + Σ_i [ln N(ũ_i; 0, 1) +
   ln p_std_int,d_i(ξ̃_i)].  On the chosen reference trajectory (P_H0 for H0; caller-selected reference node for k >= 1),
-  b = J_ax(t0)ᵀ g_obs and A = J_ax(t0)ᵀ H_obs J_ax(t0) select axes with A_jj >= active_axis_min_info or
-  |b_j| >= active_axis_min_grad.  For k >= 1, ``marginalize_node`` requires explicit ``active`` (passing None raises
-  ``AxisStop(ACTIVE_AXES_REQUIRED)``); H0 allows ``active=None`` and selects on P_H0 (LOO 12.4 第 5 条 lines 1045-1049).
-- Fixed-step GN (12.2 第 2 条 lines 952-965): d_ax = 0 gives ln Z^NL = F(0) (``stop_reason == "no_active_axes"``).
+  b = J_ax(t0)ᵀ g_obs and A = J_ax(t0)ᵀ H_obs J_ax(t0) (using expected-Fisher curvature rows, line 951) select axes with
+  A_jj >= active_axis_min_info or |b_j| >= active_axis_min_grad.  For k >= 1, ``marginalize_node`` requires explicit
+  ``active`` (passing None raises ``AxisStop(ACTIVE_AXES_REQUIRED)``); H0 allows ``active=None`` and selects on P_H0
+  (LOO 12.4 第 5 条 lines 1049-1053).
+- Fixed-step GN (12.2 第 2 条 lines 952-969): d_ax = 0 gives ln Z^NL = F(0) (``stop_reason == "no_active_axes"``).
   For d_ax >= 1, up to ``ax_gn_steps`` rounds from z = 0: 1 forward walk carrying d_ax sensitivity columns, H_ax = I +
-  Σ Sᵀ H_obs^GN S >= I (omitting propensity's second derivative), Newton decrement q_rem(z) = ½ g_ax(z)ᵀ H_ax(z)⁻¹
-  g_ax(z) checked at the start of each round against ``ax_gn_tol_nats`` for immediate convergence exit without an extra
-  walk (``stop_reason == "q_rem_tol"``, lines 960-962), otherwise pure-state halving α = 1, 1/2, ... up to
-  ``ax_gn_backtrack_max`` trials (line 962) for the first physically valid point with F(z + α Δz) > F(z), stopping
-  when no halving trial improves F (``stop_reason == "not_improved"``; backward-compatible ``early_stopped`` is True
-  exclusively for ``"not_improved"``, never conflating ``"q_rem_tol"`` with ``"not_improved"``), 1 extra sensitivity
-  walk at z* when all ``ax_gn_steps`` updates ran (``stop_reason == "max_steps"``), then closed-form quadratic
-  completion (line 964; H0 evidence line 965).
-- Scenarios A-E & clock-shift rounding rule (2.4, 12.2 第 5 条 lines 989-993): scenarios A-D (lines 989-991) use
+  Σ (R_m S_ax)ᵀ (R_m S_ax) >= I using positive-part observed information rows for uncensored continuous ``student_t``
+  readings and expected-Fisher rows for all other observation classes (lines 958-963, omitting propensity's second
+  derivative), Newton decrement q_rem(z) = ½ g_ax(z)ᵀ H_ax(z)⁻¹ g_ax(z) checked at the start of each round against
+  ``ax_gn_tol_nats`` for immediate convergence exit without an extra walk (``stop_reason == "q_rem_tol"``,
+  lines 964-966), otherwise pure-state halving α = 1, 1/2, ... up to ``ax_gn_backtrack_max`` trials (line 966) for the
+  first physically valid point with F(z + α Δz) > F(z), stopping when no halving trial improves F
+  (``stop_reason == "not_improved"``; backward-compatible ``early_stopped`` is True exclusively for ``"not_improved"``,
+  never conflating ``"q_rem_tol"`` with ``"not_improved"``), 1 extra sensitivity walk at z* when all ``ax_gn_steps``
+  updates ran (``stop_reason == "max_steps"``), then closed-form quadratic completion (line 968; H0 evidence line 969).
+- Scenarios A-E & clock-shift rounding rule (2.4, 12.2 第 5 条 lines 993-997): scenarios A-D (lines 993-995) use
   ``ode_rtol_acute``, ``s12_tol.atol`` on the 20-year deterministic start, ``own_jacobian=True``, and one combined
   ``ode_max_steps_acute`` budget across pre-t0 and post-t0 segments (z = 0 failure -> ``trial_invalid``; trial failure
   -> halving backtrack; downstream rollout scenario E at line 993).  Age-to-case clock shifts in ``_pre_t0_schedule``
@@ -457,7 +459,8 @@ def active_from_obs(J_t0: np.ndarray, all_axes: Sequence[str], g_obs: np.ndarray
 
 def _read_obs_on_trajectory(c, trajectory: NodeTrajectory, findings: laplace_glue.Findings
                             ) -> tuple[bool, float, np.ndarray, np.ndarray, str, list[str]]:
-    """Evaluate ``findings`` on ``trajectory`` with slopes: (ok, logp, g_obs_total, R_obs_all, reason, details)."""
+    """Evaluate ``findings`` on ``trajectory`` with expected-Fisher slopes (12.2 第 2 条 line 951):
+    (ok, logp, g_obs_total, R_obs_all, reason, details)."""
     n = c.n
     T_f = len(findings.times)
     ys = np.zeros((T_f, n), dtype=float)
@@ -469,7 +472,7 @@ def _read_obs_on_trajectory(c, trajectory: NodeTrajectory, findings: laplace_glu
         k = slot_of[ts]
         ys[k] = np.where(pt.present, pt.y, 0.0)
         pr[k] = pt.present
-    _, total, grad, rows = findings.read(ys, pr, slopes=True)
+    _, total, grad, rows = findings.read(ys, pr, laplace_glue.CURVATURE_EXPECTED_FISHER, slopes=True)
     if findings.problems or not math.isfinite(float(total)):
         return (False, -math.inf, np.zeros(n), np.zeros((0, n)), OBSERVATION_INVALID,
                 list(findings.problems) or [f"观测总对数似然非有限: {total!r}"])
@@ -483,7 +486,14 @@ def _read_obs_on_trajectory(c, trajectory: NodeTrajectory, findings: laplace_glu
         for r in rows[k]:
             arr = np.asarray(r, dtype=float).reshape(1, n)
             if not np.all(np.isfinite(arr)):
-                return False, -math.inf, np.zeros(n), np.zeros((0, n)), SLOPES_NONFINITE, ["观测 Fisher 曲率行非有限"]
+                return (
+                    False,
+                    -math.inf,
+                    np.zeros(n),
+                    np.zeros((0, n)),
+                    SLOPES_NONFINITE,
+                    ["观测 Fisher 曲率行非有限（expected_fisher）"],
+                )
             row_blocks.append(arr)
     R_all = np.vstack(row_blocks) if row_blocks else np.zeros((0, n), dtype=float)
     if not np.all(np.isfinite(g_total)):
@@ -693,6 +703,7 @@ class _EvalOut:
     details: list[str]
     walk_record: dict[str, Any]
     obs_ll: np.ndarray | None = None
+    pos_obs_nonpositive_log_reading_count: int = 0
 
 
 def _phi_inject(c: Any, mu: np.ndarray, present: np.ndarray, delta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -847,9 +858,13 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
     z_vec = np.asarray(z, dtype=float).reshape(d_ax)
     kind_label = "sens" if want_sens else "value"
 
-    def fail(reason: str, details: list[str], acc: int, rej: int, segs: list[dict[str, Any]]) -> _EvalOut:
+    def fail(reason: str, details: list[str], acc: int, rej: int, segs: list[dict[str, Any]],
+             nonpos_log: int = 0) -> _EvalOut:
         rec = {"kind": kind_label, "accepted": acc, "rejected": rej, "segments": segs, "failure": reason}
-        return _EvalOut(False, -math.inf, None, None, None, None, None, reason, details, rec)
+        return _EvalOut(
+            False, -math.inf, None, None, None, None, None, reason, details, rec,
+            pos_obs_nonpositive_log_reading_count=int(nonpos_log),
+        )
 
     if not np.all(np.isfinite(z_vec)):
         return fail(INIT_OUT_OF_DOMAIN, ["主轴向量 z 含非有限数"], 0, 0, [])
@@ -1034,6 +1049,8 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
             )
 
     # 4. Findings log-likelihood, gradient and Gauss-Newton curvature rows
+    #    - expected-Fisher rows (12.2 第 2 条 line 951) are returned in R_obs for 0-step linear estimate Δ_ax^act & A_all;
+    #    - positive-part observed rows (12.2 第 2 条 lines 958-963) assemble the GN precision matrix H_ax (zero extra ODEs).
     n_obs_t = len(ctx.obs_times)
     if n_obs_t:
         y_traj = np.stack([state_map[ts][0] for ts in ctx.obs_times], axis=0)
@@ -1051,7 +1068,9 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
         ys_f[k] = np.where(p_traj[idx_t], y_traj[idx_t], 0.0)
         pr_f[k] = p_traj[idx_t]
 
-    each_ll, total_ll, grad_t, rows_t = ctx.findings.read(ys_f, pr_f, slopes=want_sens)
+    each_ll, total_ll, grad_t, rows_ef_t = ctx.findings.read(
+        ys_f, pr_f, laplace_glue.CURVATURE_EXPECTED_FISHER, slopes=want_sens
+    )
     if ctx.findings.problems or not math.isfinite(float(total_ll)):
         return fail(OBSERVATION_INVALID,
                     list(ctx.findings.problems) or [f"观测总对数似然非有限: {total_ll!r}"],
@@ -1069,8 +1088,12 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
     if not want_sens:
         return _EvalOut(True, F_val, None, None, None, None, traj, "", [], walk_rec, obs_ll=obs_ll_vec)
 
+    _, _, _, rows_gn_t = ctx.findings.read(
+        ys_f, pr_f, laplace_glue.CURVATURE_POSITIVE_OBSERVED, slopes=True
+    )
+
     g_obs_total = np.zeros(c.n, dtype=float)
-    row_blocks: list[np.ndarray] = []
+    ef_row_blocks: list[np.ndarray] = []
     g_ax = g_prop - z_vec
     H_ax = np.eye(d_ax, dtype=float)
 
@@ -1085,17 +1108,47 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
             if S_t is None or not np.all(np.isfinite(S_t)):
                 return fail(SLOPES_NONFINITE, ["主轴前向灵敏度非有限"], acc_total, rej_total, segments_log)
             g_ax = g_ax + S_t.T @ gk
-        if rows_t[k]:
-            rk = np.asarray(rows_t[k], dtype=float).reshape(-1, c.n)
-            if not np.all(np.isfinite(rk)):
-                return fail(SLOPES_NONFINITE, ["观测 Fisher 曲率行非有限"], acc_total, rej_total, segments_log)
-            row_blocks.append(rk)
+        if rows_ef_t[k]:
+            rk_ef = np.asarray(rows_ef_t[k], dtype=float).reshape(-1, c.n)
+            if not np.all(np.isfinite(rk_ef)):
+                return fail(
+                    SLOPES_NONFINITE,
+                    ["观测 Fisher 曲率行非有限（expected_fisher）"],
+                    acc_total,
+                    rej_total,
+                    segments_log,
+                )
+            ef_row_blocks.append(rk_ef)
+        if rows_gn_t[k]:
+            rk_gn = np.asarray(rows_gn_t[k], dtype=float).reshape(-1, c.n)
+            if not np.all(np.isfinite(rk_gn)):
+                # 临时读法（约定 12.2 第 2 条 961-963 行与第 5 条场景 D 995 行）：on: log 且 y <= 0（含带 resolution 读数）
+                # 导致正部观测信息曲率行非有限时，按场景 D 走 SLOPES_NONFINITE（失败原因标明 positive_observed）并累计
+                # pos_obs_nonpositive_log_reading_count。
+                nonpos_cnt = sum(
+                    1
+                    for o_m, ts_m, r_m in ctx.findings.items
+                    if ts_m == ts
+                    and o_m.kind == "continuous"
+                    and o_m.noise.family == "student_t"
+                    and o_m.noise.on == "log"
+                    and r_m.kind == "value"
+                    and not (float(r_m.value) > 0.0)
+                )
+                return fail(
+                    SLOPES_NONFINITE,
+                    ["观测正部曲率行非有限（positive_observed）"],
+                    acc_total,
+                    rej_total,
+                    segments_log,
+                    nonpos_log=nonpos_cnt,
+                )
             if d_ax > 0:
-                RS = rk @ S_t
+                RS = rk_gn @ S_t
                 H_ax = H_ax + RS.T @ RS
 
     H_ax = 0.5 * (H_ax + H_ax.T)
-    R_obs_all = np.vstack(row_blocks) if row_blocks else np.zeros((0, c.n), dtype=float)
+    R_obs_all = np.vstack(ef_row_blocks) if ef_row_blocks else np.zeros((0, c.n), dtype=float)
     if not (np.all(np.isfinite(g_obs_total)) and np.all(np.isfinite(g_ax)) and np.all(np.isfinite(H_ax))):
         return fail(SLOPES_NONFINITE, ["主轴梯度或精度矩阵非有限"], acc_total, rej_total, segments_log)
 
@@ -1182,9 +1235,10 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
     value_walks = 0
     ode_acc = 0
     ode_rej = 0
+    pos_obs_nonpos_log = 0
 
     def record_walk(ev: _EvalOut, is_sens: bool) -> None:
-        nonlocal sens_walks, value_walks, ode_acc, ode_rej
+        nonlocal sens_walks, value_walks, ode_acc, ode_rej, pos_obs_nonpos_log
         walks.append(ev.walk_record)
         if is_sens:
             sens_walks += 1
@@ -1192,6 +1246,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             value_walks += 1
         ode_acc += int(ev.walk_record["accepted"])
         ode_rej += int(ev.walk_record["rejected"])
+        pos_obs_nonpos_log += int(ev.pos_obs_nonpositive_log_reading_count)
         if not ev.ok:
             trial_failures[ev.reason] = trial_failures.get(ev.reason, 0) + 1
 
@@ -1220,6 +1275,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             "value_walks": value_walks,
             "ode_steps_accepted": ode_acc,
             "ode_steps_rejected": ode_rej,
+            "pos_obs_nonpositive_log_reading_count": pos_obs_nonpos_log,
             "walks": walks,
             "trial_failures": trial_failures,
             "failure_reason": reason,
@@ -1304,6 +1360,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             "value_walks": value_walks,
             "ode_steps_accepted": ode_acc,
             "ode_steps_rejected": ode_rej,
+            "pos_obs_nonpositive_log_reading_count": pos_obs_nonpos_log,
             "walks": walks,
             "trial_failures": trial_failures,
             "failure_reason": None,
@@ -1511,6 +1568,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
         "value_walks": value_walks,
         "ode_steps_accepted": ode_acc,
         "ode_steps_rejected": ode_rej,
+        "pos_obs_nonpositive_log_reading_count": pos_obs_nonpos_log,
         "walks": walks,
         "trial_failures": trial_failures,
         "failure_reason": None,
