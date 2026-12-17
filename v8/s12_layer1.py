@@ -1,4 +1,4 @@
-"""写法约定 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1013 行）：逐条所见理论噪声峰值 ell_max、无前推观测残差 r_m、
+"""写法约定 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1017 行）：逐条所见理论噪声峰值 ell_max、无前推观测残差 r_m、
 10 个生理/区室块递归归属（排除 rx.*、00 与 11）以及高残差均摊块和 block_sums。
 
 本文件不执行任何 ODE 前推，所有数值门槛由调用方自 model_config.yaml 的 inference_config 读入。
@@ -255,7 +255,7 @@ def _eval_findings_detail(
 
 
 def residuals(findings: laplace_glue.Findings, states: Any) -> np.ndarray:
-    """约定 12.1 第 2 条（905–907 行）、12.3 第 1 条（1000 行）与 12.4 第 4 条（1039 行）：
+    """约定 12.1 第 2 条（905–907 行）、12.3 第 1 条（1004 行）与 12.4 第 4 条（1043 行）：
     在给定状态序列/代表轨迹 ``states`` 上逐条计算 r_m = ell_m^max - ln p(y_m | P(t_m))（t_m = t_obs - delay_h）。"""
     r_out, _, _, _ = _eval_findings_detail(findings, states)
     return r_out
@@ -337,7 +337,7 @@ def block_sums(
     B: Sequence[Sequence[str]],
     only_above: float,
 ) -> dict[str, float]:
-    """约定 12.1 第 2 条（911 行）与 12.3 路 B 第一款（1013 行）：
+    """约定 12.1 第 2 条（911 行）与 12.3 路 B 第一款（1017 行）：
     对每条满足 r_m > only_above 且 B_m >= 1 的所见，将 r_m / B_m 均摊累加进所属各块（B_m = 0 不计入任何块）。"""
     if not (isinstance(only_above, (int, float)) and not isinstance(only_above, bool) and math.isfinite(float(only_above))):
         raise ValueError(f"only_above 须为有限实数，读到 {only_above!r}")
@@ -429,7 +429,7 @@ def analyze_layer1(
     states: Any,
     config: model_config.Config,
 ) -> Layer1Report:
-    """执行 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1013 行）块和汇总，收集全部边界与临时读法计数。"""
+    """执行 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1017 行）块和汇总，收集全部边界与临时读法计数。"""
     thresh = _nonneg_real(config.inference, ITEM_THRESHOLD_KEY)
     r_vec, emax_vec, ll_vec, diag = _eval_findings_detail(findings, states)
 

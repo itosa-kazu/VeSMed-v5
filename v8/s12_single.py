@@ -1,8 +1,8 @@
-"""写法约定 12.2 第 3 条 (lines 966-975): single-disease 2D fixed-budget graded partition quadrature E(d).
+"""写法约定 12.2 第 3 条 (lines 970-979): single-disease 2D fixed-budget graded partition quadrature E(d).
 
 Quadrature points are integration summation nodes (area * integrand summed over a strictly disjoint 2D partition of
 standardized (u~, xi~) space):
-- Step A (12.2 第 3 条 line 967): if u~_max,d > u~_hi,d^coarse and the highest-weight valid 12.1 cell lies on the
+- Step A (12.2 第 3 条 line 971): if u~_max,d > u~_hi,d^coarse and the highest-weight valid 12.1 cell lies on the
   rightmost column a = N_u - 1 (ties broken by 12.1 generation order (a, b) ascending; interior vs right-edge ties take
   the interior cell and do not trigger), append ``refine_chronic_tail_cells`` columns on
   [u~_hi,d^coarse, min(quad_u_half_width, u~_max,d)] crossed with the original N_xi rows.  Every supplementary cell is
@@ -10,21 +10,21 @@ standardized (u~, xi~) space):
   background events and treatments to max_{m in M_coarse} t_m, scored by the 12.1 5-term formula on M_coarse; scenario
   C failures get -inf and are counted across the 5 reasons of 12.1 第 3 条 line 928).  When the upper bound equals
   u~_hi,d^coarse, the interval width is 0 and is counted as triggered-with-empty-interval.
-- Step B (12.2 第 3 条 lines 968-972): rank all valid level-1 cells (including valid Step A cells, each using its own
+- Step B (12.2 第 3 条 lines 972-976): rank all valid level-1 cells (including valid Step A cells, each using its own
   area) by ln(h_u h_xi) + ell~ descending (ties: original 12.1 cells before Step A tail cells, each ordered by (a, b)
   ascending; rank #1 is the plateau reference top; if ``_unlisted_disease`` has 0 valid level-1 cells, pick the
   ``refine_single_cells`` original level-1 cells whose centers are closest in Euclidean distance to (0, 0)); take up to
-  ``refine_single_cells`` cells (taking all when fewer valid level-1 cells exist, line 969), replace each selected cell
+  ``refine_single_cells`` cells (taking all when fewer valid level-1 cells exist, line 973), replace each selected cell
   with ``refine_sub_u x refine_sub_xi`` uniform midpoint level-2 subcells and evaluate base log-integrand ln pi~_0(n)
   (without Delta_ax^act) via ``s12_axis.eval_zero`` on observation set M; replace the single valid level-2 subcell with
   highest base log-mass ln(area_n) + ln pi~_0(n) by ``refine_zoom_sub_u x refine_zoom_sub_xi`` level-3 subcells (also
   evaluated for ln pi~_0(n) on M; if all level-2 subcells fail at z = 0, skip level-3 and keep zero-weight level-2
-  placeholders to preserve disjoint partition area, line 970).  For remaining unrefined valid level-1 cells (line 971):
+  placeholders to preserve disjoint partition area, line 974).  For remaining unrefined valid level-1 cells (line 975):
   * M_coarse == M: retain all of them (including unrefined valid Step A cells) directly with zero extra ODE walks;
   * M_coarse != M: re-evaluate on M at most ``refine_plateau_max_extra_cells`` cells within ``refine_plateau_gap_nats``
     of the #1 level-1 log-mass.
-  Unified partition generation order (line 972): surviving level-2 -> level-3 -> retained / plateau level-1.
-- Step C (12.2 第 2 条 line 951, 第 3 条 lines 973-975, scenario D line 991): select the single shared active-axis
+  Unified partition generation order (line 976): surviving level-2 -> level-3 -> retained / plateau level-1.
+- Step C (12.2 第 2 条 line 951, 第 3 条 lines 977-979, scenario D line 995): select the single shared active-axis
   subset once on the valid partition node with highest base log-mass ln(area_n) + ln pi~_0(n) (ties by generation order;
   non-finite observation slopes mark ``trial_invalid``, count active-select fallback, and advance to the next candidate;
   all candidates failing -> ``failed_physical_boundary``); compute
@@ -35,7 +35,7 @@ standardized (u~, xi~) space):
   outside R, and sum E(d) = ln sum area_n exp(ln pi~_marg(n)) (all invalid -> ``failed_physical_boundary``), alongside
   card-internal diagnostic E_2(d) (replacing level-3 subcells by their parent level-2 subcell valued at
   ln pi~_lin + delta_bar) and the representative trajectory.
-- Observation subset parameter M & coarse table (12.4 第 5 条 lines 1045-1049): accepts caller-provided M, M_coarse,
+- Observation subset parameter M & coarse table (12.4 第 5 条 lines 1049-1053): accepts caller-provided M, M_coarse,
   and level-1 DiseaseSweep without re-running 12.1 forward ODEs.
 """
 from __future__ import annotations
@@ -295,7 +295,7 @@ def subdivide_rect(
     next_level: int,
     source: str,
 ) -> tuple[CellRect, ...]:
-    """12.2 第 3 条 lines 969-970: replace one parent rectangle by ``n_sub_u x n_sub_xi`` disjoint midpoint subcells
+    """12.2 第 3 条 lines 973-974: replace one parent rectangle by ``n_sub_u x n_sub_xi`` disjoint midpoint subcells
     with subcell area = parent area / (n_sub_u * n_sub_xi)."""
     u_edges = grid_edges(rect.u_lo, rect.u_hi, n_sub_u)
     xi_edges = grid_edges(rect.xi_lo, rect.xi_hi, n_sub_xi)
@@ -364,7 +364,7 @@ def plan_chronic_tail(
     quad_u_half_width: float,
     n_tail_u: int,
 ) -> TailPlan:
-    """12.2 第 3 条 line 967: Step A trigger check and supplementary right-tail midpoint grid on [u_hi, min(u_half, u_max)]."""
+    """12.2 第 3 条 line 971: Step A trigger check and supplementary right-tail midpoint grid on [u_hi, min(u_half, u_max)]."""
     if not (isinstance(n_u, int) and not isinstance(n_u, bool) and n_u >= 1):
         raise ValueError(f"n_u 须为正整数，读到 {n_u!r}")
     if not (isinstance(n_tail_u, int) and not isinstance(n_tail_u, bool) and n_tail_u >= 1):
@@ -378,7 +378,7 @@ def plan_chronic_tail(
     if not valid_pts:
         return TailPlan(False, False, u_hi, u_hi, 0.0, ())
 
-    # 约定 12.2 第 3 条 967 行：12.1 最高权重一级格同值按生成序 (a, b) 升序取先出者，内列与右列逐位同值时取内列、不触发。
+    # 约定 12.2 第 3 条 971 行：12.1 最高权重一级格同值按生成序 (a, b) 升序取先出者，内列与右列逐位同值时取内列、不触发。
     best = max(
         valid_pts,
         key=lambda pt: (math.log(float(pt.area)) + float(pt.ell), -int(pt.a), -int(pt.b)),
@@ -423,7 +423,7 @@ def plan_step_b_level1(
     plateau_gap_nats: float,
     plateau_max_extra: int,
 ) -> StepBLevel1Plan:
-    """12.2 第 3 条 lines 968-971: choose level-1 cells to split into level-2 and remaining retained / plateau cells."""
+    """12.2 第 3 条 lines 972-975: choose level-1 cells to split into level-2 and remaining retained / plateau cells."""
     valid_cells = [c for c in cells if c.valid]
     if not valid_cells:
         if is_unlisted:
@@ -448,10 +448,10 @@ def plan_step_b_level1(
             plateau_skipped_by_cap=0,
         )
 
-    # 约定 12.2 第 3 条 968 行：有效一级格按 ln(h_u h_xi) + ell~ 降序，同值原 12.1 格在前、步骤 A 补格在后且各自按 (a, b) 升序，第 1 名为高原比较用的「首位」。
+    # 约定 12.2 第 3 条 972 行：有效一级格按 ln(h_u h_xi) + ell~ 降序，同值原 12.1 格在前、步骤 A 补格在后且各自按 (a, b) 升序，第 1 名为高原比较用的「首位」。
     ranked = sorted(valid_cells, key=lambda c: (-c.log_mass, c.gen_order))
     top_mass = ranked[0].log_mass
-    # 约定 12.2 第 3 条 969 行：取前 refine_single_cells 个一级格，有效一级格不足该数时全取。
+    # 约定 12.2 第 3 条 973 行：取前 refine_single_cells 个一级格，有效一级格不足该数时全取。
     split_cells = tuple(ranked[:refine_single_cells])
     rest = ranked[refine_single_cells:]
 
@@ -482,7 +482,7 @@ def plan_step_b_level1(
 
 
 def pick_zoom_index(areas: Sequence[float], ln_pi0s: Sequence[float]) -> int | None:
-    """12.2 第 3 条 line 970: pick the 1 valid level-2 subcell with highest ln(area_n) + ln pi~_0(n) (ties by order)."""
+    """12.2 第 3 条 line 974: pick the 1 valid level-2 subcell with highest ln(area_n) + ln pi~_0(n) (ties by order)."""
     if len(areas) != len(ln_pi0s):
         raise ValueError(f"areas 与 ln_pi0s 长度须一致，读到 {len(areas)} 与 {len(ln_pi0s)}")
     best_idx: int | None = None
@@ -503,7 +503,7 @@ def pick_zoom_index(areas: Sequence[float], ln_pi0s: Sequence[float]) -> int | N
 
 
 def pick_reference_index(areas: Sequence[float], ln_pi0s: Sequence[float]) -> int | None:
-    """12.2 第 2 条 line 951 & 第 3 条 line 973: active-axis reference node maximizing ln(area_n) + ln pi~_0(n)."""
+    """12.2 第 2 条 line 951 & 第 3 条 line 977: active-axis reference node maximizing ln(area_n) + ln pi~_0(n)."""
     return pick_zoom_index(areas, ln_pi0s)
 
 
@@ -513,7 +513,7 @@ def select_upgrade_indices(
     mass_cover: float,
     max_nodes: int,
 ) -> tuple[int, ...]:
-    """12.2 第 3 条 line 973: sort valid nodes by w_n^(0) = area_n exp(ln pi~_lin(n)) descending, take cumulative
+    """12.2 第 3 条 line 977: sort valid nodes by w_n^(0) = area_n exp(ln pi~_lin(n)) descending, take cumulative
     normalized mass >= ``mass_cover`` clamped to ``[1, max_nodes]``."""
     if len(areas) != len(ln_pi_lins):
         raise ValueError(f"areas 与 ln_pi_lins 长度须一致，读到 {len(areas)} 与 {len(ln_pi_lins)}")
@@ -559,7 +559,7 @@ def combine_step_c(
     zoom_parent_area: float | None = None,
     zoom_parent_ln_pi_lin: float = -math.inf,
 ) -> StepCAccounting:
-    """12.2 第 3 条 lines 973-975: pure Step C accounting for R_ok, delta_bar, E(d), diagnostic E_2(d) and rep node."""
+    """12.2 第 3 条 lines 977-979: pure Step C accounting for R_ok, delta_bar, E(d), diagnostic E_2(d) and rep node."""
     n = len(areas)
     if not (len(levels) == n and len(ln_pi0s) == n and len(ln_pi_lins) == n):
         raise ValueError("areas、levels、ln_pi0s、ln_pi_lins 长度须一致")
@@ -820,7 +820,7 @@ def _check_coarse_subset(
     obs_readings: Sequence[tuple[Any, float, Any, str | None]],
     coarse_readings: Sequence[tuple[Any, float, Any, str | None]],
 ) -> bool:
-    """Verify M_coarse <= M as multisets and return True iff M_coarse == M (12.2 line 971, 12.4 line 1047)."""
+    """Verify M_coarse <= M as multisets and return True iff M_coarse == M (12.2 line 975, 12.4 line 1051)."""
     c_counts = Counter(_reading_key(r) for r in coarse_readings)
     m_counts = Counter(_reading_key(r) for r in obs_readings)
     for k, cnt in c_counts.items():
@@ -840,7 +840,7 @@ def _eval_retained_level1_cached(
     hz_in_names: Sequence[str],
     cfg: _SingleConfig,
 ) -> s12_axis.ZeroResult:
-    """Reading of 约定 12.1 lines 923-927 & 12.2 lines 949-951, 971, 973 for unrefined valid level-1 cells when
+    """Reading of 约定 12.1 lines 923-927 & 12.2 lines 949-951, 975, 977 for unrefined valid level-1 cells when
     M_coarse == M (zero extra ODE walks):
 
     12.1's ell~_c includes the 30-axis closed-form gain Delta_ax^30(c), whereas 12.2 line 950 defines ln pi~_0(n)
@@ -855,7 +855,7 @@ def _eval_retained_level1_cached(
     w_c^(0) for R, and either upgraded via ``s12_axis.marginalize_node`` if selected into R or shifted by delta_bar to
     ln pi~_marg(c) = ln pi~_lin(c) + delta_bar if outside R.
 
-    Note on integrand trajectory caliber (12.1 line 920 vs 12.2 lines 969-971): a retained cell's ln pi~_0(c) is
+    Note on integrand trajectory caliber (12.1 line 920 vs 12.2 lines 973-975): a retained cell's ln pi~_0(c) is
     evaluated on 12.1's cached states; when disease d ran 12.1 in translation mode (``ds.mode == "translation"``),
     those cached states come from the translation trajectory (started from mu_pre(t0) with bg.* held at t0 and pre-t0
     steady-state medications), which is not the same integrand trajectory as refined level-2 / level-3 subcells (or
@@ -972,7 +972,7 @@ def evaluate_single(
     coarse_readings: s12_sweep.CoarseSet | laplace_glue.Findings | Sequence[tuple[Any, float, Any, str | None]],
     config: model_config.Config,
 ) -> SingleResult:
-    """12.2 第 3 条 (lines 966-975): single-disease 2D graded partition quadrature E(d) on observation set ``readings``."""
+    """12.2 第 3 条 (lines 970-979): single-disease 2D graded partition quadrature E(d) on observation set ``readings``."""
     cfg = _read_single_config(config)
     did = ds.disease_id
     if did not in dm.diseases:
@@ -1027,7 +1027,7 @@ def evaluate_single(
     ode_acc = 0
     ode_rej = 0
 
-    # Step A (12.2 第 3 条 line 967): chronic right-tail fallback extension
+    # Step A (12.2 第 3 条 line 971): chronic right-tail fallback extension
     tie_break_step_a_top = 0
     tie_break_step_a_right_suppressed = 0
     if float(ds.bounds.u_max) > float(ds.bounds.u_hi):
@@ -1097,12 +1097,12 @@ def evaluate_single(
     tail_valid_count = sum(1 for c_item in tail_l1_cells if c_item.valid)
     tail_invalid_count = len(tail_l1_cells) - tail_valid_count
 
-    # Step B (12.2 第 3 条 lines 968-972): level-2 & level-3 subdivision and remainder / plateau cells
+    # Step B (12.2 第 3 条 lines 972-976): level-2 & level-3 subdivision and remainder / plateau cells
     is_unlisted = (did == UNLISTED_DISEASE_ID) or bool(d.catchall)
     all_l1_cells = orig_l1_cells + tail_l1_cells
     valid_all_l1 = [c_item for c_item in all_l1_cells if c_item.valid]
     ranked_all_l1 = sorted(valid_all_l1, key=lambda c_item: (-c_item.log_mass, c_item.gen_order))
-    # 临时读法：约定 12.2 第 3 条 968-969 行「步骤 B 第 refine_single_cells 名与下一名并列」仅统计有效一级格按对数质量排序处的截断同值；
+    # 临时读法：约定 12.2 第 3 条 972-973 行「步骤 B 第 refine_single_cells 名与下一名并列」仅统计有效一级格按对数质量排序处的截断同值；
     # _unlisted_disease 全格失效时无有效一级格对数质量排序（走距原点欧氏距离兜底），此处记 0。
     tie_break_step_b_split_cutoff = (
         1
@@ -1112,8 +1112,8 @@ def evaluate_single(
         )
         else 0
     )
-    # 临时读法：约定 12.2 第 3 条 969 行「有效一级格少于 refine_single_cells 时全取」在 0 < 有效一级格数 < refine_single_cells 时记 1；
-    # 有效一级格数为 0（全格失效，常规病取 0 格、_unlisted_disease 按 968 行走距原点兜底取 refine_single_cells 格）时记 0。
+    # 临时读法：约定 12.2 第 3 条 973 行「有效一级格少于 refine_single_cells 时全取」在 0 < 有效一级格数 < refine_single_cells 时记 1；
+    # 有效一级格数为 0（全格失效，常规病取 0 格、_unlisted_disease 按 972 行走距原点兜底取 refine_single_cells 格）时记 0。
     level1_valid_fewer_than_refine_all_taken = (
         1 if (0 < len(valid_all_l1) < cfg.refine_single_cells) else 0
     )
@@ -1184,7 +1184,7 @@ def evaluate_single(
     )
     tie_break_level3_zoom = 1 if (len(l2_valid_masses) >= 2 and l2_valid_masses[0] == l2_valid_masses[1]) else 0
     zoom_idx = pick_zoom_index([r.area for r in l2_rects], [z.ln_pi0 for z in l2_zeros])
-    # 约定 12.2 第 3 条 970 行：全部二级子格在 z = 0 处均失效时跳过三级细分，保留二级子格零权占位以保持不相交分区面积。
+    # 约定 12.2 第 3 条 974 行：全部二级子格在 z = 0 处均失效时跳过三级细分，保留二级子格零权占位以保持不相交分区面积。
     # 临时读法：仅在确实生成并评价了二级子格（len(l2_rects) > 0）且全部 z = 0 失效（zoom_idx is None）时记 1；0 个待细分一级格时不记。
     level2_all_invalid_skip_level3 = 1 if (len(l2_rects) > 0 and zoom_idx is None) else 0
     zoom_parent_rect: CellRect | None = None
@@ -1209,7 +1209,7 @@ def evaluate_single(
     rem_zeros: list[s12_axis.ZeroResult] = []
     retained_trans_rem_offsets: set[int] = set()
     obs_ts_single = s12_axis._obs_state_times(findings)
-    # 约定 12.2 第 3 条 971 行：M_coarse == M_all 时剩余有效一级格（含未细分步骤 A 有效补格）直接复用 12.1 缓存状态保留入分区（零额外 ODE）。
+    # 约定 12.2 第 3 条 975 行：M_coarse == M_all 时剩余有效一级格（含未细分步骤 A 有效补格）直接复用 12.1 缓存状态保留入分区（零额外 ODE）。
     if coarse_equals_all:
         if plan_b.retained_cells:
             hz = D.Hazard(d, base.c.cells)
@@ -1217,7 +1217,7 @@ def evaluate_single(
             for rem_k, rc in enumerate(plan_b.retained_cells):
                 src = SRC_TAIL_RETAINED if rc.is_tail else SRC_COARSE_RETAINED
                 rr = rc.to_rect(src)
-                # 临时读法：约定 12.1 第 3 条 920、923 行与 12.2 第 3 条 971 行中，保留一级格「状态来自 12.1 平移轨迹」指原 12.1 一级格
+                # 临时读法：约定 12.1 第 3 条 920、923 行与 12.2 第 3 条 975 行中，保留一级格「状态来自 12.1 平移轨迹」指原 12.1 一级格
                 # （非步骤 A 回退补格）、该病 12.1 走平移模式且至少存在一个所见时刻 t_m > t_0 - tau_a 实际读取了 TransTrajectory 切片。
                 if (
                     not rc.is_tail
@@ -1240,7 +1240,7 @@ def evaluate_single(
             rem_rects.append(pr)
             rem_zeros.append(run_zero_on_m(pr.u, pr.xi))
 
-    # 约定 12.2 第 3 条 972 行：分区节点统一生成序依次为「留存的二级子格 → 三级子格 → 保留/高原一级格」，各段内部按各自网格生成序排列。
+    # 约定 12.2 第 3 条 976 行：分区节点统一生成序依次为「留存的二级子格 → 三级子格 → 保留/高原一级格」，各段内部按各自网格生成序排列。
     surviving_l2_rects = [r for idx, r in enumerate(l2_rects) if idx != zoom_idx]
     surviving_l2_zeros = [z for idx, z in enumerate(l2_zeros) if idx != zoom_idx]
     rem_base_idx = len(surviving_l2_rects) + len(l3_rects)
@@ -1254,7 +1254,7 @@ def evaluate_single(
     if not disjoint:
         raise RuntimeError(f"{did}: 步骤 B 分区几何校验未通过（出现重叠或非正面积子格）")
 
-    # Step C (12.2 第 3 条 lines 973-975): reference node active-axis selection, linear estimate, R upgrade, and sum
+    # Step C (12.2 第 3 条 lines 977-979): reference node active-axis selection, linear estimate, R upgrade, and sum
     n_part = len(part_rects)
     areas_list = [r.area for r in part_rects]
     levels_list = [r.level for r in part_rects]
@@ -1285,7 +1285,7 @@ def evaluate_single(
             ref_idx = cand_idx
             active_axes = cand_act
             break
-        # 约定 12.2 第 2 条 951 行：定集节点观测梯度/曲率非有限照第 5 条场景 D（991 行）判 trial_invalid 剔除、记下回退次数并顺延下一名重定；全部候选失败标记 failed_physical_boundary。
+        # 约定 12.2 第 2 条 951 行：定集节点观测梯度/曲率非有限照第 5 条场景 D（995 行）判 trial_invalid 剔除、记下回退次数并顺延下一名重定；全部候选失败标记 failed_physical_boundary。
         working_pi0[cand_idx] = -math.inf
         node_fail_reasons[cand_idx] = s12_axis.SLOPES_NONFINITE
         trial_invalid_active_select += 1
@@ -1524,7 +1524,7 @@ def evaluate_single(
     )
     retained_translation_in_r = sum(1 for idx in acc.r_indices if idx in retained_trans_part_indices)
 
-    # 临时读法：约定 12.2 第 2 条 960-962 行与第 3 条 973 行中，GN 三种终止计数仅在升级成功集合 R_ok 内统计（d_ax == 0 时 stop_reason 为
+    # 临时读法：约定 12.2 第 2 条 964-966 行与第 3 条 977 行中，GN 三种终止计数仅在升级成功集合 R_ok 内统计（d_ax == 0 时 stop_reason 为
     # "no_active_axes"，三项均记 0；R 中 z = 0 失效或边际量非有限的节点已计入 trial_invalid_r_zero / trial_invalid_r_nonfinite）。
     gn_stop_q_rem_tol = sum(
         1 for idx in acc.r_ok_indices if r_results[idx].stats.get("stop_reason") == s12_axis.STOP_Q_REM_TOL

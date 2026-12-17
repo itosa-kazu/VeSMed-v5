@@ -1,4 +1,4 @@
-"""12.4 第 1、2、4 条 (lines 1026-1030, 1034-1039) & s12 orchestration up to 12.3:
+"""12.4 第 1、2、4 条 (lines 1030-1034, 1038-1043) & s12 orchestration up to 12.3:
 - mandatory H0 and _unlisted_disease (even when _unlisted_disease has L1 = -inf);
 - single-disease refinement order (L1 > -inf descending) and 3-clause simultaneous stopping rule, single_max_refined cap,
   and candidate exhaustion, with per-clause first-met step and numbers;
@@ -280,7 +280,7 @@ class TestSingleSearchOrderAndStopping(unittest.TestCase):
 
 
 class TestQuantilesAndOnsetIntensityReport(unittest.TestCase):
-    """12.4 第 4 条 lines 1036-1038: discrete weighted quantiles on given (value, weight) tables and single-disease report."""
+    """12.4 第 4 条 lines 1040-1042: discrete weighted quantiles on given (value, weight) tables and single-disease report."""
 
     def test_weighted_quantiles_exact_on_given_tables_with_ties_and_boundaries(self):
         # 1) Unsorted input, exact cumulative thresholds (first cum >= q, no interpolation)
@@ -366,7 +366,7 @@ class TestQuantilesAndOnsetIntensityReport(unittest.TestCase):
 
 
 class TestAuditAndEndToEndS12(unittest.TestCase):
-    """12.4 第 4 条 line 1039 4-item audit on given representative trajectory, and end-to-end s12.run stopping at 12.3."""
+    """12.4 第 4 条 line 1043 4-item audit on given representative trajectory, and end-to-end s12.run stopping at 12.3."""
 
     def test_audit_item3_on_given_representative_trajectory_and_four_audit_items(self):
         m = Model().cell("d.x", scale="signed", category="balance", mean=0.0)

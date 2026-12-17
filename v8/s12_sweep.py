@@ -675,7 +675,7 @@ def prepare_fallback_scorer(
     *,
     _prep: _CoarseCasePrep | None = None,
 ) -> FallbackScorer:
-    """Prepare shared 12.1 fallback walk and 5-term M_coarse scorer state for one disease (12.1 lines 921-928, 12.2 line 967)."""
+    """Prepare shared 12.1 fallback walk and 5-term M_coarse scorer state for one disease (12.1 lines 921-928, 12.2 line 971)."""
     if dm.model.compiled is None:
         raise ValueError("模型未编译，不能跑 12.1 回退求值")
     if disease_id not in dm.diseases:
@@ -728,7 +728,7 @@ def eval_fallback_node(
     log_xi_prior: float | None = None,
     scorer: FallbackScorer | None = None,
 ) -> FallbackEval:
-    """12.1 lines 921-928 & 12.2 line 967: single-node fallback pure-state walk from mu_pre(t0 - tau) and 5-term M_coarse score."""
+    """12.1 lines 921-928 & 12.2 line 971: single-node fallback pure-state walk from mu_pre(t0 - tau) and 5-term M_coarse score."""
     sc = prepare_fallback_scorer(dm, base, disease_id, coarse_readings, config) if scorer is None else scorer
     u_f = float(u_std)
     xi_f = float(xi_std)

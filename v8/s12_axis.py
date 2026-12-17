@@ -29,9 +29,9 @@ Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and dual-dise
 - Scenarios A-E & clock-shift rounding rule (2.4, 12.2 第 5 条 lines 993-997): scenarios A-D (lines 993-995) use
   ``ode_rtol_acute``, ``s12_tol.atol`` on the 20-year deterministic start, ``own_jacobian=True``, and one combined
   ``ode_max_steps_acute`` budget across pre-t0 and post-t0 segments (z = 0 failure -> ``trial_invalid``; trial failure
-  -> halving backtrack; downstream rollout scenario E at line 993).  Age-to-case clock shifts in ``_pre_t0_schedule``
+  -> halving backtrack; downstream rollout scenario E at line 997).  Age-to-case clock shifts in ``_pre_t0_schedule``
   clamp endpoint overshoots <= 16 ε_mach max(|t0_age|, |t_ev_age|, 1.0) to that endpoint and apply there, and raise
-  ``AxisStop(CLOCK_SHIFT_OUT_OF_INTERVAL)`` on larger overshoots (line 992).
+  ``AxisStop(CLOCK_SHIFT_OUT_OF_INTERVAL)`` on larger overshoots (line 996).
 """
 from __future__ import annotations
 
@@ -265,7 +265,7 @@ class LinearEstimate:
 
 @dataclass
 class NodeResult:
-    """Fixed-step GN active-axis marginalization output for one hypothesis node (12.2 第 2 条 lines 941-965)."""
+    """Fixed-step GN active-axis marginalization output for one hypothesis node (12.2 第 2 条 lines 941-969)."""
     valid: bool
     status: str
     t_init: float
@@ -296,7 +296,7 @@ class NodeResult:
         return out
 
     def cov_cholesky(self) -> np.ndarray:
-        """Lower-triangular L with L Lᵀ = H_ax(z*)⁻¹ (12.4 第 5 条 line 1042 posterior sampling)."""
+        """Lower-triangular L with L Lᵀ = H_ax(z*)⁻¹ (12.4 第 5 条 line 1046 posterior sampling)."""
         d = self.H_ax.shape[0]
         if d == 0:
             return np.zeros((0, 0), dtype=float)
@@ -406,7 +406,7 @@ def log_pi0(f0: float, dm: D.DiseaseModel, instances: Sequence[Instance]) -> flo
 
 def _quadratic_metrics(g: np.ndarray, H: np.ndarray) -> tuple[np.ndarray, float, float, float]:
     """Solve H dz = g via Cholesky of H >= I and return (dz, q_rem, half_logdet_H, gain) where
-    q_rem = ½ gᵀ H⁻¹ g (12.2 第 2 条 lines 960-961), half_logdet_H = ½ ln det H, and gain = q_rem − half_logdet_H."""
+    q_rem = ½ gᵀ H⁻¹ g (12.2 第 2 条 lines 964-965), half_logdet_H = ½ ln det H, and gain = q_rem − half_logdet_H."""
     d = len(g)
     if d == 0:
         return np.zeros(0, dtype=float), 0.0, 0.0, 0.0
@@ -512,7 +512,7 @@ def select_active(base: s12_base.PreBase, trajectory: NodeTrajectory, findings: 
 
 
 def _h0_reference_trajectory(base: s12_base.PreBase, findings: laplace_glue.Findings) -> NodeTrajectory:
-    """P_H0(t_m) from ``PreBase.p_h0`` across ``findings``'s state times (line 903, line 951, 12.4 line 1046)."""
+    """P_H0(t_m) from ``PreBase.p_h0`` across ``findings``'s state times (line 903, line 951, 12.4 line 1050)."""
     obs_ts = _obs_state_times(findings)
     t_obs_min = obs_ts[0] if obs_ts else 0.0
     t_init = float(min(max(base.t_traj_start, t_obs_min), 0.0))
@@ -528,7 +528,7 @@ def _h0_reference_trajectory(base: s12_base.PreBase, findings: laplace_glue.Find
 
 def select_active_h0(base: s12_base.PreBase, findings: laplace_glue.Findings,
                      config: model_config.Config) -> ActiveAxes | None:
-    """Select active axes for H0 on P_H0 over ``findings`` (12.2 第 2 条 line 951, 12.4 第 5 条 line 1046)."""
+    """Select active axes for H0 on P_H0 over ``findings`` (12.2 第 2 条 line 951, 12.4 第 5 条 line 1050)."""
     _read_threshold_cfg(config)
     traj = _h0_reference_trajectory(base, findings)
     return select_active(base, traj, findings, config)
@@ -774,7 +774,7 @@ def _phi_inject(c: Any, mu: np.ndarray, present: np.ndarray, delta: np.ndarray) 
 
 
 def _shift_event_time(t_ev_age: float, t0_age: float, t_lo: float, t_hi: float, event_desc: str) -> float:
-    """12.2 第 5 条 line 992: shift age-clock event time to case clock [t_lo, t_hi]; clamp rounding within
+    """12.2 第 5 条 line 996: shift age-clock event time to case clock [t_lo, t_hi]; clamp rounding within
     16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0), raise ``AxisStop(CLOCK_SHIFT_OUT_OF_INTERVAL)`` beyond."""
     ev_f = float(t_ev_age)
     t0_f = float(t0_age)
@@ -1173,7 +1173,7 @@ def _format_finding_logliks(findings: laplace_glue.Findings,
 
 def eval_zero(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.Config,
               instances: Sequence[Instance], findings: laplace_glue.Findings) -> ZeroResult:
-    """Evaluate F_n(0) and ln π̃_0(n) via 1 pure-state walk at z_ax = 0 (12.2 第 2 条 lines 949-950, scenario D line 991)."""
+    """Evaluate F_n(0) and ln π̃_0(n) via 1 pure-state walk at z_ax = 0 (12.2 第 2 条 lines 949-950, scenario D line 995)."""
     ctx = _build_context(base, dm, config, instances, findings)
     ev = _eval_point(ctx, (), np.zeros(0, dtype=float), False)
     walks = [ev.walk_record]
@@ -1217,7 +1217,7 @@ def eval_at_z(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.C
 def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.Config,
                      instances: Sequence[Instance], findings: laplace_glue.Findings,
                      active: ActiveAxes | Sequence[int] | Sequence[str] | None) -> NodeResult:
-    """12.2 第 2 条 lines 941-965: active-axis marginalization ln Z_ax for one node (H0 when instances is empty)."""
+    """12.2 第 2 条 lines 941-969: active-axis marginalization ln Z_ax for one node (H0 when instances is empty)."""
     inst_tuple = tuple(instances)
     if active is None and inst_tuple:
         _read_config(config)
@@ -1305,7 +1305,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
         )
 
     if active is None:
-        # H0 (k = 0): 12.2 第 2 条 line 951 & 12.4 第 5 条 line 1046 select active axes on P_H0
+        # H0 (k = 0): 12.2 第 2 条 line 951 & 12.4 第 5 条 line 1050 select active axes on P_H0
         h0_traj = _h0_reference_trajectory(base, findings)
         ok_h0, _, g_h0, R_h0, rsn_h0, det_h0 = _read_obs_on_trajectory(base.c, h0_traj, findings)
         if not ok_h0:
@@ -1389,7 +1389,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             stats=st0,
         )
 
-    # d_ax >= 1: fixed-step strictly positive-definite Gauss-Newton from z^(0) = 0 (12.2 第 2 条 lines 952-964)
+    # d_ax >= 1: fixed-step strictly positive-definite Gauss-Newton from z^(0) = 0 (12.2 第 2 条 lines 952-968)
     z_cur = np.zeros(d_ax, dtype=float)
     ev_cur = _eval_point(ctx, cols, z_cur, True)
     record_walk(ev_cur, True)
@@ -1430,7 +1430,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
     backtracks = 0
     line_search_trials = 0
     stop_reason = STOP_MAX_STEPS
-    # 临时读法：约定 12.2 第 2 条 960-962 行未规定 q_rem 早停轮是否写入 rounds / gn_rounds_entered 及旧布尔键 early_stopped 的口径；
+    # 临时读法：约定 12.2 第 2 条 964-966 行未规定 q_rem 早停轮是否写入 rounds / gn_rounds_entered 及旧布尔键 early_stopped 的口径；
     # 此处将 early_stopped 严格定为 stop_reason == "not_improved"（不与 q_rem_tol 混在一个布尔里），并将触发 q_rem 早停的检查轮记入
     # rounds（trials=[], accepted_alpha=None）与 gn_rounds_entered，以保留该轮起点 q_rem_start 诊断并维持 len(rounds) == gn_rounds_entered。
     early_stopped = False
@@ -1445,7 +1445,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
         z_norm_start = float(np.linalg.norm(z_cur))
         dz, q_rem_start, half_logdet_start, _ = _quadratic_metrics(ev_cur.g_ax, ev_cur.H_ax)
 
-        # 12.2 第 2 条 lines 960-962: check Newton decrement q_rem(z) <= ax_gn_tol_nats before any backtracking walk
+        # 12.2 第 2 条 lines 964-966: check Newton decrement q_rem(z) <= ax_gn_tol_nats before any backtracking walk
         if q_rem_start <= tol_nats:
             rounds.append({
                 "round": round_idx,
@@ -1494,7 +1494,7 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
             ev_sens = _eval_point(ctx, cols, z_try, True)
             record_walk(ev_sens, True)
             if not ev_sens.ok:
-                # 12.2 第 5 条 scenario D line 991: sensitivity failure on trial point triggers halving backtrack
+                # 12.2 第 5 条 scenario D line 995: sensitivity failure on trial point triggers halving backtrack
                 backtracks += 1
                 round_trials.append({
                     "alpha": alpha,
@@ -1600,5 +1600,5 @@ def marginalize_node(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_c
 
 def marginalize_h0(base: s12_base.PreBase, dm: D.DiseaseModel, config: model_config.Config,
                    findings: laplace_glue.Findings) -> NodeResult:
-    """12.2 第 2 条 line 965: H0 = ∅ exact evidence E(H0) = ln Z_ax^NL(H0) and z* representative trajectory."""
+    """12.2 第 2 条 line 969: H0 = ∅ exact evidence E(H0) = ln Z_ax^NL(H0) and z* representative trajectory."""
     return marginalize_node(base, dm, config, (), findings, None)

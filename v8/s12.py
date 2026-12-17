@@ -15,7 +15,7 @@ The new path copies inference_config into the result as read, reads the case, wa
 coarse sweep, decomposes H0 observation residuals across the 10 blocks, evaluates H0 and refines single diseases until
 the stopping rule triggers, writes node-level numbers and all counts into ``res["s12"]`` (without dumping full state
 trajectories or large matrices), and stops by name at ``12.3`` (not built yet) with its own exit code.  A baseline or
-clock-shift stop (12.2 第 5 条 scenario B / line 992) stops by name with ``EXIT_SCENARIO_B``.  The old search
+clock-shift stop (12.2 第 5 条 scenario B / line 996) stops by name with ``EXIT_SCENARIO_B``.  The old search
 (``--search old``, the default) does not come here.
 """
 from __future__ import annotations

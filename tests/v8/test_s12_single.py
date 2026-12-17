@@ -1,9 +1,9 @@
-"""12.2 第 3 条 (lines 966-975): single-disease 2D fixed-budget graded partition quadrature (s12_single),
-covering Step A chronic right-tail fallback extension (line 967), Step B level-2 / level-3 subdivision,
-M_coarse == M_all vs M_coarse != M_all remainder / plateau cells, and unified partition generation order (lines 968-972),
+"""12.2 第 3 条 (lines 970-979): single-disease 2D fixed-budget graded partition quadrature (s12_single),
+covering Step A chronic right-tail fallback extension (line 971), Step B level-2 / level-3 subdivision,
+M_coarse == M_all vs M_coarse != M_all remainder / plateau cells, and unified partition generation order (lines 972-976),
 Step C shared active-axis selection (12.2 第 2 条 line 951), upgrade set R, weighted nonlinear offset delta_bar,
-partition sum E(d), diagnostic E2(d), scenario C/D failure accounting (12.2 第 5 条 lines 990-991), and LOO observation
-subsets (12.4 第 5 条 lines 1045-1049).
+partition sum E(d), diagnostic E2(d), scenario C/D failure accounting (12.2 第 5 条 lines 994-995), and LOO observation
+subsets (12.4 第 5 条 lines 1049-1053).
 
 Given tables and small self-contained toy systems only; no patient is fabricated."""
 from __future__ import annotations
@@ -1591,7 +1591,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         ):
             self.assertEqual(res_asym.counts[tb_key], 0, tb_key)
 
-        # 2) Step A tie-break counters (12.2 line 967): chronic disease (u_max > u_hi)
+        # 2) Step A tie-break counters (12.2 line 971): chronic disease (u_max > u_hi)
         chronic_yaml = (
             "disease_id: chronic_tb_d\n"
             "name_ja: 慢同値\n"
@@ -1647,7 +1647,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_rt.counts["tie_break_step_a_right_suppressed"], 0)
         self.assertTrue(res_rt.counts["tail_triggered"])
 
-        # 3) Step B split cutoff tie-break (12.2 lines 968-969) & Level-3 zoom tie-break (12.2 line 970):
+        # 3) Step B split cutoff tie-break (12.2 lines 972-973) & Level-3 zoom tie-break (12.2 line 974):
         sym_yaml = (
             "disease_id: sym_d\n"
             "name_ja: 対称病\n"
@@ -1687,7 +1687,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_l3.counts["tie_break_step_b_split_cutoff"], 0)
         self.assertEqual(res_l3.counts["tie_break_level3_zoom"], 1)
 
-        # 4) Unified partition generation order (12.2 line 972: surviving L2 -> L3 -> retained / plateau L1) &
+        # 4) Unified partition generation order (12.2 line 976: surviving L2 -> L3 -> retained / plateau L1) &
         #    active-select tie-break across all three segments:
         self.assertEqual(
             [n.source for n in res_sb.nodes],
@@ -1787,7 +1787,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         self.assertEqual(res_tie2.counts["active_select_reference_rank"], 3)
 
     def test_fewer_valid_l1_take_all_and_all_l2_invalid_skip_l3_and_gn_stop_counts(self):
-        # 1) level1_valid_fewer_than_refine_all_taken (12.2 line 969): triggered (2 < 5) vs untriggered (2 >= 2 & 0 valid)
+        # 1) level1_valid_fewer_than_refine_all_taken (12.2 line 973): triggered (2 < 5) vs untriggered (2 >= 2 & 0 valid)
         crash_yaml = (
             "disease_id: crash_fewer_d\n"
             "name_ja: 越界\n"
@@ -1856,7 +1856,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
         res_zero_valid = SS.evaluate_single(dm, base, sw.diseases["crash_fewer_d"], rd, sw.m_coarse, cfg_fewer)
         self.assertEqual(res_zero_valid.counts["level1_valid_fewer_than_refine_all_taken"], 0)
 
-        # 2) level2_all_invalid_skip_level3 (12.2 line 970): all 4 L2 subcells fail at z = 0 -> skip L3, keep zero-weight
+        # 2) level2_all_invalid_skip_level3 (12.2 line 974): all 4 L2 subcells fail at z = 0 -> skip L3, keep zero-weight
         #    L2 placeholders preserving disjoint partition area while retained L1 cell survives!
         bad_zero = SA.ZeroResult(
             False,

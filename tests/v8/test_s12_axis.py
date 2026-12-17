@@ -1,7 +1,7 @@
-"""12.2 第 2 条 (lines 941-965): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
+"""12.2 第 2 条 (lines 941-969): domain-preserving Φ injection, active-axis selection, 0-step linear estimate, and
 fixed-step strictly positive-definite Gauss-Newton marginalization ln Z_ax (shared by H0, single-disease and
 dual-disease nodes), plus t_m / t_obs,max horizon (line 903), scenario D & clock-shift rounding rule (12.2 第 5 条
-lines 991-992), and LOO findings subsets (12.4 第 5 条 lines 1045-1049).  Small given matrices and toy systems only;
+lines 995-996), and LOO findings subsets (12.4 第 5 条 lines 1049-1053).  Small given matrices and toy systems only;
 no patient."""
 from __future__ import annotations
 
@@ -588,7 +588,7 @@ class PositiveDefinitePrecision(unittest.TestCase):
 
 
 class BacktrackingAndFullRounds(unittest.TestCase):
-    """12.2 第 2 条 lines 960-962 & 第 5 条 scenario D line 991: backtracking up to ax_gn_backtrack_max, early exit vs full
+    """12.2 第 2 条 lines 964-966 & 第 5 条 scenario D line 995: backtracking up to ax_gn_backtrack_max, early exit vs full
     rounds, and per-round trace (F_start, ‖g_ax‖, tried α outcomes, accepted α, endpoint F(z*) & ‖g_ax(z*)‖)."""
 
     def test_exhausting_backtrack_max_stops_early_without_extra_sens_walk(self):
@@ -1166,7 +1166,7 @@ class DomainPreservingPhiInjection(unittest.TestCase):
 
 
 class ClockShiftBoundaryClampAndStop(unittest.TestCase):
-    """12.2 第 5 条 line 992: age-to-case clock shift clamps endpoint rounding within
+    """12.2 第 5 条 line 996: age-to-case clock shift clamps endpoint rounding within
     16 * eps_mach * max(|t0_age|, |t_ev_age|, 1.0) and applies once; larger overshoot raises AxisStop."""
 
     def test_clock_shift_within_16_eps_clamps_and_applies_once_beyond_stops(self):
@@ -1471,7 +1471,7 @@ class ClockShiftBoundaryClampAndStop(unittest.TestCase):
 
 
 class ActiveAxesRequiredAndShared(unittest.TestCase):
-    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1045-1049: mandatory explicit active set for k >= 1,
+    """12.2 第 2 条 lines 949-951 & 12.4 第 5 条 lines 1049-1053: mandatory explicit active set for k >= 1,
     ln π̃_lin − ln π̃_0 = Δ^act, findings-dependent active selection, no re-selection when active is passed, and LOO."""
 
     def test_k_ge_1_requires_explicit_active_while_h0_allows_none(self):
@@ -1767,7 +1767,7 @@ class StateTimeDelayAndObsMax(unittest.TestCase):
 
 
 class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
-    """12.2 第 2 条 lines 956, 960-965: Newton decrement q_rem(z) = ½ g_axᵀ H_ax⁻¹ g_ax early stopping against
+    """12.2 第 2 条 lines 956, 964-969: Newton decrement q_rem(z) = ½ g_axᵀ H_ax⁻¹ g_ax early stopping against
     ax_gn_tol_nats, stop_reason enumeration, round/endpoint diagnostics, and zero-walk per-finding ln p(Y_m | P) split."""
 
     def test_q_rem_half_logdet_z_norm_and_finding_loglik_split_exact(self):
