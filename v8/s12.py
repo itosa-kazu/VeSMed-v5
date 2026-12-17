@@ -1,13 +1,22 @@
-"""The new search of 写法约定 t6k section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
+"""The new search of 写法约定 t6n section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
-(``model_config``) and hung them on the Model.  Built: 12.1 第 1 条 (``s12_base``: μ_pre, P_H0, J_ax; card 2b) and 12.1 第 3 条 (``s12_sweep``: level-1 coarse quadrature).  The new
-path copies inference_config into the result as read, reads the case, walks the baseline and writes its summary, runs
-the level-1 coarse quadrature across all diseases, says
-which steps are built and where it stops (12.1 第 2 条), and stops there by name with its own exit code.  A baseline
-that cannot be walked (12.2 第 5 条 scenario B) stops the new path by name, the reason and the counts in the section.
-The old search (``--search old``, the default) does not come here.
+(``model_config``) and hung them on the Model.  Built so far:
+- 12.1 第 1 条 (``s12_base``: μ_pre, P_H0, J_ax),
+- 12.1 第 2 条 (``s12_layer1``: r_m(H0), 10 physiological/compartment blocks, block_sums, B_m = 0 accounting),
+- 12.1 第 3 条 (``s12_sweep``: level-1 coarse quadrature),
+- 12.2 第 2 条 (``s12_axis``: active-axis GN marginalization & E(H0)),
+- 12.2 第 3 条 (``s12_single``: single-disease 2D graded partition quadrature),
+- 12.4 第 1、2、4 条 (``s12_search``: mandatory H0 / _unlisted_disease, single-disease refinement order and 3-clause
+  stopping, exact-set posterior, onset lag & intensity quantiles + representative node, and 4-item audit).
+
+The new path copies inference_config into the result as read, reads the case, walks the baseline, runs the level-1
+coarse sweep, decomposes H0 observation residuals across the 10 blocks, evaluates H0 and refines single diseases until
+the stopping rule triggers, writes node-level numbers and all counts into ``res["s12"]`` (without dumping full state
+trajectories or large matrices), and stops by name at ``12.3`` (not built yet) with its own exit code.  A baseline or
+clock-shift stop (12.2 第 5 条 scenario B / line 992) stops by name with ``EXIT_SCENARIO_B``.  The old search
+(``--search old``, the default) does not come here.
 """
 from __future__ import annotations
 
@@ -17,9 +26,16 @@ from pathlib import Path
 import numpy as np
 
 EXIT_NOT_BUILT = 4          # ask's exit code when the new path stops at a step not built yet (0 done, 1 crash, 3 time)
-EXIT_SCENARIO_B = 5         # ask's exit code when 12.1 第 1 条's walk stops by name (12.2 第 5 条 scenario B)
-BUILT: tuple[str, ...] = ("12.1 第 1 条", "12.1 第 3 条")  # the steps of section 12 built so far, in order
-NEXT = "12.1 第 2 条"         # the first step not built: where the new path stops
+EXIT_SCENARIO_B = 5         # ask's exit code when 12.1 第 1 条 / 12.2 第 5 条 stops by name
+BUILT: tuple[str, ...] = (
+    "12.1 第 1 条",
+    "12.1 第 2 条",
+    "12.1 第 3 条",
+    "12.2 第 2 条",
+    "12.2 第 3 条",
+    "12.4 第 1、2、4 条",
+)
+NEXT = "12.3"               # the first step not built: where the new path stops
 
 
 def observed_cells(model, observations) -> tuple[list[str], list[str]]:
@@ -27,7 +43,7 @@ def observed_cells(model, observations) -> tuple[list[str], list[str]]:
     rule); names produced by a small network are listed apart (not opened here)."""
     c = model.compiled
     cells = set(c.cells)
-    alg = getattr(model.loaded.fluxes, "algebra", None)
+    alg = getattr(model.loaded, "algebra", None) or getattr(model.loaded.fluxes, "algebra", None)
     entries = alg.derived.entries if alg is not None else {}
     out, apart, seen = set(), set(), set()
     todo = [n for o in observations for n in o.names()]
@@ -80,7 +96,7 @@ def summary(base, model, observations) -> dict:
 def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     """Fill ``res["s12"]`` from the loaded disease model (``disease.DiseaseModel``) and the case; give the words it
     stops with.  ``observations``: the model's observation entries by id (to read the case's findings)."""
-    from . import case_io, disease, s12_base, s12_sweep
+    from . import case_io, disease, s12_axis, s12_base, s12_layer1, s12_search, s12_sweep
     if not isinstance(dm, disease.DiseaseModel):
         raise TypeError(f"s12.run 第一个参数须为 disease.DiseaseModel，读到 {type(dm).__name__}")
     model = dm.model
@@ -99,6 +115,8 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
         return stop(out, "年龄读不到（约定 6.4 第 1 条）", EXIT_SCENARIO_B, {"no_age": 1})
     readings = ci.readings(observations)
     case = s12_base.CaseInputs(ci.age_years, ci.reported(), ci.treatment_entries(), [t for _, t, _, _ in readings])
+
+    # 1. 12.1 第 1 条：病前基线与基准无病轨迹
     clock = time.perf_counter()
     try:
         base = s12_base.pre_base(model, cfg, case)
@@ -112,13 +130,59 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
         return stop(out, f"12.1 第 1 条按名停（场景 B，{e.segment}）：{e}", EXIT_SCENARIO_B, {f"base_stop_{kind}": 1})
     out["pre_base"] = summary(base, model, [o for o, _, _, _ in readings])
     out["pre_base"]["seconds_total"] = time.perf_counter() - clock
+
+    # 2. 12.1 第 3 条：一级正向粗求积
     clock_sweep = time.perf_counter()
     sw = s12_sweep.sweep(dm, base, readings, cfg)
     out["coarse_sweep"] = s12_sweep.summary(sw)
     out["coarse_sweep"]["seconds_total"] = time.perf_counter() - clock_sweep
+
+    # 3. 12.1 第 2 条：基准无病轨迹 P_H0(t_m)（z = 0）残差、10 块归属、高残差块和与 B_m = 0 清单
+    clock_l1 = time.perf_counter()
+    findings = s12_axis.make_findings(base, readings)
+    p_h0_traj = s12_axis._h0_reference_trajectory(base, findings)
+    l1_rep = s12_layer1.analyze_layer1(model, findings, p_h0_traj, cfg)
+    out["layer1"] = l1_rep.to_dict()
+    out["layer1"]["seconds_total"] = time.perf_counter() - clock_l1
+
+    # 4. 12.2 第 2/3 条 & 12.4 第 1、2、4 条：H0、单病次序与停法、精确集合后验、起病滞后/强度报法与四项审计
+    clock_search = time.perf_counter()
+    try:
+        srch = s12_search.search_singles(dm, base, sw, findings, cfg)
+    except s12_axis.AxisStop as e:
+        out["axis_stop"] = {"name": e.name, "detail": e.detail, "seconds": time.perf_counter() - clock_search}
+        return stop(
+            out,
+            f"12.2 按名停（{e.name}）：{e.detail}",
+            EXIT_SCENARIO_B,
+            {f"axis_stop_{e.name}": 1},
+            "12.2 第 2 条",
+        )
+    out["h0"] = s12_search.summarize_h0(srch.h0)
+    out["single_search"] = srch.summary_single_search()
+    out["single_search"]["seconds_total"] = time.perf_counter() - clock_search
+    out["posterior"] = srch.summary_posterior()
+    out["onset_and_intensity"] = srch.summary_onset_and_intensity()
+    out["audit"] = srch.audit.to_dict()
+
+    # 5. 汇总全部计数进 res["s12"]["counts"]，按名停在尚未搭建的 12.3
+    agg_counts: dict[str, int] = {
+        "case_refused_findings": sum(1 for r in ci.refused if r.section == "findings"),
+        "case_refused_background": sum(1 for r in ci.refused if r.section == "background"),
+        "case_refused_treatments": sum(1 for r in ci.refused if r.section == "treatments"),
+        "coarse_all_failed_diseases": len(sw.all_failed),
+    }
+    for rsn, cnt in sw.failures.items():
+        agg_counts[f"coarse_fail_{rsn}"] = int(cnt)
+    for k, v in l1_rep.counts.items():
+        agg_counts[f"layer1_{k}"] = int(v)
+    for k, v in srch.counts.items():
+        agg_counts[k] = int(v)
+    agg_counts["not_built"] = 1
+
     out["built"] = list(BUILT)
-    words = f"新路（约定 t6k 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
-    return stop(out, words, EXIT_NOT_BUILT, {"not_built": 1}, NEXT)
+    words = f"新路（约定 t6n 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
+    return stop(out, words, EXIT_NOT_BUILT, agg_counts, NEXT)
 
 
 def stop(out: dict, words: str, code: int, counts: dict, at: str | None = None) -> str:
