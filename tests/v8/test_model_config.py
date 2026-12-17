@@ -1,8 +1,8 @@
 """model/model_config.yaml (写法约定 t6k 0.1): the two sections read key by key; a missing file / section / key, a key 0.1
 does not know, a wrong type or a value outside 0.1's range is reported at load as ``file:line: key: what is wrong``
 and the model is not read; every problem of the file at once.  ``ask --search s12`` stops by name after reading the
-model.  Given small YAML texts only (the fixture is model/model_config.yaml's numbers, 54 keys in inference_config),
-no patient."""
+model.  Given small YAML texts only (the fixture is model/model_config.yaml's numbers, 55 keys in inference_config),
+no patient, plus a direct check that the repository's real model/model_config.yaml loads with 0 problems."""
 from __future__ import annotations
 
 import json
@@ -61,20 +61,21 @@ NEW_NONNEG_INT_1 = ("refine_plateau_max_extra_cells",)
 NEW_OPEN_ONE_CLOSED_1 = ("ax_refine_mass_cover",)
 NEW_OPEN_ONE_1 = ("dual_prop_prior_mix",)
 NEW_NONNEG_REAL_1 = ("refine_plateau_gap_nats",)
-NEW_POS_REAL_10 = (
+NEW_POS_REAL_11 = (
     "ode_rtol_chronic",
     "ode_rtol_acute",
     "ode_atol_zero",
     "quad_u_half_width",
     "quad_xi_half_width",
+    "ax_gn_tol_nats",
     "dual_prop_scale",
     "dual_prop_min_sd",
     "dual_path_b_prop_sd",
     "dual_is_min_ess",
     "dual_is_adapt_gap_nats",
 )
-ADDED_29 = (NEW_POS_INT_15 + NEW_NONNEG_INT_1 + NEW_OPEN_ONE_CLOSED_1 + NEW_OPEN_ONE_1 + NEW_NONNEG_REAL_1
-            + NEW_POS_REAL_10)
+ADDED_30 = (NEW_POS_INT_15 + NEW_NONNEG_INT_1 + NEW_OPEN_ONE_CLOSED_1 + NEW_OPEN_ONE_1 + NEW_NONNEG_REAL_1
+            + NEW_POS_REAL_11)
 
 OLD_44_YAML = """\
 model_config:
@@ -170,16 +171,37 @@ class Reads(unittest.TestCase):
         problems, m = load(_config.CONFIG_YAML)
         self.assertEqual(problems, [])
         self.assertIsNotNone(m.compiled)
-        self.assertEqual((len(m.config.model), len(m.config.inference)), (5, 54))
+        # t6n 0.1 added ax_gn_tol_nats (> 0) and updated model/model_config.yaml to 55 inference_config keys.
+        self.assertEqual((len(m.config.model), len(m.config.inference)), (5, 55))
         self.assertEqual(m.config.model["presentation_window_h"], 168.0)
         self.assertEqual((m.config.inference["ode_max_steps_acute"], m.config.inference["ode_max_steps_chronic"]),
                          (50000, 100000))
         self.assertEqual((m.config.inference["ode_rtol_chronic"], m.config.inference["ode_rtol_acute"],
                           m.config.inference["ode_atol_zero"]), (1.0e-6, 1.0e-5, 1.0e-6))
+        self.assertEqual((m.config.inference["ax_gn_steps"], m.config.inference["ax_gn_tol_nats"]), (12, 0.05))
         self.assertEqual(m.config.inference["refine_plateau_max_extra_cells"], 16)
         self.assertEqual(m.config.inference["post_rollout_samples"], 16)
         self.assertIs(m.background.config, m.config)
         self.assertIs(m.treatments.config, m.config)
+
+    @unittest.skipUnless(
+        (Path(__file__).resolve().parents[2] / "model" / "model_config.yaml").is_file(),
+        "仓库里不带模型目录；在带 model/ 的工作区里才核真文件",
+    )
+    def test_real_model_directory_config_reads_55_keys_with_zero_problems(self):
+        from v8 import model_config as MC
+        from v8.yaml_load import parse_bytes
+        real_root = Path(__file__).resolve().parents[2] / "model"
+        doc, parse_problems = parse_bytes((real_root / "model_config.yaml").read_bytes(), F)
+        self.assertEqual(parse_problems, [])
+        checked, check_problems = MC.check_doc(doc, F)
+        self.assertEqual(check_problems, [])
+        self.assertIsNotNone(checked)
+        cfg = MC.load(real_root)
+        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 55))
+        self.assertEqual(list(cfg.model), list(MC.KEYS["model_config"]))
+        self.assertEqual(list(cfg.inference), list(MC.KEYS["inference_config"]))
+        self.assertEqual((cfg.inference["ax_gn_steps"], cfg.inference["ax_gn_tol_nats"]), (12, 0.05))
 
     def test_not_listed_as_unchecked(self):
         _, m = load(_config.CONFIG_YAML)
@@ -187,13 +209,14 @@ class Reads(unittest.TestCase):
 
     def test_keys_are_0_1s(self):
         from v8 import model_config as MC
-        self.assertEqual((len(REMOVED_19), len(ADDED_29)), (19, 29))
+        # t6n 0.1 adds ax_gn_tol_nats (strictly positive real), increasing inference_config from 54 -> 55 keys.
+        self.assertEqual((len(REMOVED_19), len(ADDED_30)), (19, 30))
         kinds = {}
         for section in MC.KEYS.values():
             for kind in section.values():
                 kinds[kind] = kinds.get(kind, 0) + 1
-        self.assertEqual((len(MC.KEYS["model_config"]), len(MC.KEYS["inference_config"])), (5, 54))
-        self.assertEqual(kinds, {MC.POS_REAL: 26, MC.NONNEG_REAL: 2, MC.OPEN_ONE: 1, MC.OPEN_ONE_CLOSED: 1,
+        self.assertEqual((len(MC.KEYS["model_config"]), len(MC.KEYS["inference_config"])), (5, 55))
+        self.assertEqual(kinds, {MC.POS_REAL: 27, MC.NONNEG_REAL: 2, MC.OPEN_ONE: 1, MC.OPEN_ONE_CLOSED: 1,
                                  MC.POS_INT: 28, MC.NONNEG_INT: 1})
         self.assertFalse(hasattr(MC, "REAL_LIST"))
         self.assertFalse(hasattr(MC, "QUANTILE_LIST"))
@@ -218,12 +241,44 @@ class Stops(unittest.TestCase):
 
     def test_a_section_missing(self):
         text = _config.CONFIG_YAML.split("inference_config:")[0]
-        self.one(text, f"{F}:1: inference_config: 缺这一段（要写 54 个键）{RULE}")
+        # t6n 0.1 requires 55 keys in inference_config (was 54 in t6m).
+        self.one(text, f"{F}:1: inference_config: 缺这一段（要写 55 个键）{RULE}")
+
+    def test_t6m_54_key_config_missing_ax_gn_tol_nats_reports_exact_missing_key(self):
+        from v8 import model_config as MC
+        t6m_text = without("ax_gn_tol_nats", setting("ax_gn_steps", "3"))
+        inf_line = line_of(t6m_text, "inference_config")
+        want = f"{F}:{inf_line}: inference_config.ax_gn_tol_nats: 缺这个键（有限正实数（> 0））{RULE}"
+        problems = [p for p in self.one(t6m_text, want) if p.startswith(F)]
+        self.assertEqual(problems, [want])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            root.mkdir()
+            (root / "model_config.yaml").write_bytes(t6m_text.encode("utf-8"))
+            with self.assertRaises(MC.ConfigError) as cm:
+                MC.load(root)
+            self.assertEqual([p.text() for p in cm.exception.problems], [want])
+
+    def test_ax_gn_tol_nats_zero_negative_and_non_numbers_rejected(self):
+        key = "ax_gn_tol_nats"
+        kind = "有限正实数（> 0）"
+        for value, shown in (("0", "0"), ("0.0", "0.0"), ("-1e-9", "-1e-09"), ("-0.05", "-0.05"), ("-2", "-2"),
+                             (".nan", "nan"), (".inf", "inf"), ("-.inf", "-inf")):
+            with self.subTest(case="domain", value=value):
+                text = setting(key, value)
+                want = f"{F}:{line_of(text, key)}: inference_config.{key}: 要写{kind}，读到的是 {shown}，超出定义域{RULE}"
+                self.assertEqual([p for p in self.one(text, want) if p.startswith(F)], [want])
+        for value, shown in (("null", "空的"), ("true", "真假值 true"), ("false", "真假值 false"),
+                             ("'0.05'", "文字 '0.05'"), ("[0.05]", "一个列表"), ("{a: 1}", "一个映射")):
+            with self.subTest(case="type", value=value):
+                text = setting(key, value)
+                want = f"{F}:{line_of(text, key)}: inference_config.{key}: 要写{kind}，读到的是{shown}{RULE}"
+                self.assertEqual([p for p in self.one(text, want) if p.startswith(F)], [want])
 
     def test_each_new_key_missing_wrong_type_and_out_of_range(self):
         from v8 import model_config as MC
         inf_line = line_of(_config.CONFIG_YAML, "inference_config")
-        for key in ADDED_29:
+        for key in ADDED_30:
             kind = MC.KEYS["inference_config"][key]
             with self.subTest(case="missing", key=key):
                 text = without(key)
@@ -258,7 +313,7 @@ class Stops(unittest.TestCase):
             (NEW_OPEN_ONE_1, "实数，0 < p < 1.0", (("0.0", "0.0"), ("-0.2", "-0.2"), ("1.0", "1.0"), ("1.5", "1.5"),
                                                   (".inf", "inf"))),
             (NEW_NONNEG_REAL_1, "有限实数（>= 0）", (("-0.1", "-0.1"), ("-2", "-2"), (".nan", "nan"))),
-            (NEW_POS_REAL_10, "有限正实数（> 0）", (("0.0", "0.0"), ("0", "0"), ("-1.0", "-1.0"), (".inf", "inf"))),
+            (NEW_POS_REAL_11, "有限正实数（> 0）", (("0.0", "0.0"), ("0", "0"), ("-1.0", "-1.0"), (".inf", "inf"))),
         )
         for keys, kind, bad_values in real_groups:
             for key in keys:
@@ -283,13 +338,14 @@ class Stops(unittest.TestCase):
                 self.assertTrue(any(p.startswith(head) and p.endswith(RULE) for p in problems), problems)
 
     def test_old_44_key_file_does_not_read(self):
+        # t6n adds ax_gn_tol_nats on top of t6k..t6m's 29 added keys (30 missing keys total vs OLD_44_YAML).
         problems = [p for p in self.one(OLD_44_YAML) if p.startswith(F)]
-        self.assertEqual(len(problems), len(REMOVED_19) + len(ADDED_29), problems)
+        self.assertEqual(len(problems), len(REMOVED_19) + len(ADDED_30), problems)
         for key in REMOVED_19:
             head = f"{F}:{line_of(OLD_44_YAML, key)}: inference_config.{key}: inference_config 里没有这个键"
             self.assertTrue(any(p.startswith(head) for p in problems), (key, problems))
         inf_line = line_of(OLD_44_YAML, "inference_config")
-        for key in ADDED_29:
+        for key in ADDED_30:
             head = f"{F}:{inf_line}: inference_config.{key}: 缺这个键（"
             self.assertTrue(any(p.startswith(head) for p in problems), (key, problems))
 
@@ -378,7 +434,8 @@ class Standalone(unittest.TestCase):
             self.assertEqual(len(e.exception.problems), 2, str(e.exception))
             (root / "model_config.yaml").write_bytes(_config.CONFIG_YAML.encode())
             cfg = MC.load(root)
-        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 54))
+        # t6n 0.1: 5 model_config keys + 55 inference_config keys.
+        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 55))
 
 
 class SearchSwitch(unittest.TestCase):

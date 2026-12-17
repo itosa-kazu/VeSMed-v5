@@ -1,8 +1,9 @@
-"""12.2 第 3 条 (lines 964-972): single-disease 2D fixed-budget graded partition quadrature (s12_single),
-covering Step A chronic right-tail fallback extension (line 965), Step B level-2 / level-3 subdivision and
-M_coarse == M_all vs M_coarse != M_all remainder / plateau cells (lines 966-969), Step C shared active-axis
-selection, upgrade set R, weighted nonlinear offset delta_bar, partition sum E(d), diagnostic E2(d), scenario C/D
-failure accounting (12.2 第 5 条 lines 987-988), and LOO observation subsets (12.4 第 5 条 lines 1042-1046).
+"""12.2 第 3 条 (lines 966-975): single-disease 2D fixed-budget graded partition quadrature (s12_single),
+covering Step A chronic right-tail fallback extension (line 967), Step B level-2 / level-3 subdivision,
+M_coarse == M_all vs M_coarse != M_all remainder / plateau cells, and unified partition generation order (lines 968-972),
+Step C shared active-axis selection (12.2 第 2 条 line 951), upgrade set R, weighted nonlinear offset delta_bar,
+partition sum E(d), diagnostic E2(d), scenario C/D failure accounting (12.2 第 5 条 lines 990-991), and LOO observation
+subsets (12.4 第 5 条 lines 1045-1049).
 
 Given tables and small self-contained toy systems only; no patient is fabricated."""
 from __future__ import annotations
@@ -1083,6 +1084,9 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
         J_start_xy = np.array([[1.2, -0.4], [0.3, 0.9]], dtype=float)
         obs_specs_short = (("x", -0.02, 2.1, 0.5), ("x", 0.10, 2.3, 0.5), ("y", 0.15, 0.9, 0.8))
 
+        # t6n 默认 ax_gn_tol_nats = 0.05 下，short_lin_d 代表节点在 z = 0 处 q_rem(0) ≈ 0.0155 <= 0.05 会按新约定 0 步早停
+        # （终点留在 z* = 0）；此处覆盖 ax_gn_tol_nats = 1e-12 使 GN 真迈出一步到解析驻点 z* = H⁻¹g₀，以保留原测试对终点
+        # 代表轨迹 y(0.15; z*) 的逐格核对，并在下方另对默认 ax_gn_tol_nats = 0.05 核对早停下闭式配方证据 E(d) 一致。
         dm_s, obs_s = build_toy_system(
             rates=True,
             pos_loadings="",
@@ -1097,6 +1101,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                 "refine_zoom_sub_xi": 2,
                 "ax_refine_mass_cover": 1.0,
                 "ax_refine_max_nodes": 32,
+                "ax_gn_tol_nats": 1.0e-12,
             },
         )
         cfg_s = dm_s.model.config
@@ -1199,6 +1204,12 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
         cell_atol = s12_tol.atol(base_s.c, y_ref_s, rtol_a, atol_z)
         got_rep_y = res_s.representative_trajectory.point(0.15).y
         self.assertTrue(np.all(np.abs(got_rep_y - want_rep_y) <= rtol_a * np.abs(want_rep_y) + cell_atol))
+
+        # Under default ax_gn_tol_nats = 0.05, q_rem early stopping triggers while quadratic completion keeps E(d) exact:
+        cfg_s_def = dataclasses.replace(cfg_s, inference={**cfg_s.inference, "ax_gn_tol_nats": 0.05})
+        res_s_def = SS.evaluate_single(dm_s, base_s, sw_s.diseases["short_lin_d"], rd_s, sw_s.m_coarse, cfg_s_def)
+        self.assertGreater(res_s_def.counts["gn_stop_q_rem_tol"], 0)
+        self.assertLessEqual(abs(res_s_def.evidence - want_expm_e), ode_scalar_tol(cfg_s_def, want_expm_e))
 
         # 2) Static nonlinear observation (obs_exp_x, rates=False -> zero ODE truncation error!) where delta_bar != 0:
         dm_nl, obs_nl = build_toy_system(
@@ -1377,6 +1388,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
             "refine_plateau_gap_nats",
             "refine_plateau_max_extra_cells",
             "refine_chronic_tail_cells",
+            "ax_gn_tol_nats",
             "ax_refine_mass_cover",
             "ax_refine_max_nodes",
         ):
@@ -1396,6 +1408,523 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
         extra_coarse = readings + [(obs["obs_y"], 2.0, 0.5, None)]
         with self.assertRaises(ValueError):
             SS.evaluate_single(dm, base, sw.diseases["lin_d"], readings, extra_coarse, cfg)
+
+
+class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
+    """t6n 12.2 第 2 条 line 951 & 第 3 条 lines 967-975: active-select fallback counters/rank, retained translation
+    counters, five tie-break counters, fewer-valid-L1 take-all, all-L2-invalid skip-L3, unified generation order (972),
+    and GN stop-reason / endpoint q_rem accounting."""
+
+    def test_active_select_fallback_rank_separate_from_linear_invalid_and_all_fail_boundary(self):
+        dm, obs = build_toy_system(
+            rates=False,
+            cfg_overrides={
+                "coarse_u_points": 1,
+                "coarse_xi_points": 1,
+                "refine_single_cells": 1,
+                "refine_sub_u": 2,
+                "refine_sub_xi": 2,
+                "refine_zoom_sub_u": 2,
+                "refine_zoom_sub_xi": 1,
+                "ax_refine_mass_cover": 0.99,
+                "ax_refine_max_nodes": 4,
+            },
+        )
+        cfg = dm.model.config
+        readings = [(obs["obs_x"], 1.0, 1.5, None), (obs["obs_y"], 1.0, 1.1, None)]
+        base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        sw = SW.sweep(dm, base, readings, cfg)
+        ds = sw.diseases["lin_d"]
+
+        # 1) First candidate succeeds: fallback count == 0, rank == 1
+        res_ok = SS.evaluate_single(dm, base, ds, readings, sw.m_coarse, cfg)
+        self.assertEqual(len(res_ok.nodes), 5)
+        self.assertEqual(res_ok.counts["trial_invalid_active_select"], 0)
+        self.assertEqual(res_ok.counts["active_select_reference_rank"], 1)
+        ranked_by_pi0 = sorted(
+            range(len(res_ok.nodes)),
+            key=lambda i: (-(math.log(res_ok.nodes[i].area) + res_ok.nodes[i].ln_pi0), i),
+        )
+        self.assertEqual(res_ok.reference_node_index, ranked_by_pi0[0])
+
+        # 2) Top 2 candidates return None on select_active, 3rd succeeds:
+        #    counted in trial_invalid_active_select & total trial_invalid, NOT in trial_invalid_linear_by_reason!
+        real_sel = SA.select_active
+        attempts = {"n": 0}
+
+        def stub_sel_2fail(b_arg, traj_arg, f_arg, cfg_arg):
+            attempts["n"] += 1
+            if attempts["n"] <= 2:
+                return None
+            return real_sel(b_arg, traj_arg, f_arg, cfg_arg)
+
+        with mock.patch.object(SA, "select_active", side_effect=stub_sel_2fail):
+            res_fb2 = SS.evaluate_single(dm, base, ds, readings, sw.m_coarse, cfg)
+
+        self.assertFalse(res_fb2.failed_physical_boundary)
+        self.assertTrue(math.isfinite(res_fb2.evidence))
+        self.assertEqual(res_fb2.counts["trial_invalid_active_select"], 2)
+        self.assertEqual(res_fb2.counts["active_select_reference_rank"], 3)
+        self.assertEqual(res_fb2.reference_node_index, ranked_by_pi0[2])
+        self.assertEqual(res_fb2.counts["trial_invalid_linear"], 0)
+        self.assertEqual(res_fb2.counts["trial_invalid_linear_by_reason"], {})
+        self.assertEqual(res_fb2.counts["trial_invalid"], 2)
+        self.assertEqual(res_fb2.counts["trial_invalid_by_reason"], {SA.SLOPES_NONFINITE: 2})
+        self.assertFalse(res_fb2.nodes[ranked_by_pi0[0]].valid)
+        self.assertFalse(res_fb2.nodes[ranked_by_pi0[1]].valid)
+        self.assertEqual(res_fb2.nodes[ranked_by_pi0[0]].failure_reason, SA.SLOPES_NONFINITE)
+
+        # 3) All 5 valid candidates fail select_active -> failed_physical_boundary (12.2 line 951), rank is None:
+        with mock.patch.object(SA, "select_active", return_value=None):
+            res_all_bad = SS.evaluate_single(dm, base, ds, readings, sw.m_coarse, cfg)
+
+        self.assertTrue(res_all_bad.failed_physical_boundary)
+        self.assertTrue(res_all_bad.counts["failed_physical_boundary"])
+        self.assertEqual(res_all_bad.evidence, -math.inf)
+        self.assertIsNone(res_all_bad.reference_node_index)
+        self.assertIsNone(res_all_bad.active_axes)
+        self.assertEqual(res_all_bad.r_indices, ())
+        self.assertEqual(res_all_bad.counts["trial_invalid_active_select"], 5)
+        self.assertIsNone(res_all_bad.counts["active_select_reference_rank"])
+        self.assertEqual(res_all_bad.counts["trial_invalid_linear"], 0)
+        self.assertEqual(res_all_bad.counts["trial_invalid_linear_by_reason"], {})
+        self.assertEqual(res_all_bad.counts["trial_invalid"], 5)
+        dumped_bad = json.loads(json.dumps(res_all_bad.to_dict(), allow_nan=False))
+        self.assertIsNone(dumped_bad["counts"]["active_select_reference_rank"])
+        self.assertTrue(dumped_bad["failed_physical_boundary"])
+
+    def test_retained_translation_counts_triggered_and_untriggered(self):
+        # Zero-jump flat disease on 7x1 L1 grid: center cell a=3 (u=0) wins L1 log_mass and splits into 3x1 L2 (area/3,
+        # losing ln(3) = 1.0986 nats), while retained translation L1 neighbors a=2,4 (u = ±1.057, losing only 0.559 nats
+        # in prior) keep full L1 area and win reference-node selection + enter R with zero mocks!
+        flat_yaml = (
+            "disease_id: flat_d\n"
+            "name_ja: 平坦病\n"
+            "name_en: Flat D\n"
+            "propensity: {form: log_hazard_per_year, intercept: -2.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.5}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 1.0}\n"
+            "on_onset:\n"
+            "  - {var: d.x, op: add, value: 0.0, scale_with_intensity: none}\n"
+        )
+        dm, obs = build_toy_system(
+            rates=False,
+            with_tx=True,
+            diseases={"flat_d": flat_yaml},
+            cfg_overrides={
+                "coarse_u_points": 7,
+                "coarse_xi_points": 1,
+                "coarse_fallback_u_points": 7,
+                "coarse_fallback_xi_points": 1,
+                "refine_single_cells": 1,
+                "refine_sub_u": 3,
+                "refine_sub_xi": 1,
+                "refine_zoom_sub_u": 2,
+                "refine_zoom_sub_xi": 1,
+                "ax_refine_mass_cover": 0.99,
+                "ax_refine_max_nodes": 8,
+            },
+        )
+        cfg = dm.model.config
+        readings = [(obs["obs_x"], 0.0, 1.0, None)]
+
+        # 1) Triggered: clean pre-t0 window -> MODE_TRANSLATION and M_coarse == M_all
+        base_tr = SB.pre_base(dm.model, cfg, SB.CaseInputs(25.0, {"bg.sex_female": {"present": False}}, [], [0.0]))
+        sw_tr = SW.sweep(dm, base_tr, readings, cfg)
+        self.assertEqual(sw_tr.diseases["flat_d"].mode, SW.MODE_TRANSLATION)
+        res_tr = SS.evaluate_single(dm, base_tr, sw_tr.diseases["flat_d"], readings, sw_tr.m_coarse, cfg)
+        self.assertEqual(res_tr.counts["level1_retained_cells"], 6)
+        self.assertEqual(res_tr.counts["retained_translation_cells"], 6)
+        self.assertEqual(res_tr.counts["retained_translation_as_reference"], 1)
+        self.assertGreaterEqual(res_tr.counts["retained_translation_in_r"], 2)
+        self.assertEqual(res_tr.reference_node.source, SS.SRC_COARSE_RETAINED)
+
+        # 2) Untriggered (fallback mode): bg.hit at -2.0 h forces 12.1 MODE_FALLBACK while keeping M_coarse == M_all
+        rep_fb = {"bg.sex_female": {"present": False}, "bg.hit": {"present": True, "hours_before_presentation": 2.0}}
+        base_fb = SB.pre_base(dm.model, cfg, SB.CaseInputs(25.0, rep_fb, [], [0.0]))
+        sw_fb = SW.sweep(dm, base_fb, readings, cfg)
+        self.assertEqual(sw_fb.diseases["flat_d"].mode, SW.MODE_FALLBACK)
+        res_fb = SS.evaluate_single(dm, base_fb, sw_fb.diseases["flat_d"], readings, sw_fb.m_coarse, cfg)
+        self.assertEqual(res_fb.counts["level1_retained_cells"], 6)
+        self.assertEqual(res_fb.counts["retained_translation_cells"], 0)
+        self.assertEqual(res_fb.counts["retained_translation_as_reference"], 0)
+        self.assertEqual(res_fb.counts["retained_translation_in_r"], 0)
+
+        # 3) Untriggered (M_coarse != M_all on translation sweep): 0 retained cells
+        readings_sub = readings + [(obs["obs_x"], 4.0, 1.0, None)]
+        tx = [{"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 8.0}]
+        base_sub = SB.pre_base(dm.model, cfg, SB.CaseInputs(25.0, {"bg.sex_female": {"present": False}}, tx, [0.0, 4.0]))
+        sw_sub = SW.sweep(dm, base_sub, readings_sub, cfg)
+        res_sub = SS.evaluate_single(dm, base_sub, sw_sub.diseases["flat_d"], readings_sub, sw_sub.m_coarse, cfg)
+        self.assertEqual(res_sub.counts["level1_retained_cells"], 0)
+        self.assertEqual(res_sub.counts["retained_translation_cells"], 0)
+        self.assertEqual(res_sub.counts["retained_translation_as_reference"], 0)
+        self.assertEqual(res_sub.counts["retained_translation_in_r"], 0)
+
+    def test_all_five_tie_break_counters_and_unified_generation_order_972(self):
+        # 1) Untriggered baseline: asymmetric disease + drift -> all 5 tie_break_* counters are 0
+        dm_asym, obs_asym = build_toy_system(
+            rates=True,
+            cfg_overrides={
+                "coarse_u_points": 3,
+                "coarse_xi_points": 2,
+                "refine_single_cells": 2,
+                "refine_sub_u": 2,
+                "refine_sub_xi": 2,
+                "refine_zoom_sub_u": 2,
+                "refine_zoom_sub_xi": 2,
+            },
+        )
+        cfg_asym = dm_asym.model.config
+        rd_asym = [(obs_asym["obs_x"], 1.0, 1.9, None), (obs_asym["obs_y"], 1.0, 1.1, None)]
+        base_asym = SB.pre_base(
+            dm_asym.model, cfg_asym, SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [1.0])
+        )
+        sw_asym = SW.sweep(dm_asym, base_asym, rd_asym, cfg_asym)
+        res_asym = SS.evaluate_single(dm_asym, base_asym, sw_asym.diseases["lin_d"], rd_asym, sw_asym.m_coarse, cfg_asym)
+        for tb_key in (
+            "tie_break_step_a_top",
+            "tie_break_step_a_right_suppressed",
+            "tie_break_step_b_split_cutoff",
+            "tie_break_level3_zoom",
+            "tie_break_active_select",
+        ):
+            self.assertEqual(res_asym.counts[tb_key], 0, tb_key)
+
+        # 2) Step A tie-break counters (12.2 line 967): chronic disease (u_max > u_hi)
+        chronic_yaml = (
+            "disease_id: chronic_tb_d\n"
+            "name_ja: 慢同値\n"
+            "name_en: Chronic Tie\n"
+            "propensity: {form: log_hazard_per_year, intercept: -3.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 2880.0, log_sd: 0.80}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 1.0}\n"
+            "on_onset:\n"
+            "  - {var: d.x, op: add, value: 0.0, scale_with_intensity: none}\n"
+        )
+        dm_ch, obs_ch = build_toy_system(
+            rates=False,
+            diseases={"chronic_tb_d": chronic_yaml},
+            cfg_overrides={
+                "coarse_u_points": 3,
+                "coarse_xi_points": 2,
+                "refine_chronic_tail_cells": 2,
+                "refine_single_cells": 1,
+                "refine_sub_u": 2,
+                "refine_sub_xi": 1,
+                "refine_zoom_sub_u": 2,
+                "refine_zoom_sub_xi": 1,
+            },
+        )
+        cfg_ch = dm_ch.model.config
+        rd_ch = [(obs_ch["obs_x"], 0.0, 0.5, None)]
+        base_ch = SB.pre_base(dm_ch.model, cfg_ch, SB.CaseInputs(25.0, {"bg.sex_female": {"present": False}}, [], [0.0]))
+        sw_ch = SW.sweep(dm_ch, base_ch, rd_ch, cfg_ch)
+        ds_ch = sw_ch.diseases["chronic_tb_d"]
+        self.assertGreater(ds_ch.bounds.u_max, ds_ch.bounds.u_hi)
+
+        # 2a) Interior (a=0, b=1) tied bit-for-bit with right edge (a=2, b=0): suppresses Step A trigger!
+        cells_sup = tuple(
+            dataclasses.replace(pt, ell=(-4.0 if (pt.a, pt.b) in {(0, 1), (2, 0)} else -15.0))
+            for pt in ds_ch.cells
+        )
+        res_sup = SS.evaluate_single(
+            dm_ch, base_ch, dataclasses.replace(ds_ch, cells=cells_sup), rd_ch, sw_ch.m_coarse, cfg_ch
+        )
+        self.assertEqual(res_sup.counts["tie_break_step_a_top"], 1)
+        self.assertEqual(res_sup.counts["tie_break_step_a_right_suppressed"], 1)
+        self.assertFalse(res_sup.counts["tail_triggered"])
+
+        # 2b) Two right-edge cells (a=2, b=0) and (a=2, b=1) tied for top: tie_break_step_a_top=1, suppressed=0, triggers!
+        cells_rt = tuple(
+            dataclasses.replace(pt, ell=(-4.0 if pt.a == 2 else -15.0))
+            for pt in ds_ch.cells
+        )
+        res_rt = SS.evaluate_single(
+            dm_ch, base_ch, dataclasses.replace(ds_ch, cells=cells_rt), rd_ch, sw_ch.m_coarse, cfg_ch
+        )
+        self.assertEqual(res_rt.counts["tie_break_step_a_top"], 1)
+        self.assertEqual(res_rt.counts["tie_break_step_a_right_suppressed"], 0)
+        self.assertTrue(res_rt.counts["tail_triggered"])
+
+        # 3) Step B split cutoff tie-break (12.2 lines 968-969) & Level-3 zoom tie-break (12.2 line 970):
+        sym_yaml = (
+            "disease_id: sym_d\n"
+            "name_ja: 対称病\n"
+            "name_en: Symmetric D\n"
+            "propensity: {form: log_hazard_per_year, intercept: -2.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.5}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 1.0}\n"
+            "on_onset:\n"
+            "  - {var: d.x, op: add, value: 0.0, scale_with_intensity: none}\n"
+        )
+        # 3a) 1x2 L1 grid (xi = -1.75, +1.75) with refine_single_cells = 1 -> exact tie at cutoff between rank 1 and 2!
+        dm_sb, obs_sb = build_toy_system(
+            rates=False,
+            with_tx=True,
+            diseases={"sym_d": sym_yaml},
+            cfg_overrides={
+                "coarse_u_points": 1,
+                "coarse_xi_points": 2,
+                "refine_single_cells": 1,
+                "refine_sub_u": 1,
+                "refine_sub_xi": 2,
+                "refine_zoom_sub_u": 1,
+                "refine_zoom_sub_xi": 2,
+            },
+        )
+        cfg_sb = dm_sb.model.config
+        rd_sb = [(obs_sb["obs_x"], 0.0, 0.8, None)]
+        base_sb = SB.pre_base(dm_sb.model, cfg_sb, SB.CaseInputs(25.0, {"bg.sex_female": {"present": False}}, [], [0.0]))
+        sw_sb = SW.sweep(dm_sb, base_sb, rd_sb, cfg_sb)
+        res_sb = SS.evaluate_single(dm_sb, base_sb, sw_sb.diseases["sym_d"], rd_sb, sw_sb.m_coarse, cfg_sb)
+        self.assertEqual(res_sb.counts["tie_break_step_b_split_cutoff"], 1)
+
+        # 3b) 1x1 L1 grid split into symmetric 1x2 L2 (xi = -1.75, +1.75) -> exact tie in L3 zoom pick!
+        cfg_l3 = dataclasses.replace(cfg_sb, inference={**cfg_sb.inference, "coarse_xi_points": 1})
+        sw_l3 = SW.sweep(dm_sb, base_sb, rd_sb, cfg_l3)
+        res_l3 = SS.evaluate_single(dm_sb, base_sb, sw_l3.diseases["sym_d"], rd_sb, sw_l3.m_coarse, cfg_l3)
+        self.assertEqual(res_l3.counts["tie_break_step_b_split_cutoff"], 0)
+        self.assertEqual(res_l3.counts["tie_break_level3_zoom"], 1)
+
+        # 4) Unified partition generation order (12.2 line 972: surviving L2 -> L3 -> retained / plateau L1) &
+        #    active-select tie-break across all three segments:
+        self.assertEqual(
+            [n.source for n in res_sb.nodes],
+            [SS.SRC_SUB_LEVEL2, SS.SRC_ZOOM_LEVEL3, SS.SRC_ZOOM_LEVEL3, SS.SRC_COARSE_RETAINED],
+        )
+        # Also verify plateau L1 occupies the 3rd segment when M_coarse != M_all:
+        rd_plat = rd_sb + [(obs_sb["obs_x"], 3.0, 0.8, None)]
+        tx_plat = [{"treatment_id": "drug_a", "start_h": 0.0, "stop_h": 6.0}]
+        base_plat = SB.pre_base(
+            dm_sb.model, cfg_sb, SB.CaseInputs(25.0, {"bg.sex_female": {"present": False}}, tx_plat, [0.0, 3.0])
+        )
+        sw_plat = SW.sweep(dm_sb, base_plat, rd_plat, cfg_sb)
+        res_plat = SS.evaluate_single(dm_sb, base_plat, sw_plat.diseases["sym_d"], rd_plat, sw_plat.m_coarse, cfg_sb)
+        self.assertEqual(
+            [n.source for n in res_plat.nodes],
+            [SS.SRC_SUB_LEVEL2, SS.SRC_ZOOM_LEVEL3, SS.SRC_ZOOM_LEVEL3, SS.SRC_PLATEAU_EXTRA],
+        )
+
+        # Construct an exact 3-way tie in ln(area_n) + ln_pi0(n) == -20.0 across surviving L2 (idx 0),
+        # L3 (idx 2), and retained L1 (idx 3), while L3 (idx 1) has -25.0 (for L in [0, 11), -20.0 and -20.0 - L
+        # sit in the same IEEE-754 binade (-32, -16) with even-significand -20.0, so fl(L + fl(-20.0 - L)) == -20.0):
+        real_ez = SA.eval_zero
+        real_ret = SS._eval_retained_level1_cached
+        target_mass = -20.0
+        ez_counter = {"k": 0}
+
+        def tied_ez(b_arg, dm_arg, cfg_arg, inst_arg, f_arg):
+            z = real_ez(b_arg, dm_arg, cfg_arg, inst_arg, f_arg)
+            ez_counter["k"] += 1
+            k = ez_counter["k"]
+            # Calls 1, 2 are L2 (area = l2_area): make call 1 win zoom (-18.0) and call 2 survive with target_mass (-20.0)
+            # Calls 3, 4 are L3 (area = l3_area): make call 3 lower (-25.0) and call 4 (partition idx 2) hit target_mass (-20.0)
+            l1_area = float(sw_sb.diseases["sym_d"].area)
+            if k == 1:
+                area_k, m_k = l1_area / 2.0, -18.0
+            elif k == 2:
+                area_k, m_k = l1_area / 2.0, target_mass
+            elif k == 3:
+                area_k, m_k = l1_area / 4.0, -25.0
+            else:
+                area_k, m_k = l1_area / 4.0, target_mass
+            lp0 = m_k - math.log(area_k)
+            return dataclasses.replace(z, ln_pi0=lp0, f0=lp0 - z.ln_std_prior)
+
+        def tied_ret(dm_arg, b_arg, ds_arg, cell_arg, tc_arg, f_arg, hz_arg, names_arg, cfg_arg):
+            z = real_ret(dm_arg, b_arg, ds_arg, cell_arg, tc_arg, f_arg, hz_arg, names_arg, cfg_arg)
+            lp0 = target_mass - math.log(float(cell_arg.area))
+            return dataclasses.replace(z, ln_pi0=lp0, f0=lp0 - z.ln_std_prior)
+
+        # 4a) 0 failures -> surviving L2 (idx 0) beats L3 (idx 2) and retained L1 (idx 3):
+        ez_counter["k"] = 0
+        with mock.patch.object(SA, "eval_zero", side_effect=tied_ez), mock.patch.object(
+            SS, "_eval_retained_level1_cached", side_effect=tied_ret
+        ):
+            res_tie0 = SS.evaluate_single(dm_sb, base_sb, sw_sb.diseases["sym_d"], rd_sb, sw_sb.m_coarse, cfg_sb)
+        self.assertEqual(
+            math.log(res_tie0.nodes[0].area) + res_tie0.nodes[0].ln_pi0,
+            math.log(res_tie0.nodes[2].area) + res_tie0.nodes[2].ln_pi0,
+        )
+        self.assertEqual(
+            math.log(res_tie0.nodes[2].area) + res_tie0.nodes[2].ln_pi0,
+            math.log(res_tie0.nodes[3].area) + res_tie0.nodes[3].ln_pi0,
+        )
+        self.assertEqual(res_tie0.reference_node_index, 0)
+        self.assertEqual(res_tie0.counts["tie_break_active_select"], 1)
+
+        # 4b) Surviving L2 fails select_active -> L3 (idx 2) beats retained L1 (idx 3):
+        real_sel = SA.select_active
+        sel_k = {"k": 0}
+
+        def fail_first_sel(b_arg, traj_arg, f_arg, cfg_arg):
+            sel_k["k"] += 1
+            return None if sel_k["k"] == 1 else real_sel(b_arg, traj_arg, f_arg, cfg_arg)
+
+        ez_counter["k"] = 0
+        with mock.patch.object(SA, "eval_zero", side_effect=tied_ez), mock.patch.object(
+            SS, "_eval_retained_level1_cached", side_effect=tied_ret
+        ), mock.patch.object(SA, "select_active", side_effect=fail_first_sel):
+            res_tie1 = SS.evaluate_single(dm_sb, base_sb, sw_sb.diseases["sym_d"], rd_sb, sw_sb.m_coarse, cfg_sb)
+        self.assertEqual(res_tie1.reference_node_index, 2)
+        self.assertEqual(res_tie1.counts["active_select_reference_rank"], 2)
+        self.assertEqual(res_tie1.counts["tie_break_active_select"], 2)
+
+        # 4c) Surviving L2 and L3 both fail select_active -> retained L1 (idx 3) wins at rank 3:
+        sel_k2 = {"k": 0}
+
+        def fail_two_sel(b_arg, traj_arg, f_arg, cfg_arg):
+            sel_k2["k"] += 1
+            return None if sel_k2["k"] <= 2 else real_sel(b_arg, traj_arg, f_arg, cfg_arg)
+
+        ez_counter["k"] = 0
+        with mock.patch.object(SA, "eval_zero", side_effect=tied_ez), mock.patch.object(
+            SS, "_eval_retained_level1_cached", side_effect=tied_ret
+        ), mock.patch.object(SA, "select_active", side_effect=fail_two_sel):
+            res_tie2 = SS.evaluate_single(dm_sb, base_sb, sw_sb.diseases["sym_d"], rd_sb, sw_sb.m_coarse, cfg_sb)
+        self.assertEqual(res_tie2.reference_node_index, 3)
+        self.assertEqual(res_tie2.counts["active_select_reference_rank"], 3)
+
+    def test_fewer_valid_l1_take_all_and_all_l2_invalid_skip_l3_and_gn_stop_counts(self):
+        # 1) level1_valid_fewer_than_refine_all_taken (12.2 line 969): triggered (2 < 5) vs untriggered (2 >= 2 & 0 valid)
+        crash_yaml = (
+            "disease_id: crash_fewer_d\n"
+            "name_ja: 越界\n"
+            "name_en: Crash\n"
+            "propensity: {form: log_hazard_per_year, intercept: -2.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 4.0, log_sd: 0.4}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+            "on_onset:\n"
+            "  - {var: d.pos, op: subtract, value: 50.0, scale_with_intensity: none}\n"
+        )
+        sharp_yaml = (
+            "disease_id: sharp_single_d\n"
+            "name_ja: 急壁病\n"
+            "name_en: Sharp Single\n"
+            "propensity:\n"
+            "  form: log_hazard_per_year\n"
+            "  intercept: -1.0\n"
+            "  terms:\n"
+            "    - {var: d.x, kernel: exp, scale: 8.0, weight: -10.0}\n"
+            "    - {var: d.x, kernel: linear, weight: 81.0}\n"
+            "onset_lag_h: {distribution: lognormal, median_h: 5.0, log_sd: 0.3}\n"
+            "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
+        )
+        dm, obs = build_toy_system(
+            rates=False,
+            diseases={
+                "lin_d": (
+                    "disease_id: lin_d\n"
+                    "name_ja: 線形病\n"
+                    "name_en: Linear Disease\n"
+                    "propensity: {form: log_hazard_per_year, intercept: -2.0}\n"
+                    "onset_lag_h: {distribution: lognormal, median_h: 10.0, log_sd: 0.5}\n"
+                    "intensity: {distribution: normal, mean: 0.2, sd: 0.6}\n"
+                    "on_onset:\n"
+                    "  - {var: d.x, op: add, value: 1.5, scale_with_intensity: add, intensity_scale: 0.5}\n"
+                ),
+                "crash_fewer_d": crash_yaml,
+                "sharp_single_d": sharp_yaml,
+            },
+            cfg_overrides={
+                "coarse_u_points": 2,
+                "coarse_xi_points": 1,
+                "refine_single_cells": 5,
+                "refine_sub_u": 2,
+                "refine_sub_xi": 2,
+                "refine_zoom_sub_u": 2,
+                "refine_zoom_sub_xi": 1,
+                "ax_refine_mass_cover": 0.99,
+                "ax_refine_max_nodes": 2,
+            },
+        )
+        cfg_fewer = dm.model.config
+        rd = [(obs["obs_x"], 1.0, 1.6, None)]
+        base = SB.pre_base(dm.model, cfg_fewer, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
+        sw = SW.sweep(dm, base, rd, cfg_fewer)
+
+        res_fewer = SS.evaluate_single(dm, base, sw.diseases["lin_d"], rd, sw.m_coarse, cfg_fewer)
+        self.assertEqual(res_fewer.counts["level1_split_cells"], 2)
+        self.assertEqual(res_fewer.counts["level1_valid_fewer_than_refine_all_taken"], 1)
+        self.assertEqual(res_fewer.counts["level2_all_invalid_skip_level3"], 0)
+
+        cfg_eq2 = dataclasses.replace(cfg_fewer, inference={**cfg_fewer.inference, "refine_single_cells": 1})
+        res_not_fewer = SS.evaluate_single(dm, base, sw.diseases["lin_d"], rd, sw.m_coarse, cfg_eq2)
+        self.assertEqual(res_not_fewer.counts["level1_valid_fewer_than_refine_all_taken"], 0)
+
+        res_zero_valid = SS.evaluate_single(dm, base, sw.diseases["crash_fewer_d"], rd, sw.m_coarse, cfg_fewer)
+        self.assertEqual(res_zero_valid.counts["level1_valid_fewer_than_refine_all_taken"], 0)
+
+        # 2) level2_all_invalid_skip_level3 (12.2 line 970): all 4 L2 subcells fail at z = 0 -> skip L3, keep zero-weight
+        #    L2 placeholders preserving disjoint partition area while retained L1 cell survives!
+        bad_zero = SA.ZeroResult(
+            False,
+            SA.TRIAL_INVALID,
+            -10.0,
+            -math.inf,
+            -1.0,
+            -math.inf,
+            None,
+            {
+                "value_walks": 1,
+                "ode_steps_accepted": 1,
+                "ode_steps_rejected": 0,
+                "walks": [],
+                "trial_failures": {SA.PROPENSITY_OUT_OF_DOMAIN: 1},
+                "failure_reason": SA.PROPENSITY_OUT_OF_DOMAIN,
+                "failure_detail": ["l2 fail"],
+            },
+        )
+        with mock.patch.object(SA, "eval_zero", return_value=bad_zero):
+            res_l2_bad = SS.evaluate_single(dm, base, sw.diseases["lin_d"], rd, sw.m_coarse, cfg_eq2)
+        self.assertEqual(res_l2_bad.counts["level2_evaluated_nodes"], 4)
+        self.assertEqual(res_l2_bad.counts["level2_zoomed_cells"], 0)
+        self.assertEqual(res_l2_bad.counts["level3_evaluated_nodes"], 0)
+        self.assertEqual(res_l2_bad.counts["level2_all_invalid_skip_level3"], 1)
+        self.assertEqual(res_l2_bad.counts["partition_total_nodes"], 5)  # 4 invalid L2 + 1 valid retained L1
+        self.assertFalse(res_l2_bad.failed_physical_boundary)
+        self.assertTrue(math.isfinite(res_l2_bad.evidence))
+        area_eps = len(res_l2_bad.nodes) * float(np.finfo(float).eps) * res_l2_bad.covered_level1_area
+        self.assertLessEqual(abs(res_l2_bad.partition_area - res_l2_bad.covered_level1_area), area_eps)
+
+        # 3) Single-disease GN stop counts (gn_stop_q_rem_tol, gn_stop_max_steps, gn_stop_not_improved) & q_rem_star:
+        rd_exp = [(obs["obs_exp_x"], 1.0, 8.0, None)]
+        sw_exp = SW.sweep(dm, base, rd_exp, cfg_eq2)
+        # 3a) Default ax_gn_steps = 12, ax_gn_tol_nats = 0.05 -> stops by q_rem_tol:
+        res_q = SS.evaluate_single(dm, base, sw_exp.diseases["lin_d"], rd_exp, sw_exp.m_coarse, cfg_eq2)
+        self.assertGreater(res_q.counts["r_ok_size"], 0)
+        self.assertEqual(res_q.counts["gn_stop_q_rem_tol"], res_q.counts["r_ok_size"])
+        self.assertEqual(res_q.counts["gn_stop_max_steps"], 0)
+        self.assertEqual(res_q.counts["gn_stop_not_improved"], 0)
+        for d_item in res_q.r_diagnostics:
+            self.assertEqual(d_item.stop_reason, SA.STOP_Q_REM_TOL)
+            self.assertLessEqual(d_item.q_rem_star, 0.05)
+
+        # 3b) ax_gn_steps = 1, ax_gn_tol_nats = 1e-9 -> stops by max_steps:
+        cfg_ms = dataclasses.replace(
+            cfg_eq2, inference={**cfg_eq2.inference, "ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9}
+        )
+        res_ms = SS.evaluate_single(dm, base, sw_exp.diseases["lin_d"], rd_exp, sw_exp.m_coarse, cfg_ms)
+        self.assertGreater(res_ms.counts["r_ok_size"], 0)
+        self.assertEqual(res_ms.counts["gn_stop_max_steps"], res_ms.counts["r_ok_size"])
+        self.assertEqual(res_ms.counts["gn_stop_q_rem_tol"], 0)
+        for d_item in res_ms.r_diagnostics:
+            self.assertEqual(d_item.stop_reason, SA.STOP_MAX_STEPS)
+            self.assertTrue(math.isfinite(d_item.q_rem_star))
+
+        # 3c) sharp_single_d with obs_x = 0.0 -> stops by not_improved:
+        rd_zero = [(obs["obs_x"], 1.0, 0.0, None)]
+        sw_sh = SW.sweep(dm, base, rd_zero, cfg_eq2)
+        res_ni = SS.evaluate_single(dm, base, sw_sh.diseases["sharp_single_d"], rd_zero, sw_sh.m_coarse, cfg_eq2)
+        self.assertGreater(res_ni.counts["r_ok_size"], 0)
+        self.assertEqual(res_ni.counts["gn_stop_not_improved"], res_ni.counts["r_ok_size"])
+        for d_item in res_ni.r_diagnostics:
+            self.assertEqual(d_item.stop_reason, SA.STOP_NOT_IMPROVED)
+            self.assertTrue(math.isfinite(d_item.q_rem_star))
+        dumped_ni = json.loads(json.dumps(res_ni.to_dict(), allow_nan=False))
+        self.assertEqual(dumped_ni["counts"]["gn_stop_not_improved"], res_ni.counts["r_ok_size"])
+        self.assertIsNotNone(dumped_ni["r_diagnostics"][0]["q_rem_star"])
 
 
 if __name__ == "__main__":
