@@ -150,10 +150,15 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         return finish()
     res["section1"] = report_case.text(ci, names)
     res["counts"] = ci.counts()
-    if ci.age_years is None:     # 写法约定 t6d 6.4 第 1 条: 缺就诊年龄或 <= 0 停下报错
+    if ci.age_years is None:     # 写法约定 6.4 第 1 条（555 行，t6d）：缺就诊年龄或 <= 0 停下报错
         bad = [w for r in ci.refused if r.section == "top" and r.name == "age_years" for w in r.why]
         steps.stop(row, "年龄读不到：" + ("；".join(bad) if bad else "病例里没有就诊时的年龄") +
                    "，背景的团走不到就诊（entry1 交回第 25 行；约定 t6d 6.4 第 1 条）")
+        return finish()
+    cs = case_io.case_stop(ci)
+    if cs is not None:
+        steps.stop(row, cs.words)
+        res["case_stop"] = {**cs.to_dict(), "exit_code": case_io.EXIT_CASE_REFUSED}
         return finish()
     readings = ci.readings(os_.entries)
     entries = ci.treatment_entries()
@@ -470,6 +475,8 @@ def main(argv: list[str] | None = None) -> int:
     write(res, a.out)
     if "crash" in res:
         return 1
+    if "case_stop" in res:
+        return res["case_stop"]["exit_code"]
     return res["s12"]["exit_code"] if "s12" in res else 0
 
 

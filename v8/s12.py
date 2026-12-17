@@ -112,7 +112,16 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     if err is not None:
         return stop(out, f"病例读不起来：{err}", EXIT_SCENARIO_B, {"case_unreadable": 1})
     if ci.age_years is None:
+        # 写法约定 6.4 第 1 条（555 行）：缺就诊年龄或 <= 0 停下报错
         return stop(out, "年龄读不到（约定 6.4 第 1 条）", EXIT_SCENARIO_B, {"no_age": 1})
+    cs = case_io.case_stop(ci)
+    if cs is not None:
+        out["case_stop"] = cs.to_dict()
+        stop_counts: dict[str, int] = {f"case_stop_{sn}": cs.stop_counts[sn] for sn in cs.stop_names}
+        stop_counts["case_refused_findings"] = sum(1 for r in ci.refused if r.section == "findings")
+        stop_counts["case_refused_background"] = sum(1 for r in ci.refused if r.section == "background")
+        stop_counts["case_refused_treatments"] = sum(1 for r in ci.refused if r.section == "treatments")
+        return stop(out, cs.words, case_io.EXIT_CASE_REFUSED, stop_counts)
     readings = ci.readings(observations)
     case = s12_base.CaseInputs(ci.age_years, ci.reported(), ci.treatment_entries(), [t for _, t, _, _ in readings])
 

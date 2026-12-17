@@ -49,7 +49,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from . import background, likelihood, treatment
 from .case_names import SEGMENTS, TIME_UNITS, WHEN_UNIT, Names
@@ -69,6 +69,27 @@ CENSORED = ("<", ">")
 XI_NAMES = ("severity", "intensity")   # t6c 6.2: 「severity（或 intensity）」
 DISEASE = "disease"                    # t6c 7.1: disease.intensity is not read from a case
 DISEASE_WHY = "病的量不从病例读：disease.intensity 始终作为未观测潜变量沿先验推断（约定 t6c 7.1）"
+
+# 病例各块读不进时的按名停常量与退出码（全仓只在这一处定义，别处一律引用）。
+CASE_TOP_REFUSED = "CASE_TOP_REFUSED"
+CASE_FINDING_REFUSED = "CASE_FINDING_REFUSED"
+CASE_BACKGROUND_REFUSED = "CASE_BACKGROUND_REFUSED"
+CASE_RX_REFUSED = "CASE_RX_REFUSED"
+CASE_UNMATCHED_REFUSED = "CASE_UNMATCHED_REFUSED"
+EXIT_CASE_REFUSED = 6
+
+STOP_ORDER: tuple[tuple[str, str], ...] = (
+    ("top", CASE_TOP_REFUSED),
+    ("findings", CASE_FINDING_REFUSED),
+    ("background", CASE_BACKGROUND_REFUSED),
+    ("treatments", CASE_RX_REFUSED),
+    ("unmatched", CASE_UNMATCHED_REFUSED),
+)
+STOP_BY_SECTION: dict[str, str] = dict(STOP_ORDER)
+GENERAL_FIX_ADVICE = (
+    "照上面的原因改这一条（字段名、单位、时刻或值的写法）；"
+    "原文对不上检查表 / 背景表 / 治疗表的，挪进 unmatched（{what, text, reason}，不进计算）"
+)
 
 
 @dataclass(frozen=True)
@@ -109,6 +130,7 @@ class Refused:
     name: str                  # the id / name written ("?" when none)
     why: tuple[str, ...]
     entry: Any                 # as written
+    fields: tuple[str, ...] = ()
 
 
 @dataclass
@@ -154,7 +176,12 @@ def text(v: Any) -> bool:
 
 
 def unknown_keys(e: Mapping, allowed: tuple[str, ...]) -> list[str]:
+    # 临时读法（卡 15）：病例条目里多出认不出的字段，和约定写了的一样按名停。
     return [f"认不出的字段 {k!r}（能写：{', '.join(allowed)}）" for k in sorted(e, key=str) if k not in allowed]
+
+
+def _dedup_fields(items: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(str(x) for x in items if x))
 
 
 def read_time(t: Any, what: str) -> tuple[float | None, str | None, list[str]]:
@@ -193,35 +220,67 @@ def read_span(s: Any, field_name: str) -> tuple[float | None, str | None, list[s
 # ---------------------------------------------------------------- sections ---
 
 def one_finding(k: int, e: Any, names: Names, out: CaseInput) -> None:
+    # 临时读法（卡 15）：所见条目不是映射、检查表里没有的名字、缺 source 或时刻与值形状读不进，和约定写了的一样按名停。
     if not isinstance(e, Mapping):
         out.refused.append(Refused("findings", k, "?", ("每条所见要写成映射",), e))
         return
     oid = e.get("observation_id")
+    bad_fields = [str(fk) for fk in sorted(e, key=str) if fk not in FINDING]
     why = unknown_keys(e, FINDING)
     o = names.observations.entries.get(oid) if isinstance(oid, str) else None
     if o is None and isinstance(oid, str) and oid.startswith(DISEASE):
         why.append(DISEASE_WHY)
+        bad_fields.append("observation_id")
     elif o is None:
         why.append(f"检查表里没有 observation_id {oid!r}")
+        bad_fields.append("observation_id")
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
+        bad_fields.append("source")
     t_h, words, bad = read_time(e.get("time"), "time")
-    why += bad
+    if bad:
+        why += bad
+        bad_fields.append("time")
     if "value" not in e:
         why.append("没写 value")
+        bad_fields.append("value")
     value, unit = e.get("value"), e.get("unit")
     if o is not None and "value" in e:
-        why += value_shape(o, value, unit)
+        shape_why = value_shape(o, value, unit)
+        why += shape_why
+        bad_fields += _value_bad_fields(o, value, unit)
     if o is not None and not why:
         try:
             likelihood.reading(o, value, unit)
         except ValueError as err:
             why.append(str(err))
+            bad_fields.append("value")
     if why:
-        out.refused.append(Refused("findings", k, str(oid) if oid is not None else "?", tuple(why), e))
+        out.refused.append(
+            Refused("findings", k, str(oid) if oid is not None else "?", tuple(why), e, _dedup_fields(bad_fields))
+        )
         return
     unit_text = e.get("unit_text") if isinstance(e.get("unit_text"), str) else None
     out.findings.append(Finding(k, oid, t_h, value, unit, unit_text, words, e["source"]))
+
+
+def _value_bad_fields(o: Observation, value: Any, unit: Any) -> list[str]:
+    fields: list[str] = []
+    if o.kind == "continuous":
+        censored = isinstance(value, str) and value.strip()[:1] in CENSORED
+        if not (finite(value) or censored):
+            fields.append("value")
+        known = (o.unit,) + tuple(u for u, _, _ in o.alt_units)
+        if unit is not None and unit not in known:
+            fields.append("unit")
+    else:
+        if o.kind == "binary" and not isinstance(value, bool):
+            fields.append("value")
+        if o.kind == "ordinal" and value not in o.levels:
+            fields.append("value")
+        if unit is not None:
+            fields.append("unit")
+    return fields
 
 
 def value_shape(o: Observation, value: Any, unit: Any) -> list[str]:
@@ -231,6 +290,7 @@ def value_shape(o: Observation, value: Any, unit: Any) -> list[str]:
         if not (finite(value) or censored):
             why.append(f"{o.id} 是连续检查：value 要一个数，或 \"<x\" / \">x\"，写的是 {value!r}")
         known = (o.unit,) + tuple(u for u, _, _ in o.alt_units)
+        # 写法约定 第 9 节第 1 条（807 行）：写了 unit 但既不是主单位也不在 alt_units，停下报错
         if unit is not None and unit not in known:
             why.append(f"单位 {unit!r} 认不得（{o.id} 认 {' / '.join(known)}；程序不换别的单位）")
     else:
@@ -243,7 +303,23 @@ def value_shape(o: Observation, value: Any, unit: Any) -> list[str]:
     return why
 
 
+def _bg_problem_fields(name: str, reported: Mapping[str, Any], where: str) -> list[str]:
+    prefix = f"{name}."
+    if where.startswith(prefix):
+        return [where[len(prefix):].split("[", 1)[0]]
+    if where == name:
+        if reported.get("present") is False and len(reported) > 1:
+            return ["present"] + [str(fk) for fk in reported if fk != "present"]
+        own_in = [fk for fk in background.TIME_COURSE_OWN if fk in reported]
+        if own_in and SEGMENTS in reported:
+            return list(own_in) + [SEGMENTS]
+        if reported.get("currently_active") is True and "quit_duration_years" in reported:
+            return ["currently_active", "quit_duration_years"]
+    return []
+
+
 def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str, int]) -> None:
+    # 临时读法（卡 15）：背景条目不是映射、背景表里没有的名字、缺 source、重复上报或字段形状读不进，和约定写了的一样按名停。
     if not isinstance(e, Mapping):
         out.refused.append(Refused("background", k, "?", ("每条背景要写成映射",), e))
         return
@@ -255,24 +331,33 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
     own = background.TIME_COURSE_OWN if inp is not None and inp.kind == "time_course" else ()   # t6d 6.4 第 2 条
     allowed = BACKGROUND + ((when,) if when else ()) + ((SEGMENTS,) if inp is not None and inp.kind == "time_course" else ()) \
         + carried + own + ((xi,) if xi else ())
+    extra_keys = [str(fk) for fk in sorted(e, key=str) if fk not in allowed] if inp is not None else []
+    bad_fields = list(extra_keys)
     why = unknown_keys(e, allowed) if inp is not None else []
     if xi:
         why = [f"{inp.kind} 的 ξ 写在 {xi}（约定 t6c 6.2 写「severity（或 intensity）」，这一类先验里叫 {xi}），写的是 {k}"
                if k in XI_NAMES else w for k, w in zip(sorted((k for k in e if k not in allowed), key=str), why)]
     if inp is None and isinstance(name, str) and name.startswith(DISEASE):
         why.append(DISEASE_WHY)
+        bad_fields.append("name")
     elif inp is None:
         why.append(f"背景表里没有 name {name!r}")
+        bad_fields.append("name")
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
+        bad_fields.append("source")
     if not isinstance(e.get("present"), bool):
         why.append(f"present 要 true / false，写的是 {e.get('present')!r}")
+        bad_fields.append("present")
     if inp is not None and seen.get(name, 0) > 1:
         why.append(f"{name} 写了 {seen[name]} 遍：同一个背景只能报一次")
+        bad_fields.append("name")
     reported, span_text = {"present": e.get("present")}, None
     if when and when in e:
         value, span_text, bad = read_span(e[when], when)
-        why += bad
+        if bad:
+            why += bad
+            bad_fields.append(when)
         reported[when] = value
     if SEGMENTS in e and inp is not None and inp.kind == "time_course":
         reported[SEGMENTS] = e[SEGMENTS]
@@ -280,44 +365,65 @@ def one_background(k: int, e: Any, names: Names, out: CaseInput, seen: dict[str,
         if key in e:
             reported[key] = e[key]
     if inp is not None and not why:
-        why += [p.message if p.where == name else f"{p.where}: {p.message}"
-                for p in background.check_reported(names.model.background, {name: reported}, out.age_years)]
+        for p in background.check_reported(names.model.background, {name: reported}, out.age_years):
+            why.append(p.message if p.where == name else f"{p.where}: {p.message}")
+            bad_fields += _bg_problem_fields(name, reported, p.where)
     if why:
-        out.refused.append(Refused("background", k, str(name) if name is not None else "?", tuple(why), e))
+        out.refused.append(
+            Refused("background", k, str(name) if name is not None else "?", tuple(why), e, _dedup_fields(bad_fields))
+        )
         return
     out.background.append(BgItem(k, name, reported, span_text, e["source"]))
 
 
 def one_treatment(k: int, e: Any, names: Names, out: CaseInput, notes: list[str]) -> None:
+    # 临时读法（卡 15）：治疗条目不是映射、写了改名前的旧字段名、缺 source、治疗表里没有的名字或起止时刻读不进，和约定写了的一样按名停。
     if not isinstance(e, Mapping):
         out.refused.append(Refused("treatments", k, "?", ("每条治疗要写成映射",), e))
         return
     tid = e.get("treatment_id")
-    why = [f"字段 {k!r} 约定 t6c 8 第 2 条不再写，现在叫 {treatment.RENAMED[k]}" if k in treatment.RENAMED else w
-           for k, w in zip(sorted((k for k in e if k not in TREATMENT), key=str), unknown_keys(e, TREATMENT))]
+    extra_keys = [str(fk) for fk in sorted(e, key=str) if fk not in TREATMENT]
+    bad_fields = list(extra_keys)
+    why = [f"字段 {fk!r} 约定 t6c 8 第 2 条不再写，现在叫 {treatment.RENAMED[fk]}" if fk in treatment.RENAMED else w
+           for fk, w in zip(sorted((fk for fk in e if fk not in TREATMENT), key=str), unknown_keys(e, TREATMENT))]
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
+        bad_fields.append("source")
     start, start_text = None, None
     if "start" not in e:
         why.append("没写 start（原文没写起始时刻的常用薬写 null：约定 t6c 8 第 2 条）")
+        bad_fields.append("start")
     elif e["start"] is not None:
         start, start_text, bad = read_time(e["start"], "start")
-        why += bad
+        if bad:
+            why += bad
+            bad_fields.append("start")
     stop, stop_text = None, None
     if e.get("stop") is not None:
         stop, stop_text, bad = read_time(e["stop"], "stop")
-        why += bad
+        if bad:
+            why += bad
+            bad_fields.append("stop")
     if "stop" not in e:
         why.append("没写 stop（停了写时刻，原文没说停写 null：约定 8 第 2 条 null = 持续中）")
+        bad_fields.append("stop")
     entry = {"treatment_id": tid, "start_h": start, "stop_h": stop}
     for key in TX_PASSED:
         if e.get(key) is not None:
             entry[key] = e[key]
     if not why:
-        why += [p.message for p in treatment.one(names.model.treatments, entry, f"treatments[{k}]", notes,
-                                                 out.age_years, reference_age(names))[1]]
+        # 写法约定 第 8 节第 2 条（727 行起）：dose_unit 不一致、stop_unreported: true 配数值 stop_h、relative_dose 用错地方等在 treatment.one 判停
+        where_prefix = f"treatments[{k}]."
+        for p in treatment.one(names.model.treatments, entry, f"treatments[{k}]", notes,
+                               out.age_years, reference_age(names))[1]:
+            why.append(p.message)
+            if p.where.startswith(where_prefix):
+                sub = p.where[len(where_prefix):]
+                bad_fields.append({"start_h": "start", "stop_h": "stop"}.get(sub, sub))
     if why:
-        out.refused.append(Refused("treatments", k, str(tid) if tid is not None else "?", tuple(why), e))
+        out.refused.append(
+            Refused("treatments", k, str(tid) if tid is not None else "?", tuple(why), e, _dedup_fields(bad_fields))
+        )
         return
     out.treatments.append(TxItem(k, entry, start_text, stop_text, entry.get("raw_dose_note"), e["source"]))
 
@@ -341,22 +447,41 @@ def overlaps(names: Names, out: CaseInput) -> None:
 def read(raw: Any, names: Names) -> CaseInput:
     """The structured result -> CaseInput; every entry either taken or refused with its reasons."""
     out = CaseInput()
+    # 临时读法（卡 15）：顶层不是 JSON 对象、多出认不出的顶层字段、各块不是列表或年龄不是有限数，和约定写了的一样按名停。
     if not isinstance(raw, Mapping):
         out.refused.append(Refused("top", None, "?", ("整个结果要是一个 JSON 对象",), raw))
         return out
     for key in sorted((k for k in raw if k not in TOP), key=str):
-        out.refused.append(Refused("top", None, str(key), (DISEASE_WHY if str(key).startswith(DISEASE) else
-                                                           f"认不出的字段（能写：{', '.join(TOP)}）",), raw[key]))
+        out.refused.append(
+            Refused(
+                "top",
+                None,
+                str(key),
+                (DISEASE_WHY if str(key).startswith(DISEASE) else f"认不出的字段（能写：{', '.join(TOP)}）",),
+                raw[key],
+                (str(key),),
+            )
+        )
     for key in SECTIONS:
         if not isinstance(raw.get(key, []), list):
-            out.refused.append(Refused("top", None, key, ("要是一个列表",), raw[key]))
+            out.refused.append(Refused("top", None, key, ("要是一个列表",), raw[key], (key,)))
     out.t0_text = raw.get("t0_text") if isinstance(raw.get("t0_text"), str) else None
     age = raw.get("age_years")
     if age is not None and not finite(age):
-        out.refused.append(Refused("top", None, "age_years", (f"要一个有限的数或 null，写的是 {age!r}",), age))
-    elif age is not None and not age > 0:     # 写法约定 t6d 6.4 第 1 条 (q6 第 10 条)
-        out.refused.append(Refused("top", None, "age_years", (f"要 > 0，写的是 {age!r}（约定 t6d 6.4 第 1 条：就诊年龄"
-                                                              "缺或 <= 0 停下报错）",), age))
+        out.refused.append(
+            Refused("top", None, "age_years", (f"要一个有限的数或 null，写的是 {age!r}",), age, ("age_years",))
+        )
+    elif age is not None and not age > 0:     # 写法约定 6.4 第 1 条（555 行，t6d / q6 第 10 条）：就诊年龄缺或 <= 0 停下报错
+        out.refused.append(
+            Refused(
+                "top",
+                None,
+                "age_years",
+                (f"要 > 0，写的是 {age!r}（约定 t6d 6.4 第 1 条：就诊年龄缺或 <= 0 停下报错）",),
+                age,
+                ("age_years",),
+            )
+        )
     elif age is not None:
         out.age_years = float(age)
         out.age_source = raw.get("age_source") if isinstance(raw.get("age_source"), str) else None
@@ -372,15 +497,124 @@ def read(raw: Any, names: Names) -> CaseInput:
     for k, e in enumerate(section("treatments")):
         one_treatment(k, e, names, out, out.notes)
     overlaps(names, out)
+    # 临时读法（卡 15）：unmatched 条目形状不对或多出认不出的字段不再只进 notes 丢掉字段，和约定写了的一样进 refused 按名停。
     for k, e in enumerate(section("unmatched")):
-        if isinstance(e, Mapping) and text(e.get("text")):
-            out.unmatched.append({key: e.get(key) for key in UNMATCHED})
-            extra = unknown_keys(e, UNMATCHED)
-            if extra:
-                out.notes.append(f"unmatched[{k}]: " + "；".join(extra))
+        if not isinstance(e, Mapping):
+            out.refused.append(
+                Refused("unmatched", k, "?", ("对不上名字的一条要写成 {what, text, reason}，text 是原文",), e)
+            )
+            continue
+        extra_keys = [str(fk) for fk in sorted(e, key=str) if fk not in UNMATCHED]
+        why = unknown_keys(e, UNMATCHED)
+        bad_fields = list(extra_keys)
+        if not text(e.get("text")):
+            why.append("对不上名字的一条要写成 {what, text, reason}，text 是原文")
+            bad_fields.append("text")
+        if why:
+            uname = e["what"].strip() if isinstance(e.get("what"), str) and e["what"].strip() else "?"
+            out.refused.append(Refused("unmatched", k, uname, tuple(why), e, _dedup_fields(bad_fields)))
         else:
-            out.refused.append(Refused("unmatched", k, "?", ("对不上名字的一条要写成 {what, text, reason}，text 是原文",), e))
+            out.unmatched.append({key: e.get(key) for key in UNMATCHED})
     return out
+
+
+# --------------------------------------------------------------- case stop ---
+
+@dataclass(frozen=True)
+class CaseStop:
+    stop_names: tuple[str, ...]
+    section_counts: dict[str, int]
+    stop_counts: dict[str, int]
+    items: tuple[dict[str, Any], ...]
+    words: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "stop_names": list(self.stop_names),
+            "section_counts": dict(self.section_counts),
+            "items": [
+                {
+                    "section": it["section"],
+                    "stop_name": it["stop_name"],
+                    "index": it["index"],
+                    "name": it["name"],
+                    "fields": list(it["fields"]),
+                    "why": list(it["why"]),
+                }
+                for it in self.items
+            ],
+        }
+
+
+def _refused_fields(r: Refused) -> tuple[str, ...]:
+    if r.fields:
+        return r.fields
+    if r.section == "treatments" and isinstance(r.entry, Mapping):
+        return tuple(str(k) for k in sorted(r.entry, key=str) if k in treatment.RENAMED)
+    return ()
+
+
+def _how_to_fix(r: Refused, fields: tuple[str, ...]) -> str:
+    renamed = [f for f in fields if r.section == "treatments" and f in treatment.RENAMED]
+    if not renamed:
+        return GENERAL_FIX_ADVICE
+    parts = [f"把字段 `{old}` 改名为 `{treatment.RENAMED[old]}`，值原样不动" for old in renamed]
+    has_other = any(f not in treatment.RENAMED for f in fields) or len(r.why) > len(renamed)
+    if has_other:
+        parts.append(GENERAL_FIX_ADVICE)
+    return "；".join(parts)
+
+
+def case_stop(ci: CaseInput) -> CaseStop | None:
+    """Return None when ``ci.refused`` is empty; otherwise build the named case stop (never quoting ``source``)."""
+    # 临时读法（卡 15）：只要 CaseInput.refused 非空，新路和旧路都在读病例那一步按块名停（退出码 6），不设跳过开关。
+    if not ci.refused:
+        return None
+    rank = {sec: i for i, (sec, _) in enumerate(STOP_ORDER)}
+    ordered = [
+        r for _, r in sorted(
+            enumerate(ci.refused),
+            key=lambda pair: (rank.get(pair[1].section, len(STOP_ORDER)), pair[0]),
+        )
+    ]
+    stop_names_list: list[str] = []
+    section_counts: dict[str, int] = {}
+    stop_counts: dict[str, int] = {}
+    for sec, sname in STOP_ORDER:
+        cnt = sum(1 for r in ordered if r.section == sec)
+        if cnt > 0:
+            stop_names_list.append(sname)
+            section_counts[sec] = cnt
+            stop_counts[sname] = cnt
+    items: list[dict[str, Any]] = []
+    lines = [
+        "病例有读不进的条目，按名停（"
+        + "、".join(f"{sn} {stop_counts[sn]} 条" for sn in stop_names_list)
+        + "）："
+    ]
+    for r in ordered:
+        sname = STOP_BY_SECTION[r.section]
+        fields = _refused_fields(r)
+        where = f"{r.section}[{r.index}]" if r.index is not None else r.section
+        field_part = f"；字段：{', '.join(fields)}" if fields else ""
+        why_part = "；".join(r.why)
+        fix_part = _how_to_fix(r, fields)
+        lines.append(f"- {sname} {where} {r.name}{field_part}；原因：{why_part}；下一步：{fix_part}")
+        items.append({
+            "section": r.section,
+            "stop_name": sname,
+            "index": r.index,
+            "name": r.name,
+            "fields": list(fields),
+            "why": list(r.why),
+        })
+    return CaseStop(
+        stop_names=tuple(stop_names_list),
+        section_counts=section_counts,
+        stop_counts=stop_counts,
+        items=tuple(items),
+        words="\n".join(lines),
+    )
 
 
 def read_file(path: Path, names: Names) -> tuple[CaseInput | None, str | None]:
