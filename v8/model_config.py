@@ -48,7 +48,7 @@ OPEN_ONE_CLOSED = "实数，0 < p <= 1.0"
 POS_INT = "正整数（int >= 1）"
 NONNEG_INT = "非负整数（int >= 0）"
 
-# 写法约定 t6n 0.1, section by section, key by key, in 0.1's order (5 + 55 keys).
+# 写法约定 t6p 0.1, section by section, key by key, in 0.1's order (5 + 55 keys).
 KEYS: dict[str, dict[str, str]] = {
     MODEL: {
         "presentation_window_h": POS_REAL,

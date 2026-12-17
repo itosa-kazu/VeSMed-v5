@@ -1,4 +1,4 @@
-"""The new search of 写法约定 t6n section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
+"""The new search of 写法约定 t6p section 12 (``python -m v8.ask ... --search s12``), as far as it is built.
 
 Section 12's numbers are all in model_config.yaml's ``inference_config`` (0.1, 12 导语: 「本节涉及的全部数值参数统一存放在
 model/model_config.yaml 的 inference_config 段，程序直接读取、不硬编码」); the model loader has checked them key by key
@@ -181,7 +181,7 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     agg_counts["not_built"] = 1
 
     out["built"] = list(BUILT)
-    words = f"新路（约定 t6n 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
+    words = f"新路（约定 t6p 第 12 节）没搭完：已搭的步骤：{'、'.join(BUILT)}；停在：{NEXT}"
     return stop(out, words, EXIT_NOT_BUILT, agg_counts, NEXT)
 
 

@@ -1411,8 +1411,8 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
 
 
 class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
-    """t6n 12.2 第 2 条 line 951 & 第 3 条 lines 967-975: active-select fallback counters/rank, retained translation
-    counters, five tie-break counters, fewer-valid-L1 take-all, all-L2-invalid skip-L3, unified generation order (972),
+    """t6p 12.2 第 2 条 line 951 & 第 3 条 lines 971-979: active-select fallback counters/rank, retained translation
+    counters, five tie-break counters, fewer-valid-L1 take-all, all-L2-invalid skip-L3, unified generation order (976),
     and GN stop-reason / endpoint q_rem accounting."""
 
     def test_active_select_fallback_rank_separate_from_linear_invalid_and_all_fail_boundary(self):
@@ -1913,10 +1913,22 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
             self.assertEqual(d_item.stop_reason, SA.STOP_MAX_STEPS)
             self.assertTrue(math.isfinite(d_item.q_rem_star))
 
-        # 3c) sharp_single_d with obs_x = 0.0 -> stops by not_improved:
+        # 3c) t6p line 966 changed default ax_gn_backtrack_max from 4 -> 8:
+        #     - On rd_zero = [(obs_x, 1.0, 0.0, None)], H_ax along d.x loadings v = (1.2, -0.4) has eigenvalue 7.4, so the
+        #       8th halving trial (alpha = 1/128) reaches x_try = 1/592 < 0.003125 inside the narrow improvement basin and
+        #       then stops by q_rem_tol (whereas ax_gn_backtrack_max = 4 stopped at alpha = 1/8 with not_improved).
+        #     - On rd_y = [(obs_y, 1.0, 1.0, None)], d.y loadings (0.3, 0.9) are orthogonal to v, leaving H_ax v = v so
+        #       even at alpha = 1/128 (8th trial), x_try = 0.0125 > 0.003125 exhausts all 8 halvings -> not_improved.
         rd_zero = [(obs["obs_x"], 1.0, 0.0, None)]
-        sw_sh = SW.sweep(dm, base, rd_zero, cfg_eq2)
-        res_ni = SS.evaluate_single(dm, base, sw_sh.diseases["sharp_single_d"], rd_zero, sw_sh.m_coarse, cfg_eq2)
+        sw_sh0 = SW.sweep(dm, base, rd_zero, cfg_eq2)
+        res_sh0 = SS.evaluate_single(dm, base, sw_sh0.diseases["sharp_single_d"], rd_zero, sw_sh0.m_coarse, cfg_eq2)
+        self.assertGreater(res_sh0.counts["r_ok_size"], 0)
+        self.assertEqual(res_sh0.counts["gn_stop_q_rem_tol"], res_sh0.counts["r_ok_size"])
+        self.assertEqual(res_sh0.counts["gn_stop_not_improved"], 0)
+
+        rd_y = [(obs["obs_y"], 1.0, 1.0, None)]
+        sw_sh = SW.sweep(dm, base, rd_y, cfg_eq2)
+        res_ni = SS.evaluate_single(dm, base, sw_sh.diseases["sharp_single_d"], rd_y, sw_sh.m_coarse, cfg_eq2)
         self.assertGreater(res_ni.counts["r_ok_size"], 0)
         self.assertEqual(res_ni.counts["gn_stop_not_improved"], res_ni.counts["r_ok_size"])
         for d_item in res_ni.r_diagnostics:
