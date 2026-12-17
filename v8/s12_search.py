@@ -1,11 +1,11 @@
-"""写法约定 12.4 第 1、2、4 条（1030–1034、1038–1043 行）：
-- 必精算基础集合（1030 行）：仅背景无急性病 H0 = ()（调 12.2 第 2 条）与名单外兜底 _unlisted_disease（即使 12.1 全格失效亦送 12.2 第 3 条）；
-- 单病精算次序与三条同时满足的停止判据（1031–1034 行）、上限 single_max_refined 与有效候选耗尽必停、各条首次满足位置与数值记录；
+"""写法约定 12.4 第 1、2、4 条（1031–1035、1039–1044 行）：
+- 必精算基础集合（1031 行）：仅背景无急性病 H0 = ()（调 12.2 第 2 条）与名单外兜底 _unlisted_disease（即使 12.1 全格失效亦送 12.2 第 3 条）；
+- 单病精算次序与三条同时满足的停止判据（1032–1035 行）、上限 single_max_refined 与有效候选耗尽必停、各条首次满足位置与数值记录；
 - 失败分项核算：12.1 全格失效（L1 = -inf）不进排序且不阻挡第三款，12.2 failed_physical_boundary 不进 E_max、不进后验分母；
-- 精确集合 H_exact 上的后验归一化（1039 行）：构造与 v8.hypotheses.Search 同形状结果，直通 v8.posterior.{posterior, by_disease}；
-- 含病假设起病滞后与强度报法（1040–1042 行，H0 不报）：标准化求积节点权重 p_n 换回原物理量 (Delta t_lag, xi) 后的离散加权分位数
+- 精确集合 H_exact 上的后验归一化（1040 行）：构造与 v8.hypotheses.Search 同形状结果，直通 v8.posterior.{posterior, by_disease}；
+- 含病假设起病滞后与强度报法（1041–1043 行，H0 不报）：标准化求积节点权重 p_n 换回原物理量 (Delta t_lag, xi) 后的离散加权分位数
   q05 / q50 / q95（不插值）与代表节点 (Delta t_lag*, xi*)；
-- 四项审计指标（1043 行）：(1) 精算单病/两病数与停因；(2) 未精算最高粗分与已精算最优粗分之差及全格失效名单；
+- 四项审计指标（1044 行）：(1) 精算单病/两病数与停因；(2) 未精算最高粗分与已精算最优粗分之差及全格失效名单；
   (3) 最优假设 H* 代表轨迹上的 max_m r_m(H*) 与 r_m > audit_high_residual_nats 清单（仅所见 id、时刻与残差数）；
   (4) 两病对 ESS、加批与失效粒子计数结构（两病未搭留空注明）。
 """
@@ -84,7 +84,7 @@ def _pos_real(section: Mapping[str, Any], key: str) -> float:
 
 
 def _read_search_config(config: model_config.Config) -> _SearchConfig:
-    """约定 0.1（35–38 行）与 12.4 导语（1028 行）：全部门槛与容量数严格自 inference_config 读取，不补缺省值。"""
+    """约定 0.1（35–38 行）与 12.4 导语（1029 行）：全部门槛与容量数严格自 inference_config 读取，不补缺省值。"""
     inf = config.inference
     min_ref = _pos_int(inf, "single_min_refined")
     max_ref = _pos_int(inf, "single_max_refined")
@@ -133,7 +133,7 @@ def weighted_quantiles(
     weights: Sequence[float] | np.ndarray,
     probs: Sequence[float] = QUANTILE_PROBS,
 ) -> tuple[float, ...]:
-    """约定 12.4 第 4 条（1041 行）：在给定粒子/求积节点表 (值, 权重) 上计算离散加权分位数（不插值外推）。
+    """约定 12.4 第 4 条（1042 行）：在给定粒子/求积节点表 (值, 权重) 上计算离散加权分位数（不插值外推）。
 
     将正权重有效节点按物理量升序排列（物理值并列时保原始顺序），对每个分位点 0 < q <= 1 取首个使归一化累积权重
     sum_{k <= j} p_{(k)} >= q 成立的节点物理值（以 math.fsum(w[:j+1]) / math.fsum(w) 精确比值判断，零人工容差）。
@@ -193,13 +193,13 @@ def weighted_quantile(
     weights: Sequence[float] | np.ndarray,
     q: float,
 ) -> float:
-    """约定 12.4 第 4 条（1041 行）：单个分位概率 q 的离散加权分位数（不插值）。"""
+    """约定 12.4 第 4 条（1042 行）：单个分位概率 q 的离散加权分位数（不插值）。"""
     return weighted_quantiles(values, weights, (q,))[0]
 
 
 @dataclass(frozen=True)
 class InstanceEstimate:
-    """约定 12.4 第 4 条（1040–1042 行）：含病假设内单个病实例的起病滞后（小时）与连续强度分位数及代表节点值。"""
+    """约定 12.4 第 4 条（1041–1043 行）：含病假设内单个病实例的起病滞后（小时）与连续强度分位数及代表节点值。"""
     disease_id: str
     valid_nodes: int
     lag_q05_h: float
@@ -233,7 +233,7 @@ class InstanceEstimate:
 def single_posterior_weights(
     nodes: Sequence[s12_single.PartitionNode],
 ) -> tuple[tuple[s12_single.PartitionNode, ...], np.ndarray]:
-    """约定 12.4 第 4 条（1040 行）：单病各有效分区求积节点的归一化后验权重 p_n ∝ area_n * exp(ln pi~_marg(n))。"""
+    """约定 12.4 第 4 条（1041 行）：单病各有效分区求积节点的归一化后验权重 p_n ∝ area_n * exp(ln pi~_marg(n))。"""
     valid_nodes = tuple(
         nd for nd in nodes if bool(nd.valid) and math.isfinite(float(nd.ln_pi_marg)) and float(nd.area) > 0.0
     )
@@ -251,7 +251,7 @@ def report_single_onset_intensity(
     disease_obj: D.Disease,
     single_res: s12_single.SingleResult,
 ) -> InstanceEstimate:
-    """约定 12.4 第 4 条（1040–1042 行）：对已精算且出有限证据的单病假设，由分区求积节点计算起病滞后与强度的
+    """约定 12.4 第 4 条（1041–1043 行）：对已精算且出有限证据的单病假设，由分区求积节点计算起病滞后与强度的
     q05 / q50 / q95 与代表节点 (Delta t_lag*, xi*)。"""
     if single_res.failed_physical_boundary or not math.isfinite(float(single_res.evidence)):
         raise ValueError(f"{single_res.disease_id}: 单病未产出有限精确证据，不能生成起病滞后与强度后验")
@@ -314,7 +314,7 @@ class SingleOutcome:
 
 @dataclass
 class ClauseStatus:
-    """单病停止判据单款的首次满足记录与停时状态（12.4 第 2 条 1032–1034 行）。"""
+    """单病停止判据单款的首次满足记录与停时状态（12.4 第 2 条 1033–1035 行）。"""
     clause: str
     first_met_step: int | None = None
     first_met_disease: str | None = None
@@ -362,7 +362,7 @@ class SingleStopDetail:
 
 @dataclass(frozen=True)
 class DualPairAudit:
-    """约定 12.4 第 4 条审计 (4)（1043 行）：单个已精算两病对的 ESS、加批与失效粒子计数结构（预搭供两病件填入）。"""
+    """约定 12.4 第 4 条审计 (4)（1044 行）：单个已精算两病对的 ESS、加批与失效粒子计数结构（预搭供两病件填入）。"""
     key: tuple[str, str]
     ess: float
     adapted_second_batch: bool
@@ -383,7 +383,7 @@ class DualPairAudit:
 
 @dataclass(frozen=True)
 class AuditReport:
-    """约定 12.4 第 4 条（1043 行）每份病例末尾固定输出的四项审计指标。"""
+    """约定 12.4 第 4 条（1044 行）每份病例末尾固定输出的四项审计指标。"""
     single_refined_count: int
     single_exact_finite_count: int
     single_failed_physical_boundary_count: int
@@ -456,15 +456,21 @@ class AuditReport:
 
 # ------------------------------- compact node-level JSON summaries (no trajectories) ---
 
-def summarize_h0(h0: s12_axis.NodeResult | H0Outcome) -> dict[str, Any]:
+def summarize_h0(
+    h0: s12_axis.NodeResult | H0Outcome,
+    elapsed_s: float | None = None,
+) -> dict[str, Any]:
     """输出 H0 节点级精确指标与计数（不含整条状态轨迹或 H_ax / A 矩阵，避免撑大 result.json）。"""
+    elapsed_val = None if elapsed_s is None else _json_num(float(elapsed_s))
     if isinstance(h0, s12_axis.NodeResult):
         st = h0.stats
         act = h0.active
+        ok = bool(h0.valid)
         return {
-            "valid": bool(h0.valid),
+            "valid": ok,
             "status": h0.status,
-            "evidence": _json_num(h0.ln_z_nl) if h0.valid else None,
+            "evidence": _json_num(h0.ln_z_nl) if ok else None,
+            "elapsed_s": elapsed_val,
             "t_init_h": _json_num(h0.t_init),
             "f0": _json_num(h0.f0),
             "delta_act": _json_num(h0.delta_act),
@@ -472,8 +478,20 @@ def summarize_h0(h0: s12_axis.NodeResult | H0Outcome) -> dict[str, Any]:
             "f_star": _json_num(h0.f_star),
             "ln_z_nl": _json_num(h0.ln_z_nl),
             "grad_norm": _json_num(h0.grad_norm),
-            "q_rem_star": _json_num(st.get("q_rem_star")) if st.get("q_rem_star") is not None else None,
-            "stop_reason": st.get("stop_reason"),
+            "q_rem_star": _json_num(st.get("q_rem_star")) if (ok and st.get("q_rem_star") is not None) else None,
+            "stop_reason": st.get("stop_reason") if ok else None,
+            "phase1_steps": int(st["phase1_steps"]) if (ok and st.get("phase1_steps") is not None) else None,
+            "phase2_steps": int(st["phase2_steps"]) if (ok and st.get("phase2_steps") is not None) else None,
+            "stop_stage": str(st["stop_stage"]) if (ok and st.get("stop_stage") is not None) else None,
+            "switch_round": int(st["switch_round"]) if (ok and st.get("switch_round") is not None) else None,
+            "max_step_norm": (
+                _json_num(float(st["max_step_norm"])) if (ok and st.get("max_step_norm") is not None) else None
+            ),
+            "pos_obs_zero_curv_count": (
+                int(st["pos_obs_zero_curv_count"])
+                if (ok and st.get("pos_obs_zero_curv_count") is not None)
+                else None
+            ),
             "d_ax": 0 if act is None else int(act.d_ax),
             "active_axes": [] if act is None else list(act.axes),
             "z_star": _json_array(h0.z_star),
@@ -495,12 +513,18 @@ def summarize_h0(h0: s12_axis.NodeResult | H0Outcome) -> dict[str, Any]:
         "valid": bool(h0.valid),
         "status": "ok" if h0.valid else "trial_invalid",
         "evidence": _json_num(h0.evidence) if h0.valid else None,
+        "elapsed_s": elapsed_val,
         "counts": {"walks": int(h0.walks), "failure_reason": h0.failure_reason},
     }
 
 
-def summarize_single(sr: s12_single.SingleResult | SingleOutcome, coarse_l1: float) -> dict[str, Any]:
+def summarize_single(
+    sr: s12_single.SingleResult | SingleOutcome,
+    coarse_l1: float,
+    elapsed_s: float | None = None,
+) -> dict[str, Any]:
     """输出单个已精算单病的节点级求积数与计数（不含 representative_trajectory 状态矩阵）。"""
+    elapsed_val = None if elapsed_s is None else _json_num(float(elapsed_s))
     if isinstance(sr, s12_single.SingleResult):
         act = sr.active_axes
         return {
@@ -508,6 +532,7 @@ def summarize_single(sr: s12_single.SingleResult | SingleOutcome, coarse_l1: flo
             "coarse_l1": _json_num(coarse_l1),
             "coarse_l1_is_neg_inf": not math.isfinite(coarse_l1),
             "evidence": None if sr.failed_physical_boundary else _json_num(sr.evidence),
+            "elapsed_s": elapsed_val,
             "e2_diagnostic": _json_num(sr.e2_diagnostic),
             "failed_physical_boundary": bool(sr.failed_physical_boundary),
             "delta_bar": _json_num(sr.delta_bar),
@@ -540,6 +565,7 @@ def summarize_single(sr: s12_single.SingleResult | SingleOutcome, coarse_l1: flo
         "coarse_l1": _json_num(coarse_l1),
         "coarse_l1_is_neg_inf": not math.isfinite(coarse_l1),
         "evidence": None if sr.failed_physical_boundary else _json_num(sr.evidence),
+        "elapsed_s": elapsed_val,
         "failed_physical_boundary": bool(sr.failed_physical_boundary),
         "nodes": [],
         "counts": {"ode_walks": int(sr.walks), "failed_physical_boundary": bool(sr.failed_physical_boundary)},
@@ -567,6 +593,8 @@ class SingleSearchResult:
     onset_and_intensity: dict[hypotheses.Key, tuple[InstanceEstimate, ...]]
     audit: AuditReport
     counts: dict[str, int]
+    h0_seconds: float = 0.0
+    single_seconds: dict[str, float] = field(default_factory=dict)
 
     def summary_single_search(self) -> dict[str, Any]:
         return {
@@ -583,7 +611,11 @@ class SingleSearchResult:
             "stop_reason": self.stop_detail.stop_text,
             "stop_detail": self.stop_detail.to_dict(),
             "diseases": {
-                did: summarize_single(self.single_results[did], self.coarse_l1[did])
+                did: summarize_single(
+                    self.single_results[did],
+                    self.coarse_l1[did],
+                    elapsed_s=self.single_seconds.get(did),
+                )
                 for did in self.s1_order
             },
         }
@@ -735,15 +767,15 @@ def run_single_search(
     if UNLISTED_DISEASE_ID in l1_table:
         catchall_set.add(UNLISTED_DISEASE_ID)
 
-    # 约定 12.1 第 3 条（930 行）与 12.4 第 2 条（1031、1034 行）：全格失效（L1 = -inf）单病按名列出并计数。
+    # 约定 12.1 第 3 条（930 行）与 12.4 第 2 条（1032、1035 行）：全格失效（L1 = -inf）单病按名列出并计数。
     coarse_all_failed = tuple(sorted(did for did, v in l1_table.items() if not math.isfinite(v)))
 
-    # 约定 12.4 第 1 条（1030 行）：H0 与 _unlisted_disease（若存在）组成必精算基础集合。
-    # 临时读法：_unlisted_disease 先于其余按 L1 排序的单病必算并立即计入 S1 与 E_max（不放到停后补算，以免越过 single_max_refined
+    # 约定 12.4 第 1 条（1031 行）：H0 与 _unlisted_disease（若存在）组成必精算基础集合。
+    # 第十九问认可：_unlisted_disease 先于其余按 L1 排序的单病必算并立即计入 S1 与 E_max（不放到停后补算，以免越过 single_max_refined
     # 或停后刷新 E_max）；因其非按 L1 降序抽出的候选流，不计入 12.4 第 2 条第二款「连续 single_stop_consecutive 个新精算单病」的连败计数。
     mandatory_unlisted = [did for did in sorted(l1_table) if did in catchall_set]
 
-    # 临时读法：约定 12.4 第 2 条（1031 行）对 L1(d) > -inf 的候选单病按 L1 降序排列，若 L1 逐位相等则按 disease_id 字典序升序破平并计数。
+    # 第十九问认可：约定 12.4 第 2 条（1032 行）对 L1(d) > -inf 的候选单病按 L1 降序排列，若 L1 逐位相等则按 disease_id 字典序升序破平并计数。
     ranked_candidates = sorted(
         (did for did, v in l1_table.items() if did not in catchall_set and math.isfinite(v)),
         key=lambda did: (-l1_table[did], did),
@@ -767,7 +799,7 @@ def run_single_search(
         h0_walks = int(h0.walks)
         h0_fail_reason = str(h0.failure_reason or "H0_INVALID") if not h0_valid else None
 
-    # 临时读法：若 H0 在 12.2 第 2 条返回 valid=False 或非有限证据，不吞错，将其在 Search.records 中标 failed 并列入 unassessed，
+    # 第十九问认可：若 H0 在 12.2 第 2 条返回 valid=False 或非有限证据，不吞错，将其在 Search.records 中标 failed 并列入 unassessed，
     # 不进 E_max 与后验分母，同时按 h0_failed_count 单独计数。
     h0_failed = not h0_valid
     h0_failed_count = 1 if h0_failed else 0
@@ -803,7 +835,7 @@ def run_single_search(
         max_out = max((l1_table[d] for d in l1_table if d not in s1_set and math.isfinite(l1_table[d])), default=-math.inf)
 
         c1 = s1_n >= cfg.single_min_refined
-        # 临时读法：约定 12.4 第 2 条第二款（1033 行）中的 E_max 取检查停法当刻已精算假设（含 H0、_unlisted_disease 与当前刚精算完单病）
+        # 第十九问认可：约定 12.4 第 2 条第二款（1034 行）中的 E_max 取检查停法当刻已精算假设（含 H0、_unlisted_disease 与当前刚精算完单病）
         # 的最高有限证据（因 single_stop_evidence_gap_nats > 0 且 E_max 单调不减，任何刷新 E_max 的单病必不满足 < E_max - gap，
         # 故与逐拍更新 E_max 后累加连败计数严格等价；当尚无任何有限证据即 E_max = -inf 时判第二款未满足，绝不误停）。
         ev_thresh = (e_max - cfg.single_stop_evidence_gap_nats) if math.isfinite(e_max) else -math.inf
@@ -897,7 +929,7 @@ def run_single_search(
 
                 d_failed = bool(sr_d.failed_physical_boundary) or not math.isfinite(float(sr_d.evidence))
                 if d_failed:
-                    # 临时读法：单病求积返回 failed_physical_boundary 时，该病已完成 12.2 单病求积，计入已精算集合 S1 的个数
+                    # 第十九问认可：单病求积返回 failed_physical_boundary 时，该病已完成 12.2 单病求积，计入已精算集合 S1 的个数
                     # （从剩余未精算集合 d not in S1 移除并计入 single_max_refined 预算），但按约定 12.2 第 3/5 条与 12.4 第 4 条
                     # 不进 H_exact、不进 E_max、不进后验分母；因其证据未知而非证实低证据，不计为连败项并将 consecutive_low 重置为 0。
                     failed_boundary_list.append(did)
@@ -946,7 +978,7 @@ def run_single_search(
     failed_boundary_tuple = tuple(failed_boundary_list)
     failed_boundary_set = set(failed_boundary_tuple)
 
-    # 约定 12.4 第 4 条（1039 行）：构造 hypotheses.Search（仅 H_exact 标 level="full" 进入后验分母；未精算有效粗分标 level="approx"；
+    # 约定 12.4 第 4 条（1040 行）：构造 hypotheses.Search（仅 H_exact 标 level="full" 进入后验分母；未精算有效粗分标 level="approx"；
     # 失败项标 level="failed" 列入 unassessed）。
     records: dict[hypotheses.Key, hypotheses.Record] = {}
     order_keys: list[hypotheses.Key] = [()]
@@ -1057,7 +1089,7 @@ def run_single_search(
     post = posterior.posterior(search_obj)
     by_dis = posterior.by_disease(post)
 
-    # 约定 12.4 第 4 条（1040–1042 行）：每个已精算且出有限证据的含病假设报告起病滞后与强度分位数及代表节点（H0 不报）。
+    # 约定 12.4 第 4 条（1041–1043 行）：每个已精算且出有限证据的含病假设报告起病滞后与强度分位数及代表节点（H0 不报）。
     onset_and_intensity: dict[hypotheses.Key, tuple[InstanceEstimate, ...]] = {}
     if diseases is not None:
         for did in s1_list:
@@ -1067,7 +1099,7 @@ def run_single_search(
             if isinstance(sr_item, s12_single.SingleResult):
                 onset_and_intensity[(did,)] = (report_single_onset_intensity(diseases[did], sr_item),)
 
-    # 约定 12.4 第 4 条（1043 行）：选最优精算假设 H* 并构建四项审计报告。
+    # 约定 12.4 第 4 条（1044 行）：选最优精算假设 H* 并构建四项审计报告。
     exact_ev = search_obj.full()
     audit_best_hypothesis_tie_count = 0
     audit_no_exact_hypothesis_count = 0
@@ -1077,7 +1109,7 @@ def run_single_search(
     if exact_ev:
         best_ev_val = max(exact_ev.values())
         tied_best = sorted(k for k, v in exact_ev.items() if v == best_ev_val)
-        # 临时读法：最优精算假设 H* 若最高精确对数证据逐位并列，按假设键 Key 升序（() 先于 (did,)，同 Posterior.ranked()）破平并计数。
+        # 第十九问认可：最优精算假设 H* 若最高精确对数证据逐位并列，按假设键 Key 升序（() 先于 (did,)，同 Posterior.ranked()）破平并计数。
         if len(tied_best) >= 2:
             audit_best_hypothesis_tie_count = 1
         best_key: hypotheses.Key | None = tied_best[0]
@@ -1190,6 +1222,8 @@ def run_single_search(
         onset_and_intensity=onset_and_intensity,
         audit=audit,
         counts=counts,
+        h0_seconds=float(h0_seconds),
+        single_seconds=dict(single_seconds),
     )
 
 
