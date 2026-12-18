@@ -359,10 +359,12 @@ def case_inputs_at(base: s12_base.PreBase, t: float) -> dict[str, Any]:
 
 def make_findings(
     base: s12_base.PreBase,
-    readings: Sequence[tuple[Any, float, Any, str | None]],
+    readings: Sequence[tuple[Any, float | None, Any, str | None]],
     config: model_config.Config | None = None,
+    *,
+    T: Sequence[float] | None = None,
 ) -> laplace_glue.Findings:
-    """``laplace_glue.Findings`` wired to ``base``'s deterministic input schedule on the case clock (t6r 第 9 节细则 7 加权)."""
+    """``laplace_glue.Findings`` wired to ``base``'s deterministic input schedule on the case clock (t6r 第 9 节细则 5/7)."""
     # 临时读法：make_findings 是新路（s12）专用入口，固定明写 weight_mode=WEIGHT_MODE_S12；
     # 调用方显式传 config 时读该 config，未显式传时读 pre_base 挂在 base.config 上的 Config（两者均无则报错停下，不留任何默认数）。
     cfg = base.config if config is None else config
@@ -374,12 +376,18 @@ def make_findings(
         inputs_at=lambda t: case_inputs_at(base, t),
         weight_mode=laplace_glue.WEIGHT_MODE_S12,
         config=cfg,
+        T=T,
     )
 
 
 def _obs_state_times(findings: laplace_glue.Findings) -> list[float]:
-    """Sorted unique state-reading times t_m = t_m^obs - delay_h_m across ``findings`` (9, 12.1 第 1 条 line 903)."""
-    return sorted({float(ts) for _, ts, _ in findings.items})
+    """Sorted unique state-reading times needed to evaluate ``findings`` (9, 12.1 line 918, 12.2 line 957, 12.4 line 1067)."""
+    # 临时读法：当评价集合含时刻不明所见（含留一法 / subset 后 Findings.T 保留原完整评价时刻网格，约定 12.4 第 5 条 1067 行）时，
+    # 节点积分起止与状态切片输出覆盖 findings.T 全部时刻，确保每个 t_k in T 均有精确状态与前向灵敏度 S_ax(t_k)；无时刻不明所见时与改前逐位相同。
+    timed = {float(ts) for _, ts, _ in findings.items if ts is not None}
+    if any(ts is None for _, ts, _ in findings.items):
+        timed |= {float(t) for t in findings.T}
+    return sorted(timed)
 
 
 def _obs_max_time(obs_ts: Sequence[float]) -> float:

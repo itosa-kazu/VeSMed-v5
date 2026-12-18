@@ -153,10 +153,8 @@ class CaseInput:
     refused: list[Refused] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
-    def readings(self, observations: Mapping[str, Observation]) -> list[tuple[Observation, float, Any, str | None]]:
-        """``laplace_glue.Findings``' readings: (Observation, case hours, raw reading, unit or None)."""
-        from . import laplace_glue
-        laplace_glue.check_known_finding_times(self.findings)
+    def readings(self, observations: Mapping[str, Observation]) -> list[tuple[Observation, float | None, Any, str | None]]:
+        """``laplace_glue.Findings``' readings: (Observation, case hours or None when unknown, raw reading, unit or None)."""
         return [(observations[f.observation_id], f.t_h, f.value, f.unit) for f in self.findings]
 
     def reported(self) -> dict[str, dict]:

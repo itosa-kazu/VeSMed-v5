@@ -1147,9 +1147,11 @@ def run_single_search(
                 for m_idx, ((obs_m, ts_m, _), rv) in enumerate(zip(findings.items, r_star.tolist())):
                     rf = float(rv)
                     if rf > cfg.audit_high_residual_nats:
+                        # 临时读法：约定 12.4 第 4 条审计 (3)（1059 行）规定高残差清单报「所见 id、时刻与残差数」；
+                        # 时刻不明所见无单一状态时刻，此处及 to_dict 中 t_h 记 JSON null（None）。
                         high_res_items.append({
                             "observation_id": obs_m.id,
-                            "t_h": float(ts_m),
+                            "t_h": None if ts_m is None else float(ts_m),
                             "residual_nats": rf,
                         })
 

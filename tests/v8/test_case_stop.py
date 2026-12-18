@@ -512,9 +512,8 @@ class TestUnknownFindingTimeStops(unittest.TestCase):
                     self.assertEqual(rc_old, case_io.EXIT_CASE_REFUSED)
                     self.assertEqual(res_old["case_stop"]["stop_names"], [want_stop])
 
-    def test_layer1_coarse_sweep_and_evidence_paths_each_stop_by_name_on_unknown_time(self):
-        from types import SimpleNamespace
-        from v8 import laplace_glue, likelihood, s12_axis, s12_base, s12_layer1, s12_sweep
+    def test_old_path_stops_by_name_while_new_path_scores_unknown_time_findings(self):
+        from v8 import laplace_glue, posterior, s12_axis, s12_base, s12_layer1, s12_sweep
 
         obs_crea = self.observations["crea"]
         base = s12_base.pre_base(self.dm.model, self.dm.model.config, s12_base.CaseInputs(64.0, {}, [], [0.0]))
@@ -531,46 +530,31 @@ class TestUnknownFindingTimeStops(unittest.TestCase):
             self.assertIn("findings[1]", msg)
             self.assertIn("第 2 条所见", msg)
             self.assertIn("crea", msg)
-            self.assertIn("时刻不明的所见还没有进账的写法（卡 2b）", msg)
+            self.assertIn("旧路", msg)
 
-        # 1) 第一层残差（s12_layer1.residuals & s12_layer1.analyze_layer1）
-        stub_findings = SimpleNamespace(
-            c=self.dm.model.compiled,
-            readings=readings_with_unk,
-            items=[
-                (obs_crea, 0.0, likelihood.reading(obs_crea, 92.0, "mg/dL")),
-                (obs_crea, None, likelihood.reading(obs_crea, 95.0, "mg/dL")),
-            ],
-            times=(0.0,),
-            inputs_at=lambda _t: {},
-            weight_mode=laplace_glue.WEIGHT_MODE_S12,
-        )
-        states = {0.0: base.p_h0(0.0)}
-        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_l1_res:
-            s12_layer1.residuals(stub_findings, states)
-        assert_unknown_stop(cm_l1_res.exception)
-
-        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_l1_rep:
-            s12_layer1.analyze_layer1(self.dm.model, stub_findings, states, self.dm.model.config)
-        assert_unknown_stop(cm_l1_rep.exception)
-
-        # 2) 一级粗扫（s12_sweep.coarse_observations & s12_sweep.sweep）
-        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_sw_obs:
-            s12_sweep.coarse_observations(readings_with_unk, base.plan)
-        assert_unknown_stop(cm_sw_obs.exception)
-
-        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_sw:
-            s12_sweep.sweep(self.dm, base, readings_with_unk, self.dm.model.config)
-        assert_unknown_stop(cm_sw.exception)
-
-        # 3) 证据路（建 Findings / s12_axis.make_findings / ci.readings / ask --search s12 & --search old）
+        # 1) Old path (Findings WEIGHT_MODE_OLD & posterior.FindingsSplit) stops by name
         with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_fg:
             laplace_glue.Findings(self.dm.model.compiled, readings_with_unk, weight_mode=laplace_glue.WEIGHT_MODE_OLD)
         assert_unknown_stop(cm_fg.exception)
 
-        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_ax:
-            s12_axis.make_findings(base, readings_with_unk)
-        assert_unknown_stop(cm_ax.exception)
+        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_split:
+            posterior.FindingsSplit(self.dm.model.compiled, readings_with_unk)
+        assert_unknown_stop(cm_split.exception)
+
+        # 2) New path components (make_findings, Layer 1, coarse sweep) accept and score unknown-time findings
+        f_s12 = s12_axis.make_findings(base, readings_with_unk)
+        self.assertEqual(f_s12.T, (0.0,))
+        states = {0.0: base.p_h0(0.0)}
+        r_vec = s12_layer1.residuals(f_s12, states)
+        self.assertEqual(len(r_vec), 2)
+        l1_rep = s12_layer1.analyze_layer1(self.dm.model, f_s12, states, self.dm.model.config)
+        self.assertIsNone(l1_rep.to_dict()["findings"][1]["t_h"])
+
+        cs_obs = s12_sweep.coarse_observations(readings_with_unk, base.plan)
+        self.assertEqual(cs_obs.m_coarse_indices, (0, 1))
+        self.assertEqual(cs_obs.times, (0.0,))
+        sw_res = s12_sweep.sweep(self.dm, base, readings_with_unk, self.dm.model.config)
+        self.assertIsNone(s12_sweep.summary(sw_res)["m_coarse_findings"][1]["t_h"])
 
         payload = _base_case(
             findings=[
@@ -582,36 +566,28 @@ class TestUnknownFindingTimeStops(unittest.TestCase):
         ci = case_io.read(payload, self.names)
         self.assertEqual(ci.refused, [])
         self.assertIsNone(case_io.case_stop(ci))
-        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_rd:
-            ci.readings(self.observations)
-        assert_unknown_stop(cm_rd.exception)
+        got_readings = ci.readings(self.observations)
+        self.assertEqual(len(got_readings), 2)
+        self.assertIsNone(got_readings[1][1])
 
         with tempfile.TemporaryDirectory() as sub:
             cpath = _write_case(sub, payload)
 
-            # New s12 evidence path CLI
+            # New s12 evidence path CLI: scores unknown-time finding through to 12.3 (EXIT_NOT_BUILT = 4)
             out_s12 = Path(sub) / "out_s12_unk"
             rc_s12 = ask.main([str(cpath), str(self.root), "--out", str(out_s12), "--search", "s12"])
             res_s12 = json.loads((out_s12 / "result.json").read_text(encoding="utf-8"))
-            self.assertEqual(rc_s12, 7)
-            self.assertEqual(rc_s12, laplace_glue.EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT)
-            self.assertNotEqual(rc_s12, s12.EXIT_NOT_BUILT)
-            self.assertEqual(res_s12["s12"]["exit_code"], 7)
-            self.assertNotIn("crash", res_s12)
-            self.assertNotIn("posterior", res_s12["s12"])
-            self.assertEqual(
-                res_s12["s12"]["unknown_time_stop"],
-                {"stop_name": laplace_glue.FINDING_TIME_UNKNOWN_NOT_BUILT, "items": [{"index": 1, "observation_id": "crea"}]},
+            self.assertNotIn("crash", res_s12, res_s12.get("traceback"))
+            self.assertEqual(rc_s12, s12.EXIT_NOT_BUILT)
+            self.assertEqual(res_s12["s12"]["exit_code"], s12.EXIT_NOT_BUILT)
+            self.assertEqual(res_s12["s12"]["stopped_at"], "12.3")
+            self.assertNotIn("unknown_time_stop", res_s12["s12"])
+            self.assertIn("posterior", res_s12["s12"])
+            self.assertAlmostEqual(
+                sum(p for _, p in res_s12["s12"]["posterior"]["ranked"]), 1.0, places=12
             )
-            for piece in (
-                laplace_glue.FINDING_TIME_UNKNOWN_NOT_BUILT,
-                "findings[1]",
-                "crea",
-                "时刻不明的所见还没有进账的写法（卡 2b）",
-            ):
-                self.assertIn(piece, res_s12["s12"]["stop"])
 
-            # Old Laplace evidence path CLI
+            # Old Laplace evidence path CLI: still stops by name with exit code 7 and explains old path doesn't support it
             out_old = Path(sub) / "out_old_unk"
             rc_old = ask.main(
                 [str(cpath), str(self.root), "--out", str(out_old), "--search", "old", "--people", "4", "--audit-budget", "4"]
@@ -634,7 +610,7 @@ class TestUnknownFindingTimeStops(unittest.TestCase):
                 laplace_glue.FINDING_TIME_UNKNOWN_NOT_BUILT,
                 "findings[1]",
                 "crea",
-                "时刻不明的所见还没有进账的写法（卡 2b）",
+                "旧路",
             ):
                 self.assertIn(piece, explain_old)
 

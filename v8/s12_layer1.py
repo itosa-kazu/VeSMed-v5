@@ -166,10 +166,11 @@ def _eval_findings_detail(
     states: Any,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
     """Compute (r_vec, ell_max_vec, ll_vec, diag_counts) across ``findings.items`` without any ODE or slope evaluation."""
-    raw_readings = getattr(findings, "readings", None)
-    if raw_readings is not None:
-        laplace_glue.check_known_finding_times(raw_readings)
-    laplace_glue.check_known_finding_times(findings.items)
+    if getattr(findings, "weight_mode", None) == laplace_glue.WEIGHT_MODE_OLD:
+        raw_readings = getattr(findings, "readings", None)
+        if raw_readings is not None:
+            laplace_glue.check_known_finding_times(raw_readings)
+        laplace_glue.check_known_finding_times(findings.items)
     m_total = len(findings.items)
     if m_total == 0:
         empty = np.zeros(0, dtype=float)
@@ -187,6 +188,21 @@ def _eval_findings_detail(
     laplace_glue.check_obs_inputs(findings.c, [obs for obs, _, _ in findings.items])
     slot_of = {float(t): k for k, t in enumerate(findings.times)}
     st_cache: dict[float, likelihood.State] = {}
+    raw_T = getattr(findings, "T", None)
+    if raw_T is not None:
+        eval_T = tuple(float(t) for t in raw_T)
+        if not eval_T:
+            raise ValueError("findings.T 不能为空（无带时刻所见时取 (0.0,)）")
+    else:
+        timed_ts = sorted({float(ts) for _, ts, _ in findings.items if ts is not None})
+        eval_T = tuple(timed_ts) if timed_ts else (0.0,)
+
+    def _get_state(tf: float, oid: str) -> likelihood.State:
+        st_cached = st_cache.get(tf)
+        if st_cached is None:
+            st_cached = _resolve_state_at(findings.c, findings.inputs_at, states, slot_of, tf, observation_id=oid)
+            st_cache[tf] = st_cached
+        return st_cached
 
     r_out = np.empty(m_total, dtype=float)
     emax_out = np.empty(m_total, dtype=float)
@@ -200,28 +216,50 @@ def _eval_findings_detail(
     nonpos_log_cnt = 0
 
     for idx, (obs, ts, rd) in enumerate(findings.items):
-        tf = float(ts)
-        st = st_cache.get(tf)
-        if st is None:
-            st = _resolve_state_at(findings.c, findings.inputs_at, states, slot_of, tf, observation_id=obs.id)
-            st_cache[tf] = st
-
         if obs.kind == "continuous" and rd.kind in ("below", "above"):
             cens_ids.append(obs.id)
         elif obs.kind == "continuous" and rd.kind == "value" and obs.noise.on == "log" and not (float(rd.value) > 0.0):
             nonpos_log_cnt += 1
 
         emax = ell_max(obs, rd)
+        where_label = f"{obs.id} @ 时刻不明" if ts is None else f"{obs.id} @ {float(ts):g} h"
         if not math.isfinite(emax):
-            raise ValueError(f"{obs.id} @ {tf:g} h: 理论噪声峰值 ell_max = {emax!r} 非有限，无法计算残差")
+            raise ValueError(f"{where_label}: 理论噪声峰值 ell_max = {emax!r} 非有限，无法计算残差")
 
-        pred = likelihood.predict(obs, st, slopes=False)
-        if not pred.ok:
-            raise ValueError(f"{obs.id} @ {tf:g} h: 预测算不出来：{pred.problem}")
-        ll, _ = likelihood.loglik(obs, pred, rd)
-        ll_f = float(ll)
-        if math.isnan(ll_f) or ll_f == math.inf:
-            raise ValueError(f"{obs.id} @ {tf:g} h: 对数似然 ln p = {ll_f!r} 非法")
+        if ts is not None:
+            tf = float(ts)
+            st = _get_state(tf, obs.id)
+            pred = likelihood.predict(obs, st, slopes=False)
+            if not pred.ok:
+                raise ValueError(f"{obs.id} @ {tf:g} h: 预测算不出来：{pred.problem}")
+            ll, _ = likelihood.loglik(obs, pred, rd)
+            ll_f = float(ll)
+            if math.isnan(ll_f) or ll_f == math.inf:
+                raise ValueError(f"{obs.id} @ {tf:g} h: 对数似然 ln p = {ll_f!r} 非法")
+        else:
+            vals_k: list[float] = []
+            for tk in eval_T:
+                st_k = _get_state(tk, obs.id)
+                pred_k = likelihood.predict(obs, st_k, slopes=False)
+                if not pred_k.ok:
+                    raise ValueError(f"{obs.id} @ 时刻不明 (t={tk:g} h): 预测算不出来：{pred_k.problem}")
+                ll_k, _ = likelihood.loglik(obs, pred_k, rd)
+                ll_kf = float(ll_k)
+                if math.isnan(ll_kf) or ll_kf == math.inf:
+                    raise ValueError(f"{obs.id} @ 时刻不明 (t={tk:g} h): 对数似然 ln p = {ll_kf!r} 非法")
+                vals_k.append(ll_kf)
+            if len(vals_k) == 1:
+                ll_f = vals_k[0]
+            else:
+                max_v = max(vals_k)
+                if max_v == -math.inf:
+                    ll_f = -math.inf
+                else:
+                    ll_f = (
+                        max_v
+                        + math.log(float(math.fsum(math.exp(v - max_v) for v in vals_k)))
+                        - math.log(float(len(vals_k)))
+                    )
 
         # 约定 12.1 第 2 条（906 行）：r_m = ell_m^max - ln p(y_m | P(t_m))。
         # 第十九问认可：连续量带 scale_rel（噪声宽度随 mu 变）或 on: log + resolution（对数尺度四舍五入区间几何中点异于 y_m）时，
@@ -489,10 +527,11 @@ def analyze_layer1(
     # 带 {"n": n, "n_eff": n_eff, "weight": w}；审计 (3) 的 high_residuals 按既有契约保持 {observation_id, t_h, residual_nats} 三键。
     items_out: list[dict[str, Any]] = []
     for idx, ((obs, ts, _), bm) in enumerate(zip(findings.items, b_tuple)):
+        # 临时读法：约定 12.1 第 2 条（920 行）未单列结果文件第一层逐条明细中时刻不明所见的 t_h 字段写法；此处无单一状态时刻时记 JSON null（None）。
         items_out.append({
             "index": idx,
             "observation_id": obs.id,
-            "t_h": _json_num(float(ts)),
+            "t_h": _json_num(None if ts is None else float(ts)),
             "weight": _json_num(float(w_vec[idx])),
             "ell_max": _json_num(float(emax_vec[idx])),
             "ln_p": _json_num(float(ll_vec[idx])),

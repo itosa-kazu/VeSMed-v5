@@ -415,9 +415,22 @@ class UnknownFindingTimes(unittest.TestCase):
             self.assertEqual(f_u.observation_id, want_oid)
             self.assertEqual(f_u.time_text, want_txt)
 
-        # Handing unknown-time findings out via CaseInput.readings stops by name
+        # CaseInput.readings preserves None for unknown-time findings (never turns None into a number)
+        readings = ci.readings(N.observations.entries)
+        self.assertEqual(
+            [(o.id, t, raw, u) for o, t, raw, u in readings],
+            [
+                ("crea", 0.0, 1.1, "mg/dL"),
+                ("crea", None, 1.8, "mg/dL"),
+                ("culture", None, True, None),
+            ],
+        )
+        self.assertIsNone(readings[1][1])
+        self.assertIsNone(readings[2][1])
+
+        # Old path (weight_mode=WEIGHT_MODE_OLD) still stops by name on unknown-time findings
         with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm:
-            ci.readings(N.observations.entries)
+            laplace_glue.Findings(N.model.compiled, readings, weight_mode=laplace_glue.WEIGHT_MODE_OLD)
         exc = cm.exception
         self.assertEqual(exc.stop_name, laplace_glue.FINDING_TIME_UNKNOWN_NOT_BUILT)
         self.assertEqual(exc.items, ((1, "crea"), (2, "culture")))
@@ -425,7 +438,17 @@ class UnknownFindingTimes(unittest.TestCase):
         self.assertIn("crea", str(exc))
         self.assertIn("findings[2]", str(exc))
         self.assertIn("culture", str(exc))
-        self.assertIn("时刻不明的所见还没有进账的写法（卡 2b）", str(exc))
+        self.assertIn("旧路", str(exc))
+
+        # New path (weight_mode=WEIGHT_MODE_S12) builds Findings with T = (0.0,)
+        f_s12 = laplace_glue.Findings(
+            N.model.compiled,
+            readings,
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=N.model.config,
+        )
+        self.assertEqual(f_s12.T, (0.0,))
+        self.assertEqual([ts for _, ts, _ in f_s12.items], [0.0, None, None])
 
     def test_malformed_unknown_time_variants_each_refused_by_name(self):
         bad_times = [

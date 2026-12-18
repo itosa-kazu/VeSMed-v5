@@ -126,21 +126,18 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
     try:
         readings = ci.readings(observations)
         laplace_glue.check_obs_inputs(model.compiled, [o for o, _, _, _ in readings])
-    except laplace_glue.UnknownFindingTimeNotBuilt as e:
-        out["unknown_time_stop"] = e.to_dict()
-        return stop(
-            out,
-            str(e),
-            laplace_glue.EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT,
-            {"finding_time_unknown_not_built": len(e.items)},
-        )
     except laplace_glue.UndeclaredObsInput as e:
         out["obs_input_stop"] = {
             "stop_name": e.stop_name,
             "items": [{"observation_id": oid, "input": name} for oid, name in e.items],
         }
         return stop(out, str(e), EXIT_SCENARIO_B, {"obs_input_undeclared": len(e.items)})
-    case = s12_base.CaseInputs(ci.age_years, ci.reported(), ci.treatment_entries(), [t for _, t, _, _ in readings])
+    case = s12_base.CaseInputs(
+        ci.age_years,
+        ci.reported(),
+        ci.treatment_entries(),
+        [t for _, t, _, _ in readings if t is not None],
+    )
 
     # 1. 12.1 第 1 条：病前基线与基准无病轨迹
     clock = time.perf_counter()
@@ -171,14 +168,6 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
         l1_rep = s12_layer1.analyze_layer1(model, findings, p_h0_traj, cfg)
         out["layer1"] = l1_rep.to_dict()
         out["layer1"]["seconds_total"] = time.perf_counter() - clock_l1
-    except laplace_glue.UnknownFindingTimeNotBuilt as e:
-        out["unknown_time_stop"] = e.to_dict()
-        return stop(
-            out,
-            str(e),
-            laplace_glue.EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT,
-            {"finding_time_unknown_not_built": len(e.items)},
-        )
     except laplace_glue.UndeclaredObsInput as e:
         out["obs_input_stop"] = {
             "stop_name": e.stop_name,

@@ -165,6 +165,8 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         res["case_stop"] = {**cs.to_dict(), "exit_code": case_io.EXIT_CASE_REFUSED}
         return finish()
     try:
+        # 临时读法（卡 2b）：旧路（--search old）不支持时刻不明所见的混合打分，在跑第 2 步背景团前先按名停（退出码 7），不跳过、不丢弃。
+        laplace_glue.check_known_finding_times(ci.findings)
         readings = ci.readings(os_.entries)
     except laplace_glue.UnknownFindingTimeNotBuilt as e:
         steps.stop(row, str(e))

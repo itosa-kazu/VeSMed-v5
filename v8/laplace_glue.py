@@ -63,14 +63,14 @@ SERIES_RIDGE = 1.0e-9
 # 所见读到未编入 c.inputs 的外部输入（bg.* / input.*）时的停名常量与异常（全仓只在这一处定义）。
 OBS_INPUT_UNDECLARED = "OBS_INPUT_UNDECLARED"
 
-# 临时读法（卡 2a）：约定第 9 节细则 5 第 2 款定义了时刻不明所见的打分公式，但本卡只放开读入与印表、不改打分层；
-# 未规定卡 2b 接通前的停名常量、安放位置与非零退出码，此处统一定义 FINDING_TIME_UNKNOWN_NOT_BUILT 与专用退出码 7（全仓只在这一处定义，别处一律引用，与 ask 既有退出码 0/1/3/4/5/6 区分）。
+# 临时读法（卡 2a / 卡 2b）：时刻不明所见的等权混合打分只在新路（s12）实现；
+# 旧路（--search old / weight_mode='old'）没有这条写法，碰到时刻不明所见一律按 FINDING_TIME_UNKNOWN_NOT_BUILT 停（退出码 7，全仓只在这一处定义，别处一律引用，与 ask 既有退出码 0/1/3/4/5/6 区分），不丢弃、不设跳过开关。
 FINDING_TIME_UNKNOWN_NOT_BUILT = "FINDING_TIME_UNKNOWN_NOT_BUILT"
 EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT = 7
 
 
 class UnknownFindingTimeNotBuilt(ValueError):
-    """时刻不明的所见走到了要算分或取时刻的地方（卡 2b 尚未实现）。"""
+    """旧路（old 开关）不支持时刻不明的所见，按名停下。"""
 
     def __init__(self, items: Sequence[tuple[int, str]]):
         pairs = tuple((int(idx), str(oid)) for idx, oid in items)
@@ -80,7 +80,7 @@ class UnknownFindingTimeNotBuilt(ValueError):
         self.items: tuple[tuple[int, str], ...] = pairs
         words = "\n".join(
             f"{FINDING_TIME_UNKNOWN_NOT_BUILT}：findings[{idx}]（第 {idx + 1} 条所见）{oid}："
-            "时刻不明的所见还没有进账的写法（卡 2b）"
+            "旧路（--search old / weight_mode='old'）不支持时刻不明的所见（请改走新路 --search s12；不跳过、不丢弃）"
             for idx, oid in pairs
         )
         super().__init__(words)
@@ -93,7 +93,7 @@ class UnknownFindingTimeNotBuilt(ValueError):
 
 
 def check_known_finding_times(items: Sequence[Any]) -> None:
-    """凡是要用所见时刻的打分入口，遇到时刻不明（``t is None``）一律按 ``FINDING_TIME_UNKNOWN_NOT_BUILT`` 停。"""
+    """旧路入口校验：遇到时刻不明（``t is None``）一律按 ``FINDING_TIME_UNKNOWN_NOT_BUILT`` 停。"""
     unknown: list[tuple[int, str]] = []
     for pos, item in enumerate(items):
         if hasattr(item, "observation_id") and hasattr(item, "t_h"):
@@ -187,14 +187,15 @@ def _read_series_weight_params(config: Any) -> tuple[float, float]:
 
 
 def compute_series_weights(
-    obs_times: Sequence[tuple[str, float]],
+    obs_times: Sequence[tuple[str, float | None]],
     rho_inf: float,
     tau_h: float,
 ) -> tuple[np.ndarray, dict[str, dict[str, Any]]]:
     """写法约定 t6r 第 9 节细则 7（832-835 行）：按 ``observation_id`` 分串计算复合似然证据权 w_m 与每项 (n, n_eff, weight)。
 
     - n = 1：直接取 w_m = 1.0（n_eff = 1.0）；
-    - n >= 2：R_ii = 1.0，i != j 时 R_ij = rho_inf + (1 - rho_inf) * exp(-|t_i - t_j| / tau_h)（t_i 为状态读取时刻），
+    - n >= 2：R_ii = 1.0；i != j 时若两条均带时刻，R_ij = rho_inf + (1 - rho_inf) * exp(-|t_i - t_j| / tau_h)
+      （t_i, t_j 为状态读取时刻）；若其中至少一条时刻不明（含两条均时刻不明），R_ij = rho_inf；
       n_eff = 1^T (R + 1e-9 I)^{-1} 1，串内每条 w_m = n_eff / n。
     """
     if not (isinstance(rho_inf, (int, float)) and not isinstance(rho_inf, bool)
@@ -209,12 +210,17 @@ def compute_series_weights(
     m_count = len(obs_times)
     weights = np.ones(m_count, dtype=float)
     groups: dict[str, list[int]] = {}
-    times_list: list[float] = []
+    times_list: list[float | None] = []
     for idx, (oid, ts) in enumerate(obs_times):
-        tf = float(ts)
-        if not math.isfinite(tf):
-            raise ValueError(f"{oid}: 状态读取时刻须为有限实数，读到 {ts!r}")
-        times_list.append(tf)
+        if ts is None:
+            times_list.append(None)
+        else:
+            if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+                raise ValueError(f"{oid}: 状态读取时刻须为有限实数或 None，读到 {ts!r}")
+            tf = float(ts)
+            if not math.isfinite(tf):
+                raise ValueError(f"{oid}: 状态读取时刻须为有限实数或 None，读到 {ts!r}")
+            times_list.append(tf)
         groups.setdefault(str(oid), []).append(idx)
 
     series: dict[str, dict[str, Any]] = {}
@@ -224,10 +230,25 @@ def compute_series_weights(
             n_eff = 1.0
             w = 1.0
         else:
-            t_arr = np.array([times_list[i] for i in idxs], dtype=float)
-            dt = np.abs(t_arr[:, None] - t_arr[None, :])
-            R = rho + (1.0 - rho) * np.exp(-dt / tau)
-            np.fill_diagonal(R, 1.0)
+            group_ts = [times_list[i] for i in idxs]
+            if all(t is not None for t in group_ts):
+                t_arr = np.array(group_ts, dtype=float)
+                dt = np.abs(t_arr[:, None] - t_arr[None, :])
+                R = rho + (1.0 - rho) * np.exp(-dt / tau)
+                np.fill_diagonal(R, 1.0)
+            else:
+                R = np.full((n, n), rho, dtype=float)
+                for a in range(n):
+                    R[a, a] = 1.0
+                    ta = group_ts[a]
+                    if ta is None:
+                        continue
+                    for b in range(a + 1, n):
+                        tb = group_ts[b]
+                        if tb is not None:
+                            rab = rho + (1.0 - rho) * math.exp(-abs(ta - tb) / tau)
+                            R[a, b] = rab
+                            R[b, a] = rab
             M_reg = R + SERIES_RIDGE * np.eye(n, dtype=float)
             L = np.linalg.cholesky(M_reg)
             y = np.linalg.solve(L, np.ones(n, dtype=float))
@@ -449,40 +470,73 @@ def information_row(o, pred: lk.Prediction, r: lk.Reading, slope: np.ndarray, mo
     return math.sqrt(info_g) * (np.asarray(slope, dtype=float) / mu)
 
 
+def _normalize_eval_times(T: Sequence[float]) -> tuple[float, ...]:
+    cleaned: list[float] = []
+    for raw_t in T:
+        if isinstance(raw_t, bool) or not isinstance(raw_t, (int, float)):
+            raise ValueError(f"评价时刻集合 T 元素须为有限实数，读到 {raw_t!r}")
+        tf = float(raw_t)
+        if not math.isfinite(tf):
+            raise ValueError(f"评价时刻集合 T 元素须为有限实数，读到 {raw_t!r}")
+        cleaned.append(tf)
+    if not cleaned:
+        raise ValueError("评价时刻集合 T 不能为空（无带时刻所见时取 (0.0,)）")
+    return tuple(sorted(set(cleaned)))
+
+
 class Findings:
     """``laplace.Likelihood`` from the checkup files and a case's readings; also a ``posterior.Split``: ``labels`` (one
     per reading, observation id @ case hour, in the readings' order), ``each`` (every reading's own log-likelihood in
-    one call, values only) and ``subset`` (some of the readings, seen on the same ``times``).  ``times`` given: the
-    state times asked for (must hold the readings' own); None: the readings' own.  ``weight_mode`` is mandatory with no
-    default: ``WEIGHT_MODE_S12`` computes 写法约定 t6r 第 9 节细则 7 repeated-reading weights from ``config``;
-    ``WEIGHT_MODE_OLD`` leaves readings unweighted bit-for-bit."""
+    one call, values only) and ``subset`` (some of the readings, seen on the same ``times`` and ``T``).  ``times`` given:
+    the state times asked for (must hold the readings' own and ``T`` when unknown-time findings are present); None:
+    the required state times.  ``T`` explicitly carries the evaluation timestamp set for unknown-time findings
+    (写法约定 t6r 第 9 节细则 5 第 2 款, lines 828-830; invariant across ``subset`` / LOO per 12.4 line 1067).
+    ``weight_mode`` is mandatory with no default: ``WEIGHT_MODE_S12`` computes 写法约定 t6r 第 9 节细则 7 repeated-reading
+    weights from ``config`` and scores unknown-time findings across ``T``; ``WEIGHT_MODE_OLD`` stops by name on
+    unknown-time findings and leaves timed readings unweighted bit-for-bit."""
 
     def __init__(
         self,
         c,
-        readings: Sequence[tuple[Any, float, Any, str | None]],
+        readings: Sequence[tuple[Any, float | None, Any, str | None]],
         inputs_at: Callable[[float], Mapping[str, Any]] | None = None,
         times: Sequence[float] | None = None,
         *,
         weight_mode: str,
         config: Any | None = None,
+        T: Sequence[float] | None = None,
     ):
         self.weight_mode = _check_weight_mode(weight_mode)
         self._config = config
         if self.weight_mode == WEIGHT_MODE_S12:
             rho_inf, tau_h = _read_series_weight_params(config)
         self.c, self.readings = c, list(readings)
-        check_known_finding_times(self.readings)
+        if self.weight_mode == WEIGHT_MODE_OLD:
+            check_known_finding_times(self.readings)
         check_obs_inputs(self.c, [o for o, _, _, _ in self.readings])
-        self.items = [(o, lk.state_time(o, t), lk.reading(o, raw, unit)) for o, t, raw, unit in self.readings]
-        own = sorted({ts for _, ts, _ in self.items})
-        self.times = tuple(own) if times is None else tuple(times)
-        missing = [t for t in own if t not in self.times]
+        items_list: list[tuple[Any, float | None, lk.Reading]] = []
+        for o, t, raw, unit in self.readings:
+            if t is None:
+                ts_val: float | None = None
+            else:
+                if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(float(t)):
+                    raise ValueError(f"{getattr(o, 'id', o)}: 所见时刻须为有限实数或 None，读到 {t!r}")
+                ts_val = lk.state_time(o, float(t))
+            items_list.append((o, ts_val, lk.reading(o, raw, unit)))
+        self.items = items_list
+        own_timed = sorted({float(ts) for _, ts, _ in self.items if ts is not None})
+        self._has_unknown: bool = any(ts is None for _, ts, _ in self.items)
+        self.T: tuple[float, ...] = (
+            (tuple(own_timed) if own_timed else (0.0,)) if T is None else _normalize_eval_times(T)
+        )
+        needed_times = sorted(set(own_timed) | (set(self.T) if self._has_unknown else set()))
+        self.times = tuple(needed_times) if times is None else tuple(times)
+        missing = [t for t in needed_times if t not in self.times]
         if missing:
             raise ValueError(f"times 里没有这些所见的时刻：{missing}")
         if self.weight_mode == WEIGHT_MODE_S12:
             self.weights, self.series = compute_series_weights(
-                [(str(o.id), float(ts)) for o, ts, _ in self.items],
+                [(str(o.id), (None if ts is None else float(ts))) for o, ts, _ in self.items],
                 rho_inf=rho_inf,
                 tau_h=tau_h,
             )
@@ -498,7 +552,11 @@ class Findings:
                 oid: {"n": cnt, "n_eff": float(cnt), "weight": 1.0}
                 for oid, cnt in groups_old.items()
             }
-        self.labels = [f"{o.id} @ {t:g} h" for o, t, _, _ in self.readings]
+        # 临时读法：带时刻所见标签沿用 "{o.id} @ {t:g} h"；时刻不明所见无数值采样时刻，写作 "{o.id} @ 时刻不明"。
+        self.labels = [
+            f"{o.id} @ 时刻不明" if t is None else f"{o.id} @ {t:g} h"
+            for o, t, _, _ in self.readings
+        ]
         self.inputs_at = inputs_at or (lambda t: {})
         self.problems: list[str] = []
         self.last_pos_obs_zero_curv_count: int = 0
@@ -517,11 +575,77 @@ class Findings:
         zero_curv_cnt = 0
         nonpos_log_cnt = 0
         use_weights = self.weight_mode == WEIGHT_MODE_S12
+        if not self._has_unknown:
+            for k, t in enumerate(self.times):
+                mine = [i for i, (_, ts, _) in enumerate(self.items) if ts == t]
+                if not mine:
+                    continue
+                st = lk.State(self.c, ys[k], present[k], input_vector(self.c, self.inputs_at(t)), slopes=slopes, t=t)
+                for i in mine:
+                    o, _, r = self.items[i]
+                    pred = lk.predict(o, st)
+                    if not pred.ok:
+                        self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
+                        continue
+                    value, d = lk.loglik(o, pred, r)
+                    # 临时读法：约定第 9 节细则 7（835 行）写 w_m「用于总对数似然求和（w_m ell_m）、梯度（w_m grad ell_m）、曲率行（sqrt(w_m)）」；
+                    # read 返回的首项 each[i] 保留单条未加权对数似然 ell_m（供 finding_logliks 的 ln_p_0 / ln_p_star 及 each() 读取），
+                    # 总分 total 累加 w_m * ell_m，梯度累加 (w_m * d) * slope，两种曲率口径的行均乘 sqrt(w_m)；old 开关下不乘权、逐位不变。
+                    each[i] = value
+                    if use_weights:
+                        w = float(self.weights[i])
+                        total += w * value
+                        if slopes:
+                            slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
+                            grad[k] += (w * d) * slope
+                            row = float(self._sqrt_weights[i]) * information_row(o, pred, r, slope, mode)
+                            rows[k].append(row)
+                    else:
+                        total += value
+                        if slopes:
+                            slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
+                            grad[k] += d * slope
+                            row = information_row(o, pred, r, slope, mode)
+                            rows[k].append(row)
+                    if slopes and track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
+                        if student_t_positive_observed_is_zero(o, pred, r):
+                            zero_curv_cnt += 1
+                            if (
+                                o.noise.on == "log"
+                                and o.resolution is not None
+                                and math.isfinite(float(r.value))
+                                and float(r.value) <= 0.0
+                                and np.all(np.isfinite(row))
+                            ):
+                                nonpos_log_cnt += 1
+            if track_pos_obs:
+                self.last_pos_obs_zero_curv_count = zero_curv_cnt
+                self.last_pos_obs_nonpositive_log_reading_count = nonpos_log_cnt
+            return each, total, grad, rows
+
+        t_slots = [self.times.index(tk) for tk in self.T]
+        state_cache: dict[int, lk.State] = {}
+
+        def _state_at_slot(slot_idx: int) -> lk.State:
+            st_cached = state_cache.get(slot_idx)
+            if st_cached is None:
+                t_val = self.times[slot_idx]
+                st_cached = lk.State(
+                    self.c,
+                    ys[slot_idx],
+                    present[slot_idx],
+                    input_vector(self.c, self.inputs_at(t_val)),
+                    slopes=slopes,
+                    t=t_val,
+                )
+                state_cache[slot_idx] = st_cached
+            return st_cached
+
         for k, t in enumerate(self.times):
-            mine = [i for i, (_, ts, _) in enumerate(self.items) if ts == t]
+            mine = [i for i, (_, ts, _) in enumerate(self.items) if ts is not None and ts == t]
             if not mine:
                 continue
-            st = lk.State(self.c, ys[k], present[k], input_vector(self.c, self.inputs_at(t)), slopes=slopes, t=t)
+            st = _state_at_slot(k)
             for i in mine:
                 o, _, r = self.items[i]
                 pred = lk.predict(o, st)
@@ -529,25 +653,14 @@ class Findings:
                     self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
                     continue
                 value, d = lk.loglik(o, pred, r)
-                # 临时读法：约定第 9 节细则 7（835 行）写 w_m「用于总对数似然求和（w_m ell_m）、梯度（w_m grad ell_m）、曲率行（sqrt(w_m)）」；
-                # read 返回的首项 each[i] 保留单条未加权对数似然 ell_m（供 finding_logliks 的 ln_p_0 / ln_p_star 及 each() 读取），
-                # 总分 total 累加 w_m * ell_m，梯度累加 (w_m * d) * slope，两种曲率口径的行均乘 sqrt(w_m)；old 开关下不乘权、逐位不变。
                 each[i] = value
-                if use_weights:
-                    w = float(self.weights[i])
-                    total += w * value
-                    if slopes:
-                        slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
-                        grad[k] += (w * d) * slope
-                        row = float(self._sqrt_weights[i]) * information_row(o, pred, r, slope, mode)
-                        rows[k].append(row)
-                else:
-                    total += value
-                    if slopes:
-                        slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
-                        grad[k] += d * slope
-                        row = information_row(o, pred, r, slope, mode)
-                        rows[k].append(row)
+                w = float(self.weights[i])
+                total += w * value
+                if slopes:
+                    slope = np.asarray(pred.slope, dtype=float)
+                    grad[k] += (w * d) * slope
+                    row = float(self._sqrt_weights[i]) * information_row(o, pred, r, slope, mode)
+                    rows[k].append(row)
                 if slopes and track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
                     if student_t_positive_observed_is_zero(o, pred, r):
                         zero_curv_cnt += 1
@@ -559,6 +672,93 @@ class Findings:
                             and np.all(np.isfinite(row))
                         ):
                             nonpos_log_cnt += 1
+
+        K = len(self.T)
+        log_K = math.log(float(K))
+        for i, (o, ts, r) in enumerate(self.items):
+            if ts is not None:
+                continue
+            preds_k: list[lk.Prediction] = []
+            failed_pred = False
+            for tk, slot_k in zip(self.T, t_slots):
+                st_k = _state_at_slot(slot_k)
+                pred_k = lk.predict(o, st_k)
+                if not pred_k.ok:
+                    # 临时读法：约定第 9 节细则 5 第 2 款（829 行）在 T 全部 K 个时点上等权平均，未单列某时点预测算不出时能否跳过；
+                    # 按不丢时点、不改分母 K 读作整条读数失效，记入 self.problems 且 each[i] 保持 -inf。
+                    self.problems.append(f"{o.id} @ 时刻不明 (t={tk:g} h): {pred_k.problem}")
+                    failed_pred = True
+                    break
+                preds_k.append(pred_k)
+            if failed_pred:
+                continue
+
+            vals_k: list[float] = []
+            ds_k: list[float] = []
+            for pred_k in preds_k:
+                val_k, d_k = lk.loglik(o, pred_k, r)
+                vals_k.append(float(val_k))
+                ds_k.append(float(d_k))
+
+            # 临时读法：约定第 9 节细则 5 第 2 款（830 行）写 omega_{m,k} = pi_{m,k} * gamma_{m,k}（跳过宽尾时 gamma_{m,k} = 1）；
+            # 当前代码库尚未接入细则 2 连续量宽尾混合（带时刻所见亦为 gamma_m = 1），此处统一取 omega_{m,k} = pi_{m,k} = p_{m,k} / sum_j p_{m,j}。
+            if K == 1:
+                value = vals_k[0]
+                omegas = [1.0]
+            elif any(math.isnan(v) for v in vals_k):
+                value = math.nan
+                omegas = [math.nan] * K
+            else:
+                max_v = max(vals_k)
+                if max_v == -math.inf:
+                    value = -math.inf
+                    omegas = [1.0 / float(K)] * K
+                elif max_v == math.inf:
+                    value = math.inf
+                    omegas = [math.nan] * K
+                else:
+                    exps = [math.exp(v - max_v) for v in vals_k]
+                    sum_exps = float(math.fsum(exps))
+                    value = max_v + math.log(sum_exps) - log_K
+                    omegas = [e / sum_exps for e in exps]
+
+            each[i] = value
+            w = float(self.weights[i])
+            total += w * value
+            if slopes:
+                all_zero_pos_curv = True
+                all_rows_finite = True
+                for slot_k, pred_k, val_k, d_k, omega_k in zip(t_slots, preds_k, vals_k, ds_k, omegas):
+                    slope_k = np.asarray(pred_k.slope, dtype=float)
+                    if val_k == -math.inf and math.isfinite(value) and omega_k == 0.0 and np.all(np.isfinite(slope_k)):
+                        # 临时读法：当某时点 p_{m,k} = 0（ell_{m,k} = -inf）而其余时点存在有限 p_{m,j} > 0 且状态导数有限时，
+                        # 按 (1 / sum_j p_{m,j}) grad p_{m,k} -> 0 的精确极限取该时点梯度贡献 0 与全零曲率行，避免 0 * inf = NaN。
+                        row_k = np.zeros(n, dtype=float)
+                    else:
+                        grad[slot_k] += (w * omega_k * d_k) * slope_k
+                        scale_k = math.nan if math.isnan(omega_k) else math.sqrt(max(0.0, w * omega_k))
+                        row_k = scale_k * information_row(o, pred_k, r, slope_k, mode)
+                    rows[slot_k].append(row_k)
+                    if track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
+                        if not student_t_positive_observed_is_zero(o, pred_k, r):
+                            all_zero_pos_curv = False
+                        if not np.all(np.isfinite(row_k)):
+                            all_rows_finite = False
+                # 临时读法：约定 12.2 第 2 条（977、984 行）终点零曲率 student_t 条数与非正对数读数计数按「所见条数」计（每条最多计 1）：
+                # 时刻不明未删失 student_t 所见在 T 全部时点正部观测信息均为 0（整条曲率清零）时 pos_obs_zero_curv_count += 1；
+                # on: log 带 resolution 且 y <= 0 且各时点曲率行均有限时 pos_obs_nonpositive_log_reading_count += 1。
+                if track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
+                    if all_zero_pos_curv:
+                        zero_curv_cnt += 1
+                        if (
+                            o.noise.on == "log"
+                            and o.resolution is not None
+                            and math.isfinite(float(r.value))
+                            and float(r.value) <= 0.0
+                            and all_rows_finite
+                        ):
+                            nonpos_log_cnt += 1
+
         if track_pos_obs:
             self.last_pos_obs_zero_curv_count = zero_curv_cnt
             self.last_pos_obs_nonpositive_log_reading_count = nonpos_log_cnt
@@ -586,6 +786,7 @@ class Findings:
             self.times,
             weight_mode=self.weight_mode,
             config=self._config,
+            T=self.T,
         )
 
 
