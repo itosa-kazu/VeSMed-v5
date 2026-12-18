@@ -22,7 +22,10 @@ def _num(v: float) -> str:
     return f"{v:g}"
 
 
-def _when(t_h: float) -> str:
+def _when(t_h: float | None) -> str:
+    # 临时读法（卡 2a）：时刻不明所见在时刻栏印「时刻不明」，原文那几个字继续由下一行既有「（时刻原文：…）」原样印出；带时刻所见输出逐字节不变。
+    if t_h is None:
+        return "时刻不明"
     day = t_h / TIME_UNITS["day"]
     return f"{_num(t_h)} h（第 {_num(day)} 天）" if day == int(day) else f"{_num(t_h)} h"
 
@@ -49,7 +52,7 @@ def lines(ci: CaseInput, names: Names) -> list[str]:
            "时刻的读法：就诊那一刻 = 0 h，之前为负；写「第 d 天」的按 d × 24 h（就诊那天 = 第 0 天，同一钟点）；"
            "写了小时的照用。一段时间按 1 天 = 24 h、1 周 = 168 h、1 年 = 8766 h（约定 0.4）。",
            "就诊那一刻（原文）：" + (_quote(ci.t0_text) if ci.t0_text else "抽取没写"), ""]
-    found = sorted(ci.findings, key=lambda f: (f.t_h, f.index))
+    found = sorted(ci.findings, key=lambda f: (f.time_unknown, 0.0 if f.t_h is None else f.t_h, f.index))
     out.append(f"一、所见 {len(found)} 条（按时刻）")
     no_unit = []
     for f in found:

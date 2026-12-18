@@ -53,6 +53,51 @@ _CURVATURE_MODES: tuple[str, str] = (
 # 所见读到未编入 c.inputs 的外部输入（bg.* / input.*）时的停名常量与异常（全仓只在这一处定义）。
 OBS_INPUT_UNDECLARED = "OBS_INPUT_UNDECLARED"
 
+# 临时读法（卡 2a）：约定第 9 节细则 5 第 2 款定义了时刻不明所见的打分公式，但本卡只放开读入与印表、不改打分层；
+# 未规定卡 2b 接通前的停名常量、安放位置与非零退出码，此处统一定义 FINDING_TIME_UNKNOWN_NOT_BUILT 与专用退出码 7（全仓只在这一处定义，别处一律引用，与 ask 既有退出码 0/1/3/4/5/6 区分）。
+FINDING_TIME_UNKNOWN_NOT_BUILT = "FINDING_TIME_UNKNOWN_NOT_BUILT"
+EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT = 7
+
+
+class UnknownFindingTimeNotBuilt(ValueError):
+    """时刻不明的所见走到了要算分或取时刻的地方（卡 2b 尚未实现）。"""
+
+    def __init__(self, items: Sequence[tuple[int, str]]):
+        pairs = tuple((int(idx), str(oid)) for idx, oid in items)
+        if not pairs:
+            raise ValueError("UnknownFindingTimeNotBuilt 至少要有一条 (index, observation_id)")
+        self.stop_name: str = FINDING_TIME_UNKNOWN_NOT_BUILT
+        self.items: tuple[tuple[int, str], ...] = pairs
+        words = "\n".join(
+            f"{FINDING_TIME_UNKNOWN_NOT_BUILT}：findings[{idx}]（第 {idx + 1} 条所见）{oid}："
+            "时刻不明的所见还没有进账的写法（卡 2b）"
+            for idx, oid in pairs
+        )
+        super().__init__(words)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "stop_name": self.stop_name,
+            "items": [{"index": idx, "observation_id": oid} for idx, oid in self.items],
+        }
+
+
+def check_known_finding_times(items: Sequence[Any]) -> None:
+    """凡是要用所见时刻的打分入口，遇到时刻不明（``t is None``）一律按 ``FINDING_TIME_UNKNOWN_NOT_BUILT`` 停。"""
+    unknown: list[tuple[int, str]] = []
+    for pos, item in enumerate(items):
+        if hasattr(item, "observation_id") and hasattr(item, "t_h"):
+            if item.t_h is None:
+                idx = int(getattr(item, "index", pos))
+                unknown.append((idx, str(item.observation_id)))
+        else:
+            o, t_val = item[0], item[1]
+            if t_val is None:
+                oid = getattr(o, "id", None)
+                unknown.append((pos, str(oid) if oid is not None else str(o)))
+    if unknown:
+        raise UnknownFindingTimeNotBuilt(unknown)
+
 
 class UndeclaredObsInput(ValueError):
     """所见读了不在编译后 ``c.inputs`` 里的外部输入（``bg.*`` / ``input.*``）。"""
@@ -314,6 +359,7 @@ class Findings:
     def __init__(self, c, readings: Sequence[tuple[Any, float, Any, str | None]],
                  inputs_at: Callable[[float], Mapping[str, Any]] | None = None, times: Sequence[float] | None = None):
         self.c, self.readings = c, list(readings)
+        check_known_finding_times(self.readings)
         check_obs_inputs(self.c, [o for o, _, _, _ in self.readings])
         self.items = [(o, lk.state_time(o, t), lk.reading(o, raw, unit)) for o, t, raw, unit in self.readings]
         own = sorted({ts for _, ts, _ in self.items})

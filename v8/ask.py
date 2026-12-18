@@ -164,7 +164,15 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         steps.stop(row, cs.words)
         res["case_stop"] = {**cs.to_dict(), "exit_code": case_io.EXIT_CASE_REFUSED}
         return finish()
-    readings = ci.readings(os_.entries)
+    try:
+        readings = ci.readings(os_.entries)
+    except laplace_glue.UnknownFindingTimeNotBuilt as e:
+        steps.stop(row, str(e))
+        res["unknown_time_stop"] = {
+            **e.to_dict(),
+            "exit_code": laplace_glue.EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT,
+        }
+        return finish()
     entries = ci.treatment_entries()
     plan, found = treatment.read(m.treatments, entries, ci.age_years, case_io.reference_age(names))
     res["readings_used"] = len(readings)
@@ -220,7 +228,15 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
                 t_holder.setdefault("differ", set()).update(differ)
         return cache_in[t]
 
-    lik = laplace_glue.Findings(c, readings, inputs_at=inputs_at)
+    try:
+        lik = laplace_glue.Findings(c, readings, inputs_at=inputs_at)
+    except laplace_glue.UnknownFindingTimeNotBuilt as e:
+        steps.stop(row, str(e))
+        res["unknown_time_stop"] = {
+            **e.to_dict(),
+            "exit_code": laplace_glue.EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT,
+        }
+        return finish()
     t0 = min(0.0, min(lik.times))
     t_last = max(lik.times)
     ahead_t = [t_last + a for a in ahead]
@@ -485,6 +501,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if "case_stop" in res:
         return res["case_stop"]["exit_code"]
+    if "unknown_time_stop" in res:
+        return res["unknown_time_stop"]["exit_code"]
     return res["s12"]["exit_code"] if "s12" in res else 0
 
 
