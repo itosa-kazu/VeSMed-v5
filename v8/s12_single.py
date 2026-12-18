@@ -47,7 +47,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from . import background, disease as D, laplace_glue, model_config, s12_axis, s12_base, s12_sweep
+from . import background, disease as D, laplace_glue, likelihood, model_config, s12_axis, s12_base, s12_sweep
 from .flux_compile import HOURS_PER_YEAR
 from .flux_schema import CLOCK
 
@@ -809,8 +809,8 @@ class SingleResult:
 # ------------------------------------ observation subset & cached L1 glue ---
 
 def _extract_readings(
-    given: s12_sweep.CoarseSet | laplace_glue.Findings | Sequence[tuple[Any, float, Any, str | None]],
-) -> tuple[tuple[Any, float, Any, str | None], ...]:
+    given: s12_sweep.CoarseSet | laplace_glue.Findings | Sequence[tuple[Any, float | None, Any, str | None]],
+) -> tuple[tuple[Any, float | None, Any, str | None], ...]:
     if isinstance(given, s12_sweep.CoarseSet):
         return tuple(given.readings)
     if isinstance(given, laplace_glue.Findings):
@@ -818,7 +818,18 @@ def _extract_readings(
     return tuple(given)
 
 
-def _reading_key(item: tuple[Any, float, Any, str | None]) -> tuple[Any, float, tuple[str, Any], str | None]:
+def _extract_coarse_T(
+    given: s12_sweep.CoarseSet | laplace_glue.Findings | Sequence[tuple[Any, float | None, Any, str | None]],
+) -> tuple[float, ...]:
+    if isinstance(given, s12_sweep.CoarseSet):
+        return tuple(given.times) if given.times else (s12_sweep.T0_CASE,)
+    if isinstance(given, laplace_glue.Findings):
+        return tuple(given.T)
+    timed = sorted({likelihood.state_time(o, float(t)) for o, t, _, _ in given if t is not None})
+    return tuple(timed) if timed else (s12_sweep.T0_CASE,)
+
+
+def _reading_key(item: tuple[Any, float | None, Any, str | None]) -> tuple[Any, float | None, tuple[str, Any], str | None]:
     o, t, raw, unit = item
     oid = getattr(o, "id", id(o))
     if isinstance(raw, bool):
@@ -829,7 +840,8 @@ def _reading_key(item: tuple[Any, float, Any, str | None]) -> tuple[Any, float, 
     else:
         rkey = ("str", str(raw))
     ukey = None if unit is None else str(unit)
-    return (oid, float(t), rkey, ukey)
+    tkey = None if t is None else float(t)
+    return (oid, tkey, rkey, ukey)
 
 
 def _check_coarse_subset(
@@ -997,12 +1009,18 @@ def evaluate_single(
 
     obs_readings = _extract_readings(readings)
     c_readings = _extract_readings(coarse_readings)
+    coarse_T = _extract_coarse_T(coarse_readings)
     coarse_equals_all = _check_coarse_subset(obs_readings, c_readings)
     findings = (
         readings
         if isinstance(readings, laplace_glue.Findings)
         else s12_axis.make_findings(base, obs_readings, config=config)
     )
+    # 临时读法：约定 12.2 第 3 条（995 行）与 12.4 第 5 条（1067–1069 行）下，若留一法拿掉唯一一条就诊后带时刻读数且集合内含时刻不明读数，
+    # 剩余读数多重集虽与 M_coarse 相同，但全时程 Findings.T 仍保留完整 T_all（含就诊后时刻），而 12.1 粗扫仅存 T_coarse 切片状态；
+    # 故含时刻不明读数时须同时满足 tuple(findings.T) == coarse_T 方可判 M_coarse == M 零前推复用保留一级格。
+    if coarse_equals_all and any(t is None for _, t, _, _ in obs_readings):
+        coarse_equals_all = tuple(findings.T) == coarse_T
 
     if len(ds.cells) != ds.n_u * ds.n_xi:
         raise ValueError(f"{did}: 一级格数 {len(ds.cells)} 与 n_u * n_xi = {ds.n_u * ds.n_xi} 不一致")
@@ -1081,11 +1099,11 @@ def evaluate_single(
     tail_courses: dict[tuple[int, int], s12_sweep.FallbackCourse] = {}
 
     if tail_plan.triggered and not tail_plan.empty_interval:
-        scorer = s12_sweep.prepare_fallback_scorer(dm, base, did, c_readings, config)
+        scorer = s12_sweep.prepare_fallback_scorer(dm, base, did, coarse_readings, config)
         n_orig = len(orig_l1_cells)
         for offset, spec in enumerate(tail_plan.specs):
             ev = s12_sweep.eval_fallback_node(
-                dm, base, did, spec.u, spec.xi, c_readings, config,
+                dm, base, did, spec.u, spec.xi, coarse_readings, config,
                 a=spec.a, b=spec.b, scorer=scorer,
             )
             ode_walks_step_a += ev.ode_walks

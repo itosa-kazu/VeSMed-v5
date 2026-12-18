@@ -471,6 +471,70 @@ observations:
         self.assertEqual(a4["status"], S12S.DUAL_NOT_BUILT)
         self.assertEqual(a4["pairs"], [])
 
+    def test_empty_disease_list_and_none_audit_fields_serialize_to_json_null(self):
+        cfg = _cfg()
+        # 1) Empty disease list (coarse_l1={}) + findings=None: unrefined_minus_refined, refined_minus_unrefined,
+        #    max_residual_nats, and posterior.catchall are all None -> to_dict / summary_* must not crash and write null.
+        res_empty = S12S.run_single_search(
+            h0=S12S.H0Outcome(valid=True, evidence=-2.5),
+            coarse_l1={},
+            eval_single=lambda d: _outcome(d, 0.0),
+            config=cfg,
+        )
+        self.assertIsNone(res_empty.audit.single_unrefined_minus_refined)
+        self.assertIsNone(res_empty.audit.single_refined_minus_unrefined)
+        self.assertIsNone(res_empty.audit.max_residual_nats)
+        self.assertIsNone(res_empty.posterior.catchall)
+
+        aud_empty = json.loads(json.dumps(res_empty.audit.to_dict(), allow_nan=False))
+        self.assertIsNone(aud_empty["item2_coarse_gap"]["single_max_refined_coarse"])
+        self.assertIsNone(aud_empty["item2_coarse_gap"]["single_max_unrefined_coarse"])
+        self.assertIsNone(aud_empty["item2_coarse_gap"]["single_unrefined_minus_refined"])
+        self.assertIsNone(aud_empty["item2_coarse_gap"]["single_refined_minus_unrefined"])
+        self.assertIsNone(aud_empty["item3_best_trajectory_residuals"]["max_residual_nats"])
+
+        post_empty = json.loads(json.dumps(res_empty.summary_posterior(), allow_nan=False))
+        self.assertIsNone(post_empty["catchall"])
+        ss_empty = json.loads(json.dumps(res_empty.summary_single_search(), allow_nan=False))
+        self.assertEqual(ss_empty["refined_count"], 0)
+        h0_empty = json.loads(json.dumps(S12S.summarize_h0(res_empty.h0, elapsed_s=None), allow_nan=False))
+        self.assertIsNone(h0_empty["elapsed_s"])
+
+        # 2) All diseases refined (zero unrefined diseases): single_unrefined_minus_refined serializes to JSON null
+        res_all_ref = S12S.run_single_search(
+            h0=S12S.H0Outcome(valid=True, evidence=-4.0),
+            coarse_l1={"d_only": -3.0},
+            eval_single=lambda d: _outcome(d, -2.0),
+            config=cfg,
+        )
+        self.assertEqual(res_all_ref.unrefined_valid, ())
+        aud_all_ref = json.loads(json.dumps(res_all_ref.audit.to_dict(), allow_nan=False))
+        self.assertIsNone(aud_all_ref["item2_coarse_gap"]["single_max_unrefined_coarse"])
+        self.assertIsNone(aud_all_ref["item2_coarse_gap"]["single_unrefined_minus_refined"])
+        self.assertIsNone(aud_all_ref["item2_coarse_gap"]["single_refined_minus_unrefined"])
+        self.assertIsNone(aud_all_ref["item3_best_trajectory_residuals"]["max_residual_nats"])
+        sr_sum = json.loads(
+            json.dumps(S12S.summarize_single(res_all_ref.single_results["d_only"], -3.0, elapsed_s=None), allow_nan=False)
+        )
+        self.assertIsNone(sr_sum["elapsed_s"])
+
+        # 3) End-to-end CLI s12 on an empty diseases/ directory writes result.json with null coarse-gap fields
+        from test_ask import case_file, toy_root
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = toy_root(tmp)
+            for d_yaml in (root / "diseases").glob("*.yaml"):
+                d_yaml.unlink()
+            out = Path(tmp) / "out_empty_diseases"
+            rc = ask.main([str(case_file(tmp)), str(root), "--out", str(out), "--search", "s12"])
+            res_cli = json.loads((out / "result.json").read_text(encoding="utf-8"))
+
+        self.assertNotIn("crash", res_cli, res_cli.get("traceback"))
+        self.assertEqual(rc, s12.EXIT_NOT_BUILT)
+        a2_cli = res_cli["s12"]["audit"]["item2_coarse_gap"]
+        self.assertIsNone(a2_cli["single_unrefined_minus_refined"])
+        self.assertIsNone(a2_cli["single_refined_minus_unrefined"])
+
     def test_s12_end_to_end_with_unlisted_stops_at_12_3_without_trajectories_in_json(self):
         from test_ask import case_file, toy_root
 

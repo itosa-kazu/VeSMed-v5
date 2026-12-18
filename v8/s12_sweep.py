@@ -342,8 +342,11 @@ def area_logsumexp(areas: np.ndarray | Sequence[float], log_values: np.ndarray |
     return float(top + math.log(float(np.sum(np.exp(terms - top)))))
 
 
-def coarse_observations(readings: Sequence[tuple[Any, float, Any, str | None]], plan: treatment.Plan) -> CoarseSet:
-    """12.1 line 916: t_tx_first, M_sweep, M_coarse, and Delta_post."""
+def coarse_observations(
+    readings: Sequence[tuple[Any, float | None, Any, str | None]],
+    plan: treatment.Plan,
+) -> CoarseSet:
+    """12.1 line 931: t_tx_first, M_sweep,timed, M_coarse, T_coarse, and Delta_post."""
     tx_candidates: list[float] = []
     for g in plan.given:
         if g.start_h is not None and g.on >= T0_CASE:
@@ -353,18 +356,30 @@ def coarse_observations(readings: Sequence[tuple[Any, float, Any, str | None]], 
     t_tx_first = min(tx_candidates, default=math.inf)
 
     all_readings = list(readings)
-    laplace_glue.check_known_finding_times(all_readings)
-    state_times_each = [likelihood.state_time(o, float(t)) for o, t, _, _ in all_readings]
-    m_sweep = tuple(i for i, tm in enumerate(state_times_each) if tm <= t_tx_first)
+    state_times_each: list[float | None] = [
+        None if t is None else likelihood.state_time(o, float(t))
+        for o, t, _, _ in all_readings
+    ]
+    m_sweep = tuple(i for i, tm in enumerate(state_times_each) if tm is not None and tm <= t_tx_first)
     if m_sweep:
-        m_coarse = m_sweep
+        # 临时读法：约定 12.1 第 3 条（931 行）M_sweep,timed 非空时 M_coarse = M_sweep,timed U M_unknown；
+        # 此处保持入选读数在原病例 readings 中的先后下标序。
+        m_coarse = tuple(i for i, tm in enumerate(state_times_each) if tm is None or tm <= t_tx_first)
         sweep_nonempty = True
     else:
         m_coarse = tuple(range(len(all_readings)))
         sweep_nonempty = False
 
     chosen_readings = tuple(all_readings[i] for i in m_coarse)
-    chosen_times = tuple(sorted({state_times_each[i] for i in m_coarse}))
+    timed_in_coarse = sorted({float(state_times_each[i]) for i in m_coarse if state_times_each[i] is not None})
+    # 临时读法：含所见但无带时刻所见时按约定 12.1 第 3 条（931 行）取 T_coarse = (t0,) = (0.0,)；
+    # 仅在传入 0 条所见的空序列 [] 时保留 times = () 与既有空集行为逐位一致。
+    if timed_in_coarse:
+        chosen_times: tuple[float, ...] = tuple(timed_in_coarse)
+    elif chosen_readings:
+        chosen_times = (T0_CASE,)
+    else:
+        chosen_times = ()
     delta_post = max(0.0, max((tm - T0_CASE for tm in chosen_times), default=0.0))
     return CoarseSet(
         t_tx_first=t_tx_first,
@@ -617,7 +632,7 @@ class _CoarseCasePrep:
 def _prepare_coarse_case(
     dm: disease.DiseaseModel,
     base: s12_base.PreBase,
-    coarse_readings: CoarseSet | Sequence[tuple[Any, float, Any, str | None]],
+    coarse_readings: CoarseSet | laplace_glue.Findings | Sequence[tuple[Any, float | None, Any, str | None]],
     config: model_config.Config,
 ) -> _CoarseCasePrep:
     """Shared case-level 12.1 M_coarse tolerances, inputs, findings, P_H0 slice cache and onset builder."""
@@ -637,12 +652,17 @@ def _prepare_coarse_case(
 
     if isinstance(coarse_readings, CoarseSet):
         c_readings = coarse_readings.readings
-        laplace_glue.check_known_finding_times(c_readings)
+        c_times = coarse_readings.times
+        c_T = c_times if c_times else (T0_CASE,)
+    elif isinstance(coarse_readings, laplace_glue.Findings):
+        c_readings = tuple(coarse_readings.readings)
+        c_T = coarse_readings.T
         c_times = coarse_readings.times
     else:
         c_readings = tuple(coarse_readings)
-        laplace_glue.check_known_finding_times(c_readings)
-        c_times = tuple(sorted({likelihood.state_time(o, float(t)) for o, t, _, _ in c_readings}))
+        timed_ts = sorted({likelihood.state_time(o, float(t)) for o, t, _, _ in c_readings if t is not None})
+        c_T = tuple(timed_ts) if timed_ts else (T0_CASE,)
+        c_times = c_T if c_readings else ()
 
     def obs_inputs_at(t: float) -> dict[str, Any]:
         if t >= T0_CASE:
@@ -658,6 +678,7 @@ def _prepare_coarse_case(
         times=c_times,
         weight_mode=laplace_glue.WEIGHT_MODE_S12,
         config=config,
+        T=c_T,
     )
     p_h0_points = {tm: base.p_h0(tm) for tm in c_times}
     build_onset = hypotheses.onsets_for(dm, c, lambda _did: (lambda _t: (0.0, 0.0, 0.0)))
@@ -1229,13 +1250,14 @@ def summary(result: SweepResult) -> dict[str, Any]:
             f"与 m_coarse.readings 长度（{len(mc.readings)}）不一致"
         )
     # 临时读法：结果文件 coarse_sweep 段为粗扫所见集合 M_coarse 附上逐条证据权 m_coarse_weights、逐条明细 m_coarse_findings 与按项汇总的
-    # m_coarse_observation_series（{observation_id: {n, n_eff, weight}}），与第一层全集 M_all 的 findings[*].weight、observation_series 写法一致。
+    # m_coarse_observation_series（{observation_id: {n, n_eff, weight}}），与第一层全集 M_all 的 findings[*].weight、observation_series 写法一致；
+    # 时刻不明所见无单一状态读取时刻，m_coarse_findings[*].t_h 记 JSON null（None）。
     coarse_findings_out = [
         {
             "index": idx,
             "case_index": int(mc.m_coarse_indices[idx]),
             "observation_id": str(o.id),
-            "t_h": float(likelihood.state_time(o, float(t))),
+            "t_h": None if t is None else float(likelihood.state_time(o, float(t))),
             "weight": float(result.coarse_weights[idx]),
         }
         for idx, (o, t, _, _) in enumerate(mc.readings)

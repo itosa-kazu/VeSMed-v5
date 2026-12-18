@@ -337,7 +337,7 @@ class CaseInputs:
     age_years: float
     reported: Mapping[str, Mapping[str, Any]]
     treatments: Sequence[Mapping[str, Any]]
-    t_obs: Sequence[float]                 # every finding's time on the case clock
+    t_obs: Sequence[float | None]          # every finding's time on the case clock (None when unknown)
 
 
 def onsets_of(jumps) -> tuple[integrate_sens.Onset, ...]:
@@ -354,7 +354,8 @@ def pre_base(model, config, case: CaseInputs) -> PreBase:
     if len(ages) != 1:
         raise BaseStop("setup", [Problem("(模型)", None, "reference_age_years", f"要恰好一个值，读到 {ages}")])
     ref, age_t0 = float(ages[0]), float(case.age_years)
-    early = [t for t in case.t_obs if t < -age_t0 * HOURS_PER_YEAR]
+    timed_obs = [float(t) for t in case.t_obs if t is not None]
+    early = [t for t in timed_obs if t < -age_t0 * HOURS_PER_YEAR]
     if early:
         raise BaseStop("setup", [Problem("(病例)", None, "所见时刻", f"{len(early)} 条所见早于出生（最早 {min(early):.10g} h），"
                                          "约定 6.2：物理不可能的病例时间，停下报错")])
@@ -402,7 +403,7 @@ def pre_base(model, config, case: CaseInputs) -> PreBase:
         raise BaseStop("chronic", r.stopped, r.halt)
     at_t0 = Point(0.0, r.y_end, r.present_end.copy(), r.S_end[:, :len(axes)].copy())
     seconds = {"chronic": time.perf_counter() - clock}
-    t_obs_max = max(case.t_obs, default=-math.inf)
+    t_obs_max = max(timed_obs, default=0.0)
     post_args, replay_post = None, None
     clock = time.perf_counter()
     if t_obs_max > 0.0:
