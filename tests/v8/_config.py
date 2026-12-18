@@ -1,5 +1,5 @@
-"""A model_config.yaml for the toy models of the tests (写法约定 t6q 0.1: every model directory has one; without it the
-model is not read).  Given numbers: the values of model/model_config.yaml (5 + 56 keys), comments left out.
+"""A model_config.yaml for the toy models of the tests (写法约定 t6r 0.1: every model directory has one; without it the
+model is not read).  Given numbers: the values of model/model_config.yaml (5 + 61 keys), comments left out.
 ``write(root)`` puts it at the top of a model directory unless the test wrote its own."""
 from __future__ import annotations
 
@@ -18,6 +18,11 @@ inference_config:
   ode_rtol_chronic: 1.0e-6
   ode_rtol_acute: 1.0e-5
   ode_atol_zero: 1.0e-6
+  series_corr_floor: 0.5
+  series_corr_tau_h: 72.0
+  surprise_eps: 0.05
+  surprise_wide_log_sd: 1.0
+  surprise_wide_lin_mult: 10.0
   quad_u_half_width: 3.7
   quad_xi_half_width: 3.5
   coarse_u_points: 25

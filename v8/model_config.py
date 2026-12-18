@@ -1,13 +1,13 @@
-"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6q 0.1).
+"""``model/model_config.yaml``: the model's global numbers and the inference's numbers (写法约定 t6r 0.1).
 
 0.1, literally: the file has two top-level sections; 「缺段、缺键、多出未识别键、类型错误或超出下方定义域均在加载时按
 `文件:行号: 键名: 哪里不对` 报错停下」.  ``model_config``: five keys, each 「必写有限正实数（> 0）」.  ``inference_config``:
-section 12's 56 scalar numbers (and 2.4's two step limits and three ODE tolerance keys; no list items), each key's type
-and range as 0.1 lists them: 28 「正整数类（int >= 1，严格须为 YAML 整数类型，不收 `2.0` 这类浮点数及布尔值）」, three of
-them also min <= max; 1 「非负整数类（int >= 0，严格须为 YAML 整数类型）」 (``refine_plateau_max_extra_cells``); 27 reals
-(``ax_refine_mass_cover`` in (0, 1.0]; ``dual_prop_prior_mix`` in (0, 1.0); ``refine_plateau_gap_nats`` and
-``dual_skip_high_residual_item_nats`` >= 0; the other 23 strictly > 0).  0.1 writes no order relation between the two
-step limits or among the three ODE tolerances, so none is checked.
+section 9/12's 61 scalar numbers (and 2.4's two step limits and three ODE tolerance keys; no list items), each key's
+type and range as 0.1 lists them: 28 「正整数类（int >= 1，严格须为 YAML 整数类型，不收 `2.0` 这类浮点数及布尔值）」, three of
+them also min <= max; 1 「非负整数类（int >= 0，严格须为 YAML 整数类型）」 (``refine_plateau_max_extra_cells``); 32 reals
+(``ax_refine_mass_cover`` in (0, 1.0]; ``dual_prop_prior_mix`` in (0, 1.0); ``series_corr_floor`` and ``surprise_eps``
+in [0.0, 1.0); ``refine_plateau_gap_nats`` and ``dual_skip_high_residual_item_nats`` >= 0; the other 26 strictly > 0).
+0.1 writes no order relation between the two step limits or among the three ODE tolerances, so none is checked.
 
 ``KEYS`` below is the one place in the program where these names, types and ranges are written: copied from 0.1
 key by key, nothing added.  A key added to 0.1 later is added there and nowhere else.  No key has a default: a key
@@ -40,17 +40,19 @@ FILE = "model_config.yaml"            # 0.1: model/model_config.yaml, at the top
 RULE = "约定 0.1"
 MODEL, INFERENCE = "model_config", "inference_config"
 # 现行约定版本，凡印「现行约定」的地方都读它，换约定只改这一处。
-CONVENTION = "t6q"
+CONVENTION = "t6r"
 
 # The kinds 0.1 gives (the words are 0.1's).
 POS_REAL = "有限正实数（> 0）"
 NONNEG_REAL = "有限实数（>= 0）"
 OPEN_ONE = "实数，0 < p < 1.0"
+# 临时读法：约定 0.1 第 38 行写「满足 0.0 <= p < 1.0」，照已有 OPEN_ONE = "实数，0 < p < 1.0" 的写法定报错类型名为 "实数，0.0 <= p < 1.0"。
+CLOSED_ZERO_OPEN_ONE = "实数，0.0 <= p < 1.0"
 OPEN_ONE_CLOSED = "实数，0 < p <= 1.0"
 POS_INT = "正整数（int >= 1）"
 NONNEG_INT = "非负整数（int >= 0）"
 
-# 写法约定 t6q 0.1, section by section, key by key, in 0.1's order (5 + 56 keys).
+# 写法约定 t6r 0.1, section by section, key by key, in 0.1's order (5 + 61 keys).
 KEYS: dict[str, dict[str, str]] = {
     MODEL: {
         "presentation_window_h": POS_REAL,
@@ -91,14 +93,19 @@ KEYS: dict[str, dict[str, str]] = {
         "post_rollout_samples": POS_INT,
         # 非负整数类（int >= 0，1 项）
         "refine_plateau_max_extra_cells": NONNEG_INT,
-        # 实数类（共 27 项）
+        # 实数类（共 32 项）
         "ax_refine_mass_cover": OPEN_ONE_CLOSED,
         "dual_prop_prior_mix": OPEN_ONE,
+        "series_corr_floor": CLOSED_ZERO_OPEN_ONE,
+        "surprise_eps": CLOSED_ZERO_OPEN_ONE,
         "refine_plateau_gap_nats": NONNEG_REAL,
         "dual_skip_high_residual_item_nats": NONNEG_REAL,
         "ode_rtol_chronic": POS_REAL,
         "ode_rtol_acute": POS_REAL,
         "ode_atol_zero": POS_REAL,
+        "series_corr_tau_h": POS_REAL,
+        "surprise_wide_log_sd": POS_REAL,
+        "surprise_wide_lin_mult": POS_REAL,
         "quad_u_half_width": POS_REAL,
         "quad_xi_half_width": POS_REAL,
         "coarse_max_lag_h": POS_REAL,
@@ -175,6 +182,8 @@ def _real_in(kind: str, x: float) -> bool:
         return x >= 0
     if kind == OPEN_ONE:
         return 0 < x < 1.0
+    if kind == CLOSED_ZERO_OPEN_ONE:
+        return 0.0 <= x < 1.0
     if kind == OPEN_ONE_CLOSED:
         return 0 < x <= 1.0
     raise KeyError(kind)
