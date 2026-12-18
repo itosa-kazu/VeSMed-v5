@@ -49,7 +49,12 @@ CLAUSE_ORDER: tuple[str, str, str] = (
 
 QUANTILE_PROBS: tuple[float, float, float] = (0.05, 0.50, 0.95)
 
-_json_num = s12_axis._json_num
+def _json_num(v: float | None) -> float | None:
+    if v is None:
+        return None
+    return s12_axis._json_num(v)
+
+
 _json_array = s12_axis._json_array
 
 
@@ -330,11 +335,15 @@ class ClauseStatus:
             "first_met_numbers": (
                 None
                 if self.first_met_numbers is None
-                else {k: (_json_num(v) if isinstance(v, float) else v) for k, v in self.first_met_numbers.items()}
+                else {
+                    k: (_json_num(v) if (v is None or isinstance(v, float)) else v)
+                    for k, v in self.first_met_numbers.items()
+                }
             ),
             "met_at_stop": bool(self.met_at_stop),
             "numbers_at_stop": {
-                k: (_json_num(v) if isinstance(v, float) else v) for k, v in self.numbers_at_stop.items()
+                k: (_json_num(v) if (v is None or isinstance(v, float)) else v)
+                for k, v in self.numbers_at_stop.items()
             },
         }
 
@@ -441,8 +450,8 @@ class AuditReport:
                 "high_residuals": [
                     {
                         "observation_id": str(it["observation_id"]),
-                        "t_h": _json_num(float(it["t_h"])),
-                        "residual_nats": _json_num(float(it["residual_nats"])),
+                        "t_h": _json_num(it["t_h"]),
+                        "residual_nats": _json_num(it["residual_nats"]),
                     }
                     for it in self.high_residuals
                 ],
@@ -461,7 +470,7 @@ def summarize_h0(
     elapsed_s: float | None = None,
 ) -> dict[str, Any]:
     """输出 H0 节点级精确指标与计数（不含整条状态轨迹或 H_ax / A 矩阵，避免撑大 result.json）。"""
-    elapsed_val = None if elapsed_s is None else _json_num(float(elapsed_s))
+    elapsed_val = _json_num(elapsed_s)
     if isinstance(h0, s12_axis.NodeResult):
         st = h0.stats
         act = h0.active
@@ -478,15 +487,13 @@ def summarize_h0(
             "f_star": _json_num(h0.f_star),
             "ln_z_nl": _json_num(h0.ln_z_nl),
             "grad_norm": _json_num(h0.grad_norm),
-            "q_rem_star": _json_num(st.get("q_rem_star")) if (ok and st.get("q_rem_star") is not None) else None,
+            "q_rem_star": _json_num(st.get("q_rem_star")) if ok else None,
             "stop_reason": st.get("stop_reason") if ok else None,
             "phase1_steps": int(st["phase1_steps"]) if (ok and st.get("phase1_steps") is not None) else None,
             "phase2_steps": int(st["phase2_steps"]) if (ok and st.get("phase2_steps") is not None) else None,
             "stop_stage": str(st["stop_stage"]) if (ok and st.get("stop_stage") is not None) else None,
             "switch_round": int(st["switch_round"]) if (ok and st.get("switch_round") is not None) else None,
-            "max_step_norm": (
-                _json_num(float(st["max_step_norm"])) if (ok and st.get("max_step_norm") is not None) else None
-            ),
+            "max_step_norm": _json_num(st.get("max_step_norm")) if ok else None,
             "pos_obs_zero_curv_count": (
                 int(st["pos_obs_zero_curv_count"])
                 if (ok and st.get("pos_obs_zero_curv_count") is not None)
@@ -524,7 +531,7 @@ def summarize_single(
     elapsed_s: float | None = None,
 ) -> dict[str, Any]:
     """输出单个已精算单病的节点级求积数与计数（不含 representative_trajectory 状态矩阵）。"""
-    elapsed_val = None if elapsed_s is None else _json_num(float(elapsed_s))
+    elapsed_val = _json_num(elapsed_s)
     if isinstance(sr, s12_single.SingleResult):
         act = sr.active_axes
         return {
@@ -626,7 +633,7 @@ class SingleSearchResult:
             "ranked": [[_label_key(k), float(p)] for k, p in self.posterior.ranked()],
             "log_evidence": {_label_key(k): _json_num(v) for k, v in self.posterior.log_evidence.items()},
             "by_disease": {did: float(p) for did, p in self.by_disease.items()},
-            "catchall": _json_num(self.posterior.catchall) if self.posterior.catchall is not None else None,
+            "catchall": _json_num(self.posterior.catchall),
             "unassessed": [_label_key(k) for k in self.posterior.unassessed],
             "notes": list(self.posterior.notes),
         }
