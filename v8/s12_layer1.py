@@ -166,6 +166,10 @@ def _eval_findings_detail(
     states: Any,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
     """Compute (r_vec, ell_max_vec, ll_vec, diag_counts) across ``findings.items`` without any ODE or slope evaluation."""
+    raw_readings = getattr(findings, "readings", None)
+    if raw_readings is not None:
+        laplace_glue.check_known_finding_times(raw_readings)
+    laplace_glue.check_known_finding_times(findings.items)
     m_total = len(findings.items)
     if m_total == 0:
         empty = np.zeros(0, dtype=float)

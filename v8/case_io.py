@@ -4,7 +4,7 @@ The structured result is one JSON object:
 
     {"t0_text": the words of the original that place presentation (t0 = 0 h),
      "age_years": number or null, "age_source": the sentence,
-     "findings":   [{"observation_id", "time": TIME, "value", "unit", "unit_text", "source"}],
+     "findings":   [{"observation_id", "time": FINDING_TIME, "value", "unit", "unit_text", "source"}],
      "background": [{"name", "present": true / false, <the kind's WHEN field>: SPAN, "segments": [...],
                      "pack_years": number, <the kind's ξ field>: number, "source"}],
      "treatments": [{"treatment_id", "start": TIME or null, "stop": TIME or null, "dose", "dose_unit",
@@ -12,11 +12,14 @@ The structured result is one JSON object:
      "unmatched":  [{"what", "text", "reason"}]}
 
     TIME = {"day": d} or {"hour": h}, with an optional "text" (the original's words for the moment)
+    FINDING_TIME = TIME, or {"unknown": true, "text": "<原文>"} (findings only, t6r §9 rule 5 clause 2, line 828)
     SPAN = {"value": number, "unit": hour / day / week / year}
 
 Reading (written here, applied literally, nothing else):
 - TIME: hours from presentation.  {"hour": h} is h; {"day": d} is d x 24 h (day 0 = the day of presentation,
-  the same clock time on day d).  Exactly one of the two.
+  the same clock time on day d).  Exactly one of the two.  On a finding (never on treatments or background),
+  ``{"unknown": true, "text": "<原文>"}`` keeps ``Finding.t_h = None`` (``Finding.time_unknown == True``) without
+  substituting any number.
 - SPAN and segments: a WHEN field (``background.WHEN``) in its own unit (``case_names.WHEN_UNIT``: years or
   hours), the length taken at ``case_names.TIME_UNITS`` (约定 0.4: 1 year = 8766 h).  Segments and a
   time_course's ``pack_years`` (``background.CARRIED``, t6c 6.4 第 2 条) are passed as written
@@ -64,6 +67,7 @@ TREATMENT = ("treatment_id", "start", "stop", "dose", "dose_unit", "relative_dos
 TX_PASSED = ("dose", "dose_unit", "relative_dose", "raw_dose_note", "stop_unreported", "route")   # into the entry as written
 UNMATCHED = ("what", "text", "reason")
 TIME_KEYS = ("day", "hour")
+FINDING_TIME_KEYS = TIME_KEYS + ("unknown", "text")
 SPAN_KEYS = ("value", "unit")
 CENSORED = ("<", ">")
 XI_NAMES = ("severity", "intensity")   # t6c 6.2: 「severity（或 intensity）」
@@ -96,12 +100,16 @@ GENERAL_FIX_ADVICE = (
 class Finding:
     index: int                 # position in the structured result's findings
     observation_id: str
-    t_h: float                 # hours from presentation
+    t_h: float | None          # hours from presentation; None when time is {"unknown": true, "text": "<原文>"}
     value: Any                 # as written: number, "<x" / ">x" / "<" / ">", true / false, a level name
     unit: str | None           # the file's spelling; None: the original wrote none
     unit_text: str | None      # as the original writes it
     time_text: str | None
     source: str
+
+    @property
+    def time_unknown(self) -> bool:
+        return self.t_h is None
 
 
 @dataclass(frozen=True)
@@ -147,6 +155,8 @@ class CaseInput:
 
     def readings(self, observations: Mapping[str, Observation]) -> list[tuple[Observation, float, Any, str | None]]:
         """``laplace_glue.Findings``' readings: (Observation, case hours, raw reading, unit or None)."""
+        from . import laplace_glue
+        laplace_glue.check_known_finding_times(self.findings)
         return [(observations[f.observation_id], f.t_h, f.value, f.unit) for f in self.findings]
 
     def reported(self) -> dict[str, dict]:
@@ -185,13 +195,15 @@ def _dedup_fields(items: Iterable[str]) -> tuple[str, ...]:
 
 
 def read_time(t: Any, what: str) -> tuple[float | None, str | None, list[str]]:
-    """TIME -> (hours from presentation, its text, reasons)."""
+    """TIME (treatments, never unknown) -> (hours from presentation, its text, reasons)."""
     if not isinstance(t, Mapping):
         return None, None, [f"{what} 要写成 {{\"day\": d}} 或 {{\"hour\": h}}，写的是 {t!r}"]
     why = unknown_keys(t, TIME_KEYS + ("text",))
     said = [k for k in TIME_KEYS if k in t]
     words = t.get("text") if isinstance(t.get("text"), str) else None
-    if len(said) != 1:
+    if "unknown" in t:
+        why.append(f"{what} 不认 unknown（时刻不明只限所见；治疗须有明确时刻或按第 8 节写 null，约定第 9 节细则 5）")
+    elif len(said) != 1:
         why.append(f"{what} 里 day 和 hour 要写且只写一个，写的是 {t!r}")
     elif not finite(t[said[0]]):
         why.append(f"{what}.{said[0]} 要一个有限的数，写的是 {t[said[0]]!r}")
@@ -201,11 +213,51 @@ def read_time(t: Any, what: str) -> tuple[float | None, str | None, list[str]]:
     return float(t[k]) * (TIME_UNITS["day"] if k == "day" else TIME_UNITS["hour"]), words, []
 
 
+def read_finding_time(t: Any, what: str = "time") -> tuple[float | None, bool, str | None, list[str]]:
+    """FINDING_TIME -> (hours from presentation or None when unknown, is_unknown, its text, reasons)."""
+    if not isinstance(t, Mapping):
+        return None, False, None, [
+            f"{what} 要写成 {{\"day\": d}} 或 {{\"hour\": h}}（时刻不明写 {{\"unknown\": true, \"text\": \"<原文>\"}}），写的是 {t!r}"
+        ]
+    why = unknown_keys(t, FINDING_TIME_KEYS)
+    said = [k for k in TIME_KEYS if k in t]
+    if "unknown" in t:
+        u_val = t["unknown"]
+        if u_val is not True:
+            why.append(f"{what}.unknown 只认 true，写的是 {u_val!r}")
+        if said:
+            why.append(f"{what} 里 unknown 不能和 {' / '.join(said)} 同写，写的是 {t!r}")
+        # 临时读法（卡 2a）：约定第 9 节细则 5 第 2 款（828 行）要求写 "text": "<原文>"，未单列空串、全空白、null 或非字符串；
+        # 与 source / unmatched.text 同口径（text(v)），缺 text 或非有效非空白字符串一律按 CASE_FINDING_REFUSED 拒收。
+        if "text" not in t:
+            why.append(f"{what} 写 unknown: true 时缺 text（原文那几个字），写的是 {t!r}")
+        elif not text(t["text"]):
+            why.append(f"{what}.text 要写非空原文字符串，写的是 {t['text']!r}")
+        words = t.get("text") if isinstance(t.get("text"), str) else None
+        if why:
+            return None, False, words, why
+        return None, True, t["text"], []
+    words = t.get("text") if isinstance(t.get("text"), str) else None
+    if len(said) != 1:
+        why.append(
+            f"{what} 里 day 和 hour 要写且只写一个（时刻不明写 {{\"unknown\": true, \"text\": \"<原文>\"}}），写的是 {t!r}"
+        )
+    elif not finite(t[said[0]]):
+        why.append(f"{what}.{said[0]} 要一个有限的数，写的是 {t[said[0]]!r}")
+    if why:
+        return None, False, words, why
+    k = said[0]
+    return float(t[k]) * (TIME_UNITS["day"] if k == "day" else TIME_UNITS["hour"]), False, words, []
+
+
 def read_span(s: Any, field_name: str) -> tuple[float | None, str | None, list[str]]:
     """SPAN -> (the number in the field's own unit, as written, reasons)."""
     if not isinstance(s, Mapping):
         return None, None, [f"{field_name} 要写成 {{\"value\": 数, \"unit\": {' / '.join(TIME_UNITS)}}}，写的是 {s!r}"]
     why = unknown_keys(s, SPAN_KEYS)
+    if "unknown" in s:
+        why.append(f"{field_name} 不认 unknown（时刻不明只限所见；背景须有明确时长或省略按先验，约定第 9 节细则 5）")
+        return None, None, why
     value, unit = s.get("value"), s.get("unit")
     if not finite(value):
         why.append(f"{field_name}.value 要一个有限的数，写的是 {value!r}")
@@ -237,7 +289,7 @@ def one_finding(k: int, e: Any, names: Names, out: CaseInput) -> None:
     if not text(e.get("source")):
         why.append("没写出处（source：原文那一句）")
         bad_fields.append("source")
-    t_h, words, bad = read_time(e.get("time"), "time")
+    t_h, _, words, bad = read_finding_time(e.get("time"), "time")
     if bad:
         why += bad
         bad_fields.append("time")

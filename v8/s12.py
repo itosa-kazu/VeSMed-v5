@@ -123,9 +123,17 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
         stop_counts["case_refused_background"] = sum(1 for r in ci.refused if r.section == "background")
         stop_counts["case_refused_treatments"] = sum(1 for r in ci.refused if r.section == "treatments")
         return stop(out, cs.words, case_io.EXIT_CASE_REFUSED, stop_counts)
-    readings = ci.readings(observations)
     try:
+        readings = ci.readings(observations)
         laplace_glue.check_obs_inputs(model.compiled, [o for o, _, _, _ in readings])
+    except laplace_glue.UnknownFindingTimeNotBuilt as e:
+        out["unknown_time_stop"] = e.to_dict()
+        return stop(
+            out,
+            str(e),
+            laplace_glue.EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT,
+            {"finding_time_unknown_not_built": len(e.items)},
+        )
     except laplace_glue.UndeclaredObsInput as e:
         out["obs_input_stop"] = {
             "stop_name": e.stop_name,
@@ -163,6 +171,14 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
         l1_rep = s12_layer1.analyze_layer1(model, findings, p_h0_traj, cfg)
         out["layer1"] = l1_rep.to_dict()
         out["layer1"]["seconds_total"] = time.perf_counter() - clock_l1
+    except laplace_glue.UnknownFindingTimeNotBuilt as e:
+        out["unknown_time_stop"] = e.to_dict()
+        return stop(
+            out,
+            str(e),
+            laplace_glue.EXIT_FINDING_TIME_UNKNOWN_NOT_BUILT,
+            {"finding_time_unknown_not_built": len(e.items)},
+        )
     except laplace_glue.UndeclaredObsInput as e:
         out["obs_input_stop"] = {
             "stop_name": e.stop_name,

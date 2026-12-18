@@ -4,6 +4,8 @@ shape check are tested, no case is scored."""
 from __future__ import annotations
 
 import copy
+import dataclasses
+import math
 import unittest
 
 from test_case_names import names
@@ -312,6 +314,242 @@ class Age(unittest.TestCase):
     def test_age_not_a_number_refused_and_null_kept(self):
         self.assertEqual(why(case(age_years="64")), ["top[None] age_years: 要一个有限的数或 null，写的是 '64'"])
         self.assertIsNone(case(age_years=None).age_years)
+
+
+class UnknownFindingTimes(unittest.TestCase):
+    """写法约定 t6r 第 9 节细则 5 第 2 款（828 行，卡 2a）：
+    - 带时刻的病例读出来和改前逐位同；
+    - 所见的 time 认 {"unknown": true, "text": "<原文>"}，与带时刻所见可分清，不变成任何数（0 / 就诊当天 / NaN）；
+    - unknown 的各种写错（false、1、"true"、null、与 day/hour 同写、缺 text、空串 text、多余键）各按 CASE_FINDING_REFUSED 拒；
+    - 治疗 start/stop 与背景写 unknown 各按 CASE_RX_REFUSED / CASE_BACKGROUND_REFUSED 拒；
+    - 时刻不明所见走到 CaseInput.readings / Findings 按名停。"""
+
+    def test_timed_case_reads_bit_for_bit_identical_to_before(self):
+        seg = [{"start_age_years": 20, "end_age_years": None, "intensity": 1.0}]
+        ci = case(
+            findings=[
+                finding("crea", time={"day": 0}, value=1.2, unit="mg/dL", source="s0"),
+                finding("crea", time={"day": 2, "text": "第 3 病日"}, value=106.0, unit="umol/L", unit_text="µmol/L", source="s1"),
+                finding("culture", time={"hour": -6}, value=False, unit=None, source="s2"),
+                finding("dipstick", time={"day": -1.5}, value="trace", unit=None, source="s3"),
+            ],
+            bg=[
+                {"name": "bg.sex_female", "present": False, "source": "b0"},
+                {"name": "bg.ckd", "present": True, "duration_years": {"value": 10, "unit": "year"}, "severity": 0.5, "source": "b1"},
+                {"name": "bg.smoke", "present": True, "segments": seg, "pack_years": 44, "source": "b2"},
+            ],
+            tx=[
+                {"treatment_id": "drug_a", "start": {"day": -1, "text": "前日"}, "stop": {"hour": 12, "text": "12h"},
+                 "dose": 40.0, "dose_unit": "mg", "route": "iv", "raw_dose_note": "40 mg", "source": "t0"},
+            ],
+            unmatched=[{"what": "w", "text": "txt", "reason": "r"}],
+        )
+        want = case_io.CaseInput(
+            t0_text="来院時",
+            age_years=64.0,
+            age_source="64 歳",
+            findings=[
+                case_io.Finding(0, "crea", 0.0, 1.2, "mg/dL", None, None, "s0"),
+                case_io.Finding(1, "crea", 48.0, 106.0, "umol/L", "µmol/L", "第 3 病日", "s1"),
+                case_io.Finding(2, "culture", -6.0, False, None, None, None, "s2"),
+                case_io.Finding(3, "dipstick", -36.0, "trace", None, None, None, "s3"),
+            ],
+            background=[
+                case_io.BgItem(0, "bg.sex_female", {"present": False}, None, "b0"),
+                case_io.BgItem(1, "bg.ckd", {"present": True, "duration_years": 10.0, "severity": 0.5}, "10 year", "b1"),
+                case_io.BgItem(2, "bg.smoke", {"present": True, "segments": seg, "pack_years": 44}, None, "b2"),
+            ],
+            treatments=[
+                case_io.TxItem(
+                    0,
+                    {"treatment_id": "drug_a", "start_h": -24.0, "stop_h": 12.0, "dose": 40.0, "dose_unit": "mg",
+                     "raw_dose_note": "40 mg", "route": "iv"},
+                    "前日",
+                    "12h",
+                    "40 mg",
+                    "t0",
+                ),
+            ],
+            unmatched=[{"what": "w", "text": "txt", "reason": "r"}],
+            refused=[],
+            notes=[],
+        )
+        self.assertEqual(ci, want)
+        self.assertIs(type(ci.age_years), float)
+        for got_f, want_f in zip(ci.findings, want.findings):
+            self.assertEqual(dataclasses.astuple(got_f), dataclasses.astuple(want_f))
+            self.assertIs(type(got_f.t_h), float)
+            self.assertEqual(math.copysign(1.0, got_f.t_h), math.copysign(1.0, want_f.t_h))
+            self.assertFalse(got_f.time_unknown)
+        self.assertEqual(
+            [(o.id, t, raw, u) for o, t, raw, u in ci.readings(N.observations.entries)],
+            [
+                ("crea", 0.0, 1.2, "mg/dL"),
+                ("crea", 48.0, 106.0, "umol/L"),
+                ("culture", -6.0, False, None),
+                ("dipstick", -36.0, "trace", None),
+            ],
+        )
+
+    def test_valid_unknown_time_finding_is_distinct_from_timed_and_never_becomes_a_number(self):
+        ci = case([
+            finding("crea", time={"day": 0}, value=1.1, unit="mg/dL", source="来院時 Cr 1.1"),
+            finding("crea", time={"unknown": True, "text": "前医にて"}, value=1.8, unit="mg/dL", source="前医にて Cr 1.8"),
+            finding("culture", time={"unknown": True, "text": "時期不明"}, value=True, unit=None, source="血液培養陽性"),
+        ])
+        self.assertEqual(ci.refused, [])
+        self.assertIsNone(case_io.case_stop(ci))
+        self.assertEqual(ci.counts()["findings"], 3)
+
+        f_timed, f_unk1, f_unk2 = ci.findings
+        self.assertFalse(f_timed.time_unknown)
+        self.assertEqual(f_timed.t_h, 0.0)
+        self.assertIsInstance(f_timed.t_h, float)
+
+        for f_u, want_oid, want_txt in ((f_unk1, "crea", "前医にて"), (f_unk2, "culture", "時期不明")):
+            self.assertTrue(f_u.time_unknown)
+            self.assertIsNone(f_u.t_h)
+            self.assertNotIsInstance(f_u.t_h, (int, float))
+            self.assertNotEqual(f_u.t_h, 0)
+            self.assertNotEqual(f_u.t_h, 0.0)
+            self.assertEqual(f_u.observation_id, want_oid)
+            self.assertEqual(f_u.time_text, want_txt)
+
+        # Handing unknown-time findings out via CaseInput.readings stops by name
+        with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm:
+            ci.readings(N.observations.entries)
+        exc = cm.exception
+        self.assertEqual(exc.stop_name, laplace_glue.FINDING_TIME_UNKNOWN_NOT_BUILT)
+        self.assertEqual(exc.items, ((1, "crea"), (2, "culture")))
+        self.assertIn("findings[1]", str(exc))
+        self.assertIn("crea", str(exc))
+        self.assertIn("findings[2]", str(exc))
+        self.assertIn("culture", str(exc))
+        self.assertIn("时刻不明的所见还没有进账的写法（卡 2b）", str(exc))
+
+    def test_malformed_unknown_time_variants_each_refused_by_name(self):
+        bad_times = [
+            ("unknown_false", {"unknown": False, "text": "某日"}, "unknown 只认 true"),
+            ("unknown_int_1", {"unknown": 1, "text": "某日"}, "unknown 只认 true"),
+            ("unknown_str_true", {"unknown": "true", "text": "某日"}, "unknown 只认 true"),
+            ("unknown_null", {"unknown": None, "text": "某日"}, "unknown 只认 true"),
+            ("unknown_with_day", {"unknown": True, "day": 0, "text": "来院時"}, "不能和 day 同写"),
+            ("unknown_with_hour", {"unknown": True, "hour": -2, "text": "2時間前"}, "不能和 hour 同写"),
+            ("unknown_with_day_and_hour", {"unknown": True, "day": 0, "hour": 1, "text": "某刻"}, "不能和 day / hour 同写"),
+            ("unknown_missing_text", {"unknown": True}, "缺 text"),
+            ("unknown_empty_text", {"unknown": True, "text": ""}, "非空原文字符串"),
+            ("unknown_blank_text", {"unknown": True, "text": "   "}, "非空原文字符串"),
+            ("unknown_null_text", {"unknown": True, "text": None}, "非空原文字符串"),
+            ("unknown_int_text", {"unknown": True, "text": 123}, "非空原文字符串"),
+            ("unknown_extra_key", {"unknown": True, "text": "某日", "note": "x"}, "认不出的字段 'note'"),
+        ]
+        for tag, bad_t, expected_phrase in bad_times:
+            with self.subTest(tag=tag):
+                ci = case([finding("crea", time=bad_t, value=1.2, unit="mg/dL", source="秘密原文_f")])
+                self.assertEqual(ci.findings, [])
+                self.assertEqual(len(ci.refused), 1)
+                self.assertIn(expected_phrase, "；".join(ci.refused[0].why))
+                cs = case_io.case_stop(ci)
+                self.assertIsNotNone(cs)
+                assert cs is not None
+                self.assertEqual(cs.stop_names, (case_io.CASE_FINDING_REFUSED,))
+                self.assertEqual(cs.items[0]["stop_name"], case_io.CASE_FINDING_REFUSED)
+                self.assertEqual(cs.items[0]["name"], "crea")
+                self.assertIn("time", cs.items[0]["fields"])
+                self.assertNotIn("秘密原文_f", cs.words)
+                self.assertEqual(case_io.EXIT_CASE_REFUSED, 6)
+
+    def test_treatment_and_background_with_unknown_refused_by_name(self):
+        tx_cases = [
+            (
+                "tx_start_unknown",
+                {"treatment_id": "drug_a", "start": {"unknown": True, "text": "以前から"}, "stop": None, "source": "秘密_tx"},
+                "start",
+            ),
+            (
+                "tx_stop_unknown",
+                {"treatment_id": "drug_a", "start": {"day": 0}, "stop": {"unknown": True, "text": "退院前"}, "source": "秘密_tx"},
+                "stop",
+            ),
+            (
+                "tx_start_unknown_false",
+                {"treatment_id": "drug_a", "start": {"unknown": False, "text": "以前"}, "stop": None, "source": "秘密_tx"},
+                "start",
+            ),
+            (
+                "tx_top_unknown",
+                {"treatment_id": "drug_a", "start": {"day": 0}, "stop": None, "unknown": True, "source": "秘密_tx"},
+                "unknown",
+            ),
+        ]
+        for tag, tx_entry, want_field in tx_cases:
+            with self.subTest(tag=tag):
+                ci = case(tx=[tx_entry])
+                self.assertEqual(ci.treatments, [])
+                self.assertEqual(len(ci.refused), 1)
+                cs = case_io.case_stop(ci)
+                self.assertIsNotNone(cs)
+                assert cs is not None
+                self.assertEqual(cs.stop_names, (case_io.CASE_RX_REFUSED,))
+                self.assertIn(want_field, cs.items[0]["fields"])
+                self.assertNotIn("秘密_tx", cs.words)
+
+        bg_cases = [
+            (
+                "bg_allergen_when_unknown",
+                {"name": "bg.allergen", "present": True,
+                 "hours_before_presentation": {"unknown": True, "text": "数日前"}, "source": "秘密_bg"},
+                "hours_before_presentation",
+            ),
+            (
+                "bg_old_mi_when_unknown",
+                {"name": "bg.old_mi", "present": True, "years_ago": {"unknown": True, "text": "昔"}, "source": "秘密_bg"},
+                "years_ago",
+            ),
+            (
+                "bg_ckd_when_unknown",
+                {"name": "bg.ckd", "present": True, "duration_years": {"unknown": True, "text": "長年"}, "source": "秘密_bg"},
+                "duration_years",
+            ),
+            (
+                "bg_preg_when_unknown",
+                {"name": "bg.preg", "present": True, "duration_h": {"unknown": True, "text": "不明"}, "source": "秘密_bg"},
+                "duration_h",
+            ),
+            (
+                "bg_time_key_unknown",
+                {"name": "bg.old_mi", "present": True, "time": {"unknown": True, "text": "昔"}, "source": "秘密_bg"},
+                "time",
+            ),
+            (
+                "bg_smoke_start_age_unknown",
+                {"name": "bg.smoke", "present": True, "start_age_years": {"unknown": True, "text": "若い頃"}, "source": "秘密_bg"},
+                "start_age_years",
+            ),
+            (
+                "bg_smoke_segments_dict_unknown",
+                {"name": "bg.smoke", "present": True, "segments": {"unknown": True, "text": "不明"}, "source": "秘密_bg"},
+                "segments",
+            ),
+            (
+                "bg_smoke_segment_item_unknown",
+                {"name": "bg.smoke", "present": True,
+                 "segments": [{"start_age_years": {"unknown": True, "text": "不明"}, "end_age_years": None, "intensity": 1.0}],
+                 "source": "秘密_bg"},
+                "segments",
+            ),
+        ]
+        for tag, bg_entry, want_field in bg_cases:
+            with self.subTest(tag=tag):
+                ci = case(bg=[bg_entry])
+                self.assertEqual(ci.background, [])
+                self.assertEqual(len(ci.refused), 1)
+                cs = case_io.case_stop(ci)
+                self.assertIsNotNone(cs)
+                assert cs is not None
+                self.assertEqual(cs.stop_names, (case_io.CASE_BACKGROUND_REFUSED,))
+                self.assertIn(want_field, cs.items[0]["fields"])
+                self.assertNotIn("秘密_bg", cs.words)
 
 
 if __name__ == "__main__":

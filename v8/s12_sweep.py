@@ -353,6 +353,7 @@ def coarse_observations(readings: Sequence[tuple[Any, float, Any, str | None]], 
     t_tx_first = min(tx_candidates, default=math.inf)
 
     all_readings = list(readings)
+    laplace_glue.check_known_finding_times(all_readings)
     state_times_each = [likelihood.state_time(o, float(t)) for o, t, _, _ in all_readings]
     m_sweep = tuple(i for i, tm in enumerate(state_times_each) if tm <= t_tx_first)
     if m_sweep:
@@ -636,9 +637,11 @@ def _prepare_coarse_case(
 
     if isinstance(coarse_readings, CoarseSet):
         c_readings = coarse_readings.readings
+        laplace_glue.check_known_finding_times(c_readings)
         c_times = coarse_readings.times
     else:
         c_readings = tuple(coarse_readings)
+        laplace_glue.check_known_finding_times(c_readings)
         c_times = tuple(sorted({likelihood.state_time(o, float(t)) for o, t, _, _ in c_readings}))
 
     def obs_inputs_at(t: float) -> dict[str, Any]:
