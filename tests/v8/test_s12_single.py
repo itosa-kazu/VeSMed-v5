@@ -1120,6 +1120,8 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
         t_start = float(base_s.t_traj_start)
         J_t0_xy = la.expm(M_mat * (0.0 - t_start)) @ J_start_xy
 
+        w_short = SA.make_findings(base_s, rd_s, config=cfg_s).weights
+
         def analytical_node_expm(u_t: float, xi_t: float) -> tuple[float, float, float, float, np.ndarray]:
             lag = d.lag.median_h * math.exp(d.lag.log_sd * u_t)
             t_on = -lag
@@ -1137,19 +1139,20 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
             H_cell_diag = np.zeros(2, dtype=float)
             g_obs_nl = np.zeros(2, dtype=float)
             H_nl = np.eye(2, dtype=float)
-            for which, t_q, y_val, sig in obs_specs_short:
+            for idx_m, (which, t_q, y_val, sig) in enumerate(obs_specs_short):
+                wm = float(w_short[idx_m])
                 Phi_q = la.expm(M_mat * (t_q - t_on))
                 mu_t = Phi_q @ (mu_on + jump)
                 S_t = Phi_q @ J_on
                 row_i = 0 if which == "x" else 1
                 pred0 = float(mu_t[row_i])
                 inv_v = 1.0 / (sig * sig)
-                f_obs0 += float(stats.norm.logpdf(y_val, loc=pred0, scale=sig))
-                g_cell[row_i] += (y_val - pred0) * inv_v
-                H_cell_diag[row_i] += inv_v
+                f_obs0 += wm * float(stats.norm.logpdf(y_val, loc=pred0, scale=sig))
+                g_cell[row_i] += wm * (y_val - pred0) * inv_v
+                H_cell_diag[row_i] += wm * inv_v
                 s_vec = S_t[row_i, :]
-                g_obs_nl += (y_val - pred0) * inv_v * s_vec
-                H_nl += np.outer(s_vec, s_vec) * inv_v
+                g_obs_nl += wm * (y_val - pred0) * inv_v * s_vec
+                H_nl += wm * np.outer(s_vec, s_vec) * inv_v
 
             f0 = f_obs0 + f_prop0
             ln_pi0 = f0 + ln_prior

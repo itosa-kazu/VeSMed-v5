@@ -71,7 +71,7 @@ class Glue(unittest.TestCase):
         for x in (1e-170, 1e-300):
             y, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
             y[i] = x
-            f = G.Findings(C, [(o, 0.0, 2.0, None)])
+            f = G.Findings(C, [(o, 0.0, 2.0, None)], weight_mode=G.WEIGHT_MODE_OLD)
             rd = f(np.array([y]), np.array([present]))
             self.assertTrue(np.isfinite(rd.logp))
             row = rd.info[0][0]
@@ -96,7 +96,7 @@ class Glue(unittest.TestCase):
         o, i = OB["n_lin"], C.cells.index("a.x")
         y, present, _ = absent.initial_state(C, {"a.x": 1.5, "a.y": 0.8})
         y[i] = 1e160
-        rd = G.Findings(C, [(o, 0.0, 2.0, None)])(np.array([y]), np.array([present]))
+        rd = G.Findings(C, [(o, 0.0, 2.0, None)], weight_mode=G.WEIGHT_MODE_OLD)(np.array([y]), np.array([present]))
         self.assertTrue(np.isfinite(rd.logp))
         self.assertTrue(np.all(np.isfinite(rd.info[0][0])) and np.all(np.isfinite(rd.grad)))
         mu = 1e165
@@ -209,7 +209,7 @@ class Glue(unittest.TestCase):
             value = pred.value if o.kind == "continuous" else ("有" if pred.value > 0.5 else "没有") \
                 if o.kind == "binary" else o.levels[int(np.argmax(pred.probs))]
             raw.append((o, t, value, None))
-        lik = G.Findings(c, raw)
+        lik = G.Findings(c, raw, weight_mode=G.WEIGHT_MODE_OLD)
         self.assertEqual(lik.times, tuple(times))
         # every reading's own log-likelihood in one call (values only) = each one alone = the whole, summed
         each, whole = lik.each(course.ys, course.present), lik(course.ys, course.present)
@@ -395,8 +395,8 @@ class PositiveObservedCurvatureRows(unittest.TestCase):
                 row_p = G.information_row(o_p, pred_p, rp, slope_p, G.CURVATURE_POSITIVE_OBSERVED)
                 row_r = G.information_row(o_r, pred_r, rr, slope_r, G.CURVATURE_POSITIVE_OBSERVED)
                 self.assertTrue(np.array_equal(row_p, row_r), (id_plain, y_val, row_p, row_r))
-                f_p = G.Findings(C_T6P, [(o_p, 0.0, y_val, None)])
-                f_r = G.Findings(C_T6P, [(o_r, 0.0, y_val, None)])
+                f_p = G.Findings(C_T6P, [(o_p, 0.0, y_val, None)], weight_mode=G.WEIGHT_MODE_OLD)
+                f_r = G.Findings(C_T6P, [(o_r, 0.0, y_val, None)], weight_mode=G.WEIGHT_MODE_OLD)
                 _, _, _, rows_fp = f_p.read(np.array([y_st]), np.array([pr_st]), G.CURVATURE_POSITIVE_OBSERVED)
                 _, _, _, rows_fr = f_r.read(np.array([y_st]), np.array([pr_st]), G.CURVATURE_POSITIVE_OBSERVED)
                 self.assertTrue(np.array_equal(rows_fp[0][0], rows_fr[0][0]))
@@ -432,7 +432,11 @@ class PositiveObservedCurvatureRows(unittest.TestCase):
             self.assertTrue(np.all(np.isfinite(row_ef)), (oid, raw_val, row_ef))
             self.assertTrue(np.array_equal(row_ef, row_po), (oid, raw_val))
 
-        f_mix = G.Findings(C_T6P, [(OB_T6P[oid], 0.0, raw_val, None) for oid, raw_val in cases])
+        f_mix = G.Findings(
+            C_T6P,
+            [(OB_T6P[oid], 0.0, raw_val, None) for oid, raw_val in cases],
+            weight_mode=G.WEIGHT_MODE_OLD,
+        )
         _, _, _, rows_ef = f_mix.read(np.array([y]), np.array([present]), G.CURVATURE_EXPECTED_FISHER)
         _, _, _, rows_po = f_mix.read(np.array([y]), np.array([present]), G.CURVATURE_POSITIVE_OBSERVED)
         for r_a, r_b in zip(rows_ef[0], rows_po[0]):
@@ -462,14 +466,14 @@ class PositiveObservedCurvatureRows(unittest.TestCase):
             got = G.information_row(o, pred, r, slope, G.CURVATURE_EXPECTED_FISHER)
             want = math.sqrt(G.fisher(o, pred, r)) * slope
             self.assertTrue(np.array_equal(got, want), oid)
-            f_one = G.Findings(C_T6P, [(o, 0.0, raw_val, None)])
+            f_one = G.Findings(C_T6P, [(o, 0.0, raw_val, None)], weight_mode=G.WEIGHT_MODE_OLD)
             called = f_one(np.array([y]), np.array([present]))
             self.assertTrue(np.array_equal(called.info[0][0], want), oid)
 
     def test_6_missing_or_invalid_curvature_mode_raises(self):
         y, present, o, pred, slope = self._state_pred("t_lin", a_x=1.5)
         r = lk.reading(o, 2.0)
-        f = G.Findings(C_T6P, [(o, 0.0, 2.0, None)])
+        f = G.Findings(C_T6P, [(o, 0.0, 2.0, None)], weight_mode=G.WEIGHT_MODE_OLD)
         ys = np.array([y])
         prs = np.array([present])
 
@@ -578,6 +582,7 @@ class PositiveObservedCurvatureRows(unittest.TestCase):
                 (o_res, 0.0, 1.5, None),    # inlier r = 0 -> I_m > 0
                 (OB_T6P["t_lin"], 0.0, 20.0, None),  # linear student_t outlier -> I_m = 0, zero_curv=3
             ],
+            weight_mode=G.WEIGHT_MODE_OLD,
         )
         _, total_po, _, rows_po = f_cnt.read(
             np.array([y_st_r]), np.array([pr_st_r]), G.CURVATURE_POSITIVE_OBSERVED, slopes=True

@@ -229,7 +229,7 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
         return cache_in[t]
 
     try:
-        lik = laplace_glue.Findings(c, readings, inputs_at=inputs_at)
+        lik = laplace_glue.Findings(c, readings, inputs_at=inputs_at, weight_mode=laplace_glue.WEIGHT_MODE_OLD)
     except laplace_glue.UnknownFindingTimeNotBuilt as e:
         steps.stop(row, str(e))
         res["unknown_time_stop"] = {

@@ -357,10 +357,24 @@ def case_inputs_at(base: s12_base.PreBase, t: float) -> dict[str, Any]:
     return base.sch.inputs_at(base.c, tw)
 
 
-def make_findings(base: s12_base.PreBase, readings: Sequence[tuple[Any, float, Any, str | None]]
-                  ) -> laplace_glue.Findings:
-    """``laplace_glue.Findings`` wired to ``base``'s deterministic input schedule on the case clock."""
-    return laplace_glue.Findings(base.c, readings, inputs_at=lambda t: case_inputs_at(base, t))
+def make_findings(
+    base: s12_base.PreBase,
+    readings: Sequence[tuple[Any, float, Any, str | None]],
+    config: model_config.Config | None = None,
+) -> laplace_glue.Findings:
+    """``laplace_glue.Findings`` wired to ``base``'s deterministic input schedule on the case clock (t6r 第 9 节细则 7 加权)."""
+    # 临时读法：make_findings 是新路（s12）专用入口，固定明写 weight_mode=WEIGHT_MODE_S12；
+    # 调用方显式传 config 时读该 config，未显式传时读 pre_base 挂在 base.config 上的 Config（两者均无则报错停下，不留任何默认数）。
+    cfg = base.config if config is None else config
+    if cfg is None:
+        raise ValueError("make_findings 缺少 Config（须传 config 或由 pre_base 在 base.config 上挂入 model_config.Config）")
+    return laplace_glue.Findings(
+        base.c,
+        readings,
+        inputs_at=lambda t: case_inputs_at(base, t),
+        weight_mode=laplace_glue.WEIGHT_MODE_S12,
+        config=cfg,
+    )
 
 
 def _obs_state_times(findings: laplace_glue.Findings) -> list[float]:
@@ -1185,11 +1199,12 @@ def _eval_point(ctx: _NodeContext, active_cols: tuple[int, ...], z: np.ndarray, 
 
 def _format_finding_logliks(findings: laplace_glue.Findings,
                             ll_0: np.ndarray, ll_star: np.ndarray) -> list[dict[str, Any]]:
-    """Per-finding log-likelihoods ln p(Y_m | P) at z = 0 and z* by index in ``findings`` and ``observation_id``."""
+    """Per-finding log-likelihoods ln p(Y_m | P) at z = 0 and z* (with series weight) by index and ``observation_id``."""
     return [
         {
             "index": m,
             "observation_id": str(getattr(findings.items[m][0], "id", findings.items[m][0])),
+            "weight": _json_num(float(findings.weights[m])),
             "ln_p_0": _json_num(float(ll_0[m])),
             "ln_p_star": _json_num(float(ll_star[m])),
         }

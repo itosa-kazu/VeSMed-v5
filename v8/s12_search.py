@@ -1237,7 +1237,11 @@ def search_singles(
     """约定 12.4 第 1、2、4 条在真实模型病例上的完整执行入口：
     先按 12.2 第 2 条算 H0，再按 12.4 次序与停法逐个调用 12.2 第 3 条 evaluate_single，输出精确集后验、滞后/强度分位数与四项审计。"""
     _read_search_config(config)
-    findings = readings if isinstance(readings, laplace_glue.Findings) else s12_axis.make_findings(base, readings)
+    findings = (
+        readings
+        if isinstance(readings, laplace_glue.Findings)
+        else s12_axis.make_findings(base, readings, config=config)
+    )
 
     t0_h0 = time.perf_counter()
     h0_res = s12_axis.marginalize_h0(base, dm, config, findings)

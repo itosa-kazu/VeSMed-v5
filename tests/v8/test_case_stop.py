@@ -543,6 +543,7 @@ class TestUnknownFindingTimeStops(unittest.TestCase):
             ],
             times=(0.0,),
             inputs_at=lambda _t: {},
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
         )
         states = {0.0: base.p_h0(0.0)}
         with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_l1_res:
@@ -564,7 +565,7 @@ class TestUnknownFindingTimeStops(unittest.TestCase):
 
         # 3) 证据路（建 Findings / s12_axis.make_findings / ci.readings / ask --search s12 & --search old）
         with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_fg:
-            laplace_glue.Findings(self.dm.model.compiled, readings_with_unk)
+            laplace_glue.Findings(self.dm.model.compiled, readings_with_unk, weight_mode=laplace_glue.WEIGHT_MODE_OLD)
         assert_unknown_stop(cm_fg.exception)
 
         with self.assertRaises(laplace_glue.UnknownFindingTimeNotBuilt) as cm_ax:

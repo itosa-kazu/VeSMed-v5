@@ -1,7 +1,7 @@
-"""model/model_config.yaml (写法约定 t6q 0.1): the two sections read key by key; a missing file / section / key, a key 0.1
+"""model/model_config.yaml (写法约定 t6r 0.1): the two sections read key by key; a missing file / section / key, a key 0.1
 does not know, a wrong type or a value outside 0.1's range is reported at load as ``file:line: key: what is wrong``
 and the model is not read; every problem of the file at once.  ``ask --search s12`` stops by name after reading the
-model.  Given small YAML texts only (the fixture is model/model_config.yaml's numbers, 56 keys in inference_config),
+model.  Given small YAML texts only (the fixture is model/model_config.yaml's numbers, 61 keys in inference_config),
 no patient, plus a direct check that the repository's real model/model_config.yaml loads with 0 problems."""
 from __future__ import annotations
 
@@ -60,11 +60,15 @@ NEW_POS_INT_15 = (
 NEW_NONNEG_INT_1 = ("refine_plateau_max_extra_cells",)
 NEW_OPEN_ONE_CLOSED_1 = ("ax_refine_mass_cover",)
 NEW_OPEN_ONE_1 = ("dual_prop_prior_mix",)
+NEW_CLOSED_ZERO_OPEN_ONE_2 = ("series_corr_floor", "surprise_eps")
 NEW_NONNEG_REAL_1 = ("refine_plateau_gap_nats",)
-NEW_POS_REAL_12 = (
+NEW_POS_REAL_15 = (
     "ode_rtol_chronic",
     "ode_rtol_acute",
     "ode_atol_zero",
+    "series_corr_tau_h",
+    "surprise_wide_log_sd",
+    "surprise_wide_lin_mult",
     "quad_u_half_width",
     "quad_xi_half_width",
     "ax_gn_switch_q_nats",
@@ -75,9 +79,9 @@ NEW_POS_REAL_12 = (
     "dual_is_min_ess",
     "dual_is_adapt_gap_nats",
 )
-# t6q 0.1 加了 ax_gn_switch_q_nats
-ADDED_31 = (NEW_POS_INT_15 + NEW_NONNEG_INT_1 + NEW_OPEN_ONE_CLOSED_1 + NEW_OPEN_ONE_1 + NEW_NONNEG_REAL_1
-            + NEW_POS_REAL_12)
+# t6q 0.1 加了 ax_gn_switch_q_nats；t6r 0.1 一次加了 series_corr_floor、series_corr_tau_h、surprise_eps、surprise_wide_log_sd、surprise_wide_lin_mult
+ADDED_36 = (NEW_POS_INT_15 + NEW_NONNEG_INT_1 + NEW_OPEN_ONE_CLOSED_1 + NEW_OPEN_ONE_1 + NEW_CLOSED_ZERO_OPEN_ONE_2
+            + NEW_NONNEG_REAL_1 + NEW_POS_REAL_15)
 
 OLD_44_YAML = """\
 model_config:
@@ -173,13 +177,19 @@ class Reads(unittest.TestCase):
         problems, m = load(_config.CONFIG_YAML)
         self.assertEqual(problems, [])
         self.assertIsNotNone(m.compiled)
-        # t6n 0.1 added ax_gn_tol_nats (> 0); t6q 0.1 加了 ax_gn_switch_q_nats（55 -> 56 个 inference_config 键）。
-        self.assertEqual((len(m.config.model), len(m.config.inference)), (5, 56))
+        # t6n 0.1 added ax_gn_tol_nats (> 0); t6q 0.1 加了 ax_gn_switch_q_nats；t6r 0.1 加了 5 个键（56 -> 61 个 inference_config 键）。
+        self.assertEqual((len(m.config.model), len(m.config.inference)), (5, 61))
         self.assertEqual(m.config.model["presentation_window_h"], 168.0)
         self.assertEqual((m.config.inference["ode_max_steps_acute"], m.config.inference["ode_max_steps_chronic"]),
                          (50000, 100000))
         self.assertEqual((m.config.inference["ode_rtol_chronic"], m.config.inference["ode_rtol_acute"],
                           m.config.inference["ode_atol_zero"]), (1.0e-6, 1.0e-5, 1.0e-6))
+        self.assertEqual(
+            (m.config.inference["series_corr_floor"], m.config.inference["series_corr_tau_h"],
+             m.config.inference["surprise_eps"], m.config.inference["surprise_wide_log_sd"],
+             m.config.inference["surprise_wide_lin_mult"]),
+            (0.5, 72.0, 0.05, 1.0, 10.0),
+        )
         self.assertEqual((m.config.inference["ax_gn_steps"], m.config.inference["ax_gn_switch_q_nats"],
                           m.config.inference["ax_gn_tol_nats"], m.config.inference["ax_gn_backtrack_max"]),
                          (12, 5.0, 0.05, 8))
@@ -202,12 +212,18 @@ class Reads(unittest.TestCase):
         self.assertEqual(check_problems, [])
         self.assertIsNotNone(checked)
         cfg = MC.load(real_root)
-        # t6q 0.1 加了 ax_gn_switch_q_nats
-        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 56))
+        # t6r 0.1 一次加了 5 个键（5 + 61 keys）
+        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 61))
         self.assertEqual(list(cfg.model), list(MC.KEYS["model_config"]))
         self.assertEqual(list(cfg.inference), list(MC.KEYS["inference_config"]))
         self.assertEqual((cfg.inference["ax_gn_steps"], cfg.inference["ax_gn_switch_q_nats"],
                           cfg.inference["ax_gn_tol_nats"], cfg.inference["ax_gn_backtrack_max"]), (12, 5.0, 0.05, 8))
+        self.assertEqual(
+            (cfg.inference["series_corr_floor"], cfg.inference["series_corr_tau_h"],
+             cfg.inference["surprise_eps"], cfg.inference["surprise_wide_log_sd"],
+             cfg.inference["surprise_wide_lin_mult"]),
+            (0.5, 72.0, 0.05, 1.0, 10.0),
+        )
 
     def test_not_listed_as_unchecked(self):
         _, m = load(_config.CONFIG_YAML)
@@ -215,17 +231,15 @@ class Reads(unittest.TestCase):
 
     def test_keys_are_0_1s(self):
         from v8 import model_config as MC
-        # t6n 0.1 added ax_gn_tol_nats; t6q 0.1 加了 ax_gn_switch_q_nats（inference_config 55 -> 56 项，有限正实数 27 -> 28 项）。
-        self.assertEqual((len(REMOVED_19), len(ADDED_31)), (19, 31))
+        # t6r 0.1 加了 5 个键（inference_config 56 -> 61 项：CLOSED_ZERO_OPEN_ONE 2 项，有限正实数 28 -> 31 项）。
+        self.assertEqual((len(REMOVED_19), len(ADDED_36)), (19, 36))
         kinds = {}
         for section in MC.KEYS.values():
             for kind in section.values():
                 kinds[kind] = kinds.get(kind, 0) + 1
-        # t6q 0.1 加了 ax_gn_switch_q_nats
-        self.assertEqual((len(MC.KEYS["model_config"]), len(MC.KEYS["inference_config"])), (5, 56))
-        # t6q 0.1 加了 ax_gn_switch_q_nats
-        self.assertEqual(kinds, {MC.POS_REAL: 28, MC.NONNEG_REAL: 2, MC.OPEN_ONE: 1, MC.OPEN_ONE_CLOSED: 1,
-                                 MC.POS_INT: 28, MC.NONNEG_INT: 1})
+        self.assertEqual((len(MC.KEYS["model_config"]), len(MC.KEYS["inference_config"])), (5, 61))
+        self.assertEqual(kinds, {MC.POS_REAL: 31, MC.NONNEG_REAL: 2, MC.OPEN_ONE: 1, MC.CLOSED_ZERO_OPEN_ONE: 2,
+                                 MC.OPEN_ONE_CLOSED: 1, MC.POS_INT: 28, MC.NONNEG_INT: 1})
         self.assertFalse(hasattr(MC, "REAL_LIST"))
         self.assertFalse(hasattr(MC, "QUANTILE_LIST"))
 
@@ -249,8 +263,8 @@ class Stops(unittest.TestCase):
 
     def test_a_section_missing(self):
         text = _config.CONFIG_YAML.split("inference_config:")[0]
-        # t6q 0.1 加了 ax_gn_switch_q_nats（inference_config 要写 56 个键）。
-        self.one(text, f"{F}:1: inference_config: 缺这一段（要写 56 个键）{RULE}")
+        # t6r 0.1 一次加了 5 个键（inference_config 要写 61 个键）。
+        self.one(text, f"{F}:1: inference_config: 缺这一段（要写 61 个键）{RULE}")
 
     def test_t6m_54_key_config_missing_ax_gn_tol_nats_reports_exact_missing_key(self):
         from v8 import model_config as MC
@@ -316,10 +330,70 @@ class Stops(unittest.TestCase):
                 want = f"{F}:{line_of(text, key)}: inference_config.{key}: 要写{kind}，读到的是{shown}{RULE}"
                 self.assertEqual([p for p in self.one(text, want) if p.startswith(F)], [want])
 
+    def test_t6q_56_key_config_missing_five_t6r_keys_reports_all_five(self):
+        from v8 import model_config as MC
+        t6q_text = _config.CONFIG_YAML
+        t6r_ordered = (
+            ("series_corr_floor", MC.CLOSED_ZERO_OPEN_ONE),
+            ("surprise_eps", MC.CLOSED_ZERO_OPEN_ONE),
+            ("series_corr_tau_h", MC.POS_REAL),
+            ("surprise_wide_log_sd", MC.POS_REAL),
+            ("surprise_wide_lin_mult", MC.POS_REAL),
+        )
+        for k, _ in t6r_ordered:
+            t6q_text = without(k, t6q_text)
+        inf_line = line_of(t6q_text, "inference_config")
+        want = [f"{F}:{inf_line}: inference_config.{k}: 缺这个键（{kind}）{RULE}" for k, kind in t6r_ordered]
+        problems = [p for p in self.one(t6q_text, *want) if p.startswith(F)]
+        self.assertEqual(problems, want)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "model"
+            root.mkdir()
+            (root / "model_config.yaml").write_bytes(t6q_text.encode("utf-8"))
+            with self.assertRaises(MC.ConfigError) as cm:
+                MC.load(root)
+            self.assertEqual([p.text() for p in cm.exception.problems], want)
+
+    def test_t6r_five_keys_domain_and_type_checks(self):
+        for key in ("series_corr_floor", "surprise_eps"):
+            kind = "实数，0.0 <= p < 1.0"
+            for ok_val, ok_num in (("0", 0), ("0.0", 0.0), ("0.5", 0.5), ("0.999999", 0.999999)):
+                with self.subTest(case="ok", key=key, value=ok_val):
+                    probs, m = load(setting(key, ok_val))
+                    self.assertEqual(probs, [])
+                    self.assertEqual(m.config.inference[key], ok_num)
+            for value, shown in (("-1e-9", "-1e-09"), ("-0.1", "-0.1"), ("1", "1"), ("1.0", "1.0"), ("1.5", "1.5"),
+                                 (".nan", "nan"), (".inf", "inf"), ("-.inf", "-inf")):
+                with self.subTest(case="domain", key=key, value=value):
+                    text = setting(key, value)
+                    want = f"{F}:{line_of(text, key)}: inference_config.{key}: 要写{kind}，读到的是 {shown}，超出定义域{RULE}"
+                    self.assertEqual([p for p in self.one(text, want) if p.startswith(F)], [want])
+            for value, shown in (("null", "空的"), ("true", "真假值 true"), ("false", "真假值 false"),
+                                 ("'0.5'", "文字 '0.5'"), ("[0.5]", "一个列表"), ("{a: 1}", "一个映射")):
+                with self.subTest(case="type", key=key, value=value):
+                    text = setting(key, value)
+                    want = f"{F}:{line_of(text, key)}: inference_config.{key}: 要写{kind}，读到的是{shown}{RULE}"
+                    self.assertEqual([p for p in self.one(text, want) if p.startswith(F)], [want])
+
+        for key in ("series_corr_tau_h", "surprise_wide_log_sd", "surprise_wide_lin_mult"):
+            kind = "有限正实数（> 0）"
+            for value, shown in (("0", "0"), ("0.0", "0.0"), ("-1e-9", "-1e-09"), ("-5.0", "-5.0"),
+                                 (".nan", "nan"), (".inf", "inf"), ("-.inf", "-inf")):
+                with self.subTest(case="domain", key=key, value=value):
+                    text = setting(key, value)
+                    want = f"{F}:{line_of(text, key)}: inference_config.{key}: 要写{kind}，读到的是 {shown}，超出定义域{RULE}"
+                    self.assertEqual([p for p in self.one(text, want) if p.startswith(F)], [want])
+            for value, shown in (("null", "空的"), ("true", "真假值 true"), ("false", "真假值 false"),
+                                 ("'1.0'", "文字 '1.0'"), ("[1.0]", "一个列表"), ("{a: 1}", "一个映射")):
+                with self.subTest(case="type", key=key, value=value):
+                    text = setting(key, value)
+                    want = f"{F}:{line_of(text, key)}: inference_config.{key}: 要写{kind}，读到的是{shown}{RULE}"
+                    self.assertEqual([p for p in self.one(text, want) if p.startswith(F)], [want])
+
     def test_each_new_key_missing_wrong_type_and_out_of_range(self):
         from v8 import model_config as MC
         inf_line = line_of(_config.CONFIG_YAML, "inference_config")
-        for key in ADDED_31:
+        for key in ADDED_36:
             kind = MC.KEYS["inference_config"][key]
             with self.subTest(case="missing", key=key):
                 text = without(key)
@@ -353,8 +427,10 @@ class Stops(unittest.TestCase):
                                                           (".nan", "nan"))),
             (NEW_OPEN_ONE_1, "实数，0 < p < 1.0", (("0.0", "0.0"), ("-0.2", "-0.2"), ("1.0", "1.0"), ("1.5", "1.5"),
                                                   (".inf", "inf"))),
+            (NEW_CLOSED_ZERO_OPEN_ONE_2, "实数，0.0 <= p < 1.0", (("-0.2", "-0.2"), ("1.0", "1.0"), ("1.5", "1.5"),
+                                                                (".nan", "nan"), (".inf", "inf"))),
             (NEW_NONNEG_REAL_1, "有限实数（>= 0）", (("-0.1", "-0.1"), ("-2", "-2"), (".nan", "nan"))),
-            (NEW_POS_REAL_12, "有限正实数（> 0）", (("0.0", "0.0"), ("0", "0"), ("-1.0", "-1.0"), (".inf", "inf"))),
+            (NEW_POS_REAL_15, "有限正实数（> 0）", (("0.0", "0.0"), ("0", "0"), ("-1.0", "-1.0"), (".inf", "inf"))),
         )
         for keys, kind, bad_values in real_groups:
             for key in keys:
@@ -379,14 +455,14 @@ class Stops(unittest.TestCase):
                 self.assertTrue(any(p.startswith(head) and p.endswith(RULE) for p in problems), problems)
 
     def test_old_44_key_file_does_not_read(self):
-        # t6q 0.1 加了 ax_gn_switch_q_nats（较 OLD_44_YAML 共新增 31 个键）。
+        # t6r 0.1 加了 5 个键（较 OLD_44_YAML 共新增 36 个键）。
         problems = [p for p in self.one(OLD_44_YAML) if p.startswith(F)]
-        self.assertEqual(len(problems), len(REMOVED_19) + len(ADDED_31), problems)
+        self.assertEqual(len(problems), len(REMOVED_19) + len(ADDED_36), problems)
         for key in REMOVED_19:
             head = f"{F}:{line_of(OLD_44_YAML, key)}: inference_config.{key}: inference_config 里没有这个键"
             self.assertTrue(any(p.startswith(head) for p in problems), (key, problems))
         inf_line = line_of(OLD_44_YAML, "inference_config")
-        for key in ADDED_31:
+        for key in ADDED_36:
             head = f"{F}:{inf_line}: inference_config.{key}: 缺这个键（"
             self.assertTrue(any(p.startswith(head) for p in problems), (key, problems))
 
@@ -413,6 +489,7 @@ class Stops(unittest.TestCase):
     def test_boundaries_0_1_allows(self):
         for key, value in (("refine_plateau_max_extra_cells", "0"), ("refine_plateau_gap_nats", "0.0"),
                            ("dual_skip_high_residual_item_nats", "0.0"), ("ax_refine_mass_cover", "1.0"),
+                           ("series_corr_floor", "0.0"), ("surprise_eps", "0.0"),
                            ("coarse_u_points", "1")):
             with self.subTest(key=key):
                 self.assertEqual(load(setting(key, value))[0], [])
@@ -475,8 +552,8 @@ class Standalone(unittest.TestCase):
             self.assertEqual(len(e.exception.problems), 2, str(e.exception))
             (root / "model_config.yaml").write_bytes(_config.CONFIG_YAML.encode())
             cfg = MC.load(root)
-        # t6q 0.1 加了 ax_gn_switch_q_nats（5 model_config keys + 56 inference_config keys）。
-        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 56))
+        # t6r 0.1 加了 5 个键（5 model_config keys + 61 inference_config keys）。
+        self.assertEqual((len(cfg.model), len(cfg.inference)), (5, 61))
 
 
 class SearchSwitch(unittest.TestCase):
@@ -571,7 +648,7 @@ class SearchSwitch(unittest.TestCase):
         from test_ask import case_file, toy_root
         from v8 import ask, model_config as MC, s12
 
-        self.assertEqual(MC.CONVENTION, "t6q")
+        self.assertEqual(MC.CONVENTION, "t6r")
         self.assertIn(f"写法约定\n    {MC.CONVENTION} section 12", ask.run.__doc__)
         self.assertNotIn("t6k", ask.run.__doc__)
 

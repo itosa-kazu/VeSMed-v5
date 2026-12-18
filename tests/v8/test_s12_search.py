@@ -405,7 +405,9 @@ observations:
             (os_.entries["marker_b"], 0.0, 2.0, None),
             (os_.entries["marker_b"], 4.0, -2.6, None),
         ]
-        findings = laplace_glue.Findings(c, readings)
+        findings = laplace_glue.Findings(
+            c, readings, weight_mode=laplace_glue.WEIGHT_MODE_S12, config=loaded.config
+        )
 
         # H0 trajectory has huge residual (d.x = -10.0), while optimal single disease d_win has given rep trajectory:
         traj_h0 = SA.NodeTrajectory(0.0, 4.0, np.array([0.0, 4.0]), np.array([[-10.0], [-10.0]]), np.ones((2, 1), dtype=bool))

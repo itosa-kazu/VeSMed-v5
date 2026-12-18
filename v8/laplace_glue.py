@@ -50,6 +50,16 @@ _CURVATURE_MODES: tuple[str, str] = (
     CURVATURE_POSITIVE_OBSERVED,
 )
 
+WEIGHT_MODE_OLD = "old"
+WEIGHT_MODE_S12 = "s12"
+_WEIGHT_MODES: tuple[str, str] = (
+    WEIGHT_MODE_OLD,
+    WEIGHT_MODE_S12,
+)
+SERIES_CORR_FLOOR_KEY = "series_corr_floor"
+SERIES_CORR_TAU_H_KEY = "series_corr_tau_h"
+SERIES_RIDGE = 1.0e-9
+
 # 所见读到未编入 c.inputs 的外部输入（bg.* / input.*）时的停名常量与异常（全仓只在这一处定义）。
 OBS_INPUT_UNDECLARED = "OBS_INPUT_UNDECLARED"
 
@@ -138,6 +148,95 @@ def _check_curvature_mode(mode: str) -> str:
             f"曲率口径只认 {CURVATURE_EXPECTED_FISHER!r} / {CURVATURE_POSITIVE_OBSERVED!r}，读到 {mode!r}"
         )
     return mode
+
+
+def _check_weight_mode(weight_mode: str) -> str:
+    if not isinstance(weight_mode, str) or weight_mode not in _WEIGHT_MODES:
+        raise ValueError(
+            f"证据权开关只认 {WEIGHT_MODE_OLD!r} / {WEIGHT_MODE_S12!r}，读到 {weight_mode!r}"
+        )
+    return weight_mode
+
+
+def _read_series_weight_params(config: Any) -> tuple[float, float]:
+    if config is None:
+        raise ValueError(
+            f"weight_mode={WEIGHT_MODE_S12!r} 必须传入 config（自 inference_config 读 "
+            f"{SERIES_CORR_FLOOR_KEY} 与 {SERIES_CORR_TAU_H_KEY}，不设默认值）"
+        )
+    inf = getattr(config, "inference", None)
+    if not isinstance(inf, Mapping):
+        raise TypeError(f"config.inference 须为映射，读到 {type(config).__name__}")
+    if SERIES_CORR_FLOOR_KEY not in inf:
+        raise KeyError(f"config.inference 缺键 {SERIES_CORR_FLOOR_KEY!r}")
+    if SERIES_CORR_TAU_H_KEY not in inf:
+        raise KeyError(f"config.inference 缺键 {SERIES_CORR_TAU_H_KEY!r}")
+    raw_rho = inf[SERIES_CORR_FLOOR_KEY]
+    raw_tau = inf[SERIES_CORR_TAU_H_KEY]
+    if not (isinstance(raw_rho, (int, float)) and not isinstance(raw_rho, bool)):
+        raise ValueError(f"{SERIES_CORR_FLOOR_KEY} 须为实数（0.0 <= p < 1.0），读到 {raw_rho!r}")
+    if not (isinstance(raw_tau, (int, float)) and not isinstance(raw_tau, bool)):
+        raise ValueError(f"{SERIES_CORR_TAU_H_KEY} 须为有限正实数（> 0），读到 {raw_tau!r}")
+    rho = float(raw_rho)
+    tau = float(raw_tau)
+    if not (math.isfinite(rho) and 0.0 <= rho < 1.0):
+        raise ValueError(f"{SERIES_CORR_FLOOR_KEY} 须满足 0.0 <= p < 1.0，读到 {raw_rho!r}")
+    if not (math.isfinite(tau) and tau > 0.0):
+        raise ValueError(f"{SERIES_CORR_TAU_H_KEY} 须为有限正实数（> 0），读到 {raw_tau!r}")
+    return rho, tau
+
+
+def compute_series_weights(
+    obs_times: Sequence[tuple[str, float]],
+    rho_inf: float,
+    tau_h: float,
+) -> tuple[np.ndarray, dict[str, dict[str, Any]]]:
+    """写法约定 t6r 第 9 节细则 7（832-835 行）：按 ``observation_id`` 分串计算复合似然证据权 w_m 与每项 (n, n_eff, weight)。
+
+    - n = 1：直接取 w_m = 1.0（n_eff = 1.0）；
+    - n >= 2：R_ii = 1.0，i != j 时 R_ij = rho_inf + (1 - rho_inf) * exp(-|t_i - t_j| / tau_h)（t_i 为状态读取时刻），
+      n_eff = 1^T (R + 1e-9 I)^{-1} 1，串内每条 w_m = n_eff / n。
+    """
+    if not (isinstance(rho_inf, (int, float)) and not isinstance(rho_inf, bool)
+            and math.isfinite(float(rho_inf)) and 0.0 <= float(rho_inf) < 1.0):
+        raise ValueError(f"rho_inf 须满足 0.0 <= p < 1.0，读到 {rho_inf!r}")
+    if not (isinstance(tau_h, (int, float)) and not isinstance(tau_h, bool)
+            and math.isfinite(float(tau_h)) and float(tau_h) > 0.0):
+        raise ValueError(f"tau_h 须为有限正实数（> 0），读到 {tau_h!r}")
+    rho = float(rho_inf)
+    tau = float(tau_h)
+
+    m_count = len(obs_times)
+    weights = np.ones(m_count, dtype=float)
+    groups: dict[str, list[int]] = {}
+    times_list: list[float] = []
+    for idx, (oid, ts) in enumerate(obs_times):
+        tf = float(ts)
+        if not math.isfinite(tf):
+            raise ValueError(f"{oid}: 状态读取时刻须为有限实数，读到 {ts!r}")
+        times_list.append(tf)
+        groups.setdefault(str(oid), []).append(idx)
+
+    series: dict[str, dict[str, Any]] = {}
+    for oid, idxs in groups.items():
+        n = len(idxs)
+        if n == 1:
+            n_eff = 1.0
+            w = 1.0
+        else:
+            t_arr = np.array([times_list[i] for i in idxs], dtype=float)
+            dt = np.abs(t_arr[:, None] - t_arr[None, :])
+            R = rho + (1.0 - rho) * np.exp(-dt / tau)
+            np.fill_diagonal(R, 1.0)
+            M_reg = R + SERIES_RIDGE * np.eye(n, dtype=float)
+            L = np.linalg.cholesky(M_reg)
+            y = np.linalg.solve(L, np.ones(n, dtype=float))
+            n_eff = float(y @ y)
+            w = n_eff / float(n)
+            for i in idxs:
+                weights[i] = w
+        series[oid] = {"n": n, "n_eff": n_eff, "weight": w}
+    return weights, series
 
 
 
@@ -354,10 +453,24 @@ class Findings:
     """``laplace.Likelihood`` from the checkup files and a case's readings; also a ``posterior.Split``: ``labels`` (one
     per reading, observation id @ case hour, in the readings' order), ``each`` (every reading's own log-likelihood in
     one call, values only) and ``subset`` (some of the readings, seen on the same ``times``).  ``times`` given: the
-    state times asked for (must hold the readings' own); None: the readings' own."""
+    state times asked for (must hold the readings' own); None: the readings' own.  ``weight_mode`` is mandatory with no
+    default: ``WEIGHT_MODE_S12`` computes 写法约定 t6r 第 9 节细则 7 repeated-reading weights from ``config``;
+    ``WEIGHT_MODE_OLD`` leaves readings unweighted bit-for-bit."""
 
-    def __init__(self, c, readings: Sequence[tuple[Any, float, Any, str | None]],
-                 inputs_at: Callable[[float], Mapping[str, Any]] | None = None, times: Sequence[float] | None = None):
+    def __init__(
+        self,
+        c,
+        readings: Sequence[tuple[Any, float, Any, str | None]],
+        inputs_at: Callable[[float], Mapping[str, Any]] | None = None,
+        times: Sequence[float] | None = None,
+        *,
+        weight_mode: str,
+        config: Any | None = None,
+    ):
+        self.weight_mode = _check_weight_mode(weight_mode)
+        self._config = config
+        if self.weight_mode == WEIGHT_MODE_S12:
+            rho_inf, tau_h = _read_series_weight_params(config)
         self.c, self.readings = c, list(readings)
         check_known_finding_times(self.readings)
         check_obs_inputs(self.c, [o for o, _, _, _ in self.readings])
@@ -367,6 +480,24 @@ class Findings:
         missing = [t for t in own if t not in self.times]
         if missing:
             raise ValueError(f"times 里没有这些所见的时刻：{missing}")
+        if self.weight_mode == WEIGHT_MODE_S12:
+            self.weights, self.series = compute_series_weights(
+                [(str(o.id), float(ts)) for o, ts, _ in self.items],
+                rho_inf=rho_inf,
+                tau_h=tau_h,
+            )
+            self._sqrt_weights = np.sqrt(self.weights)
+        else:
+            self.weights = np.ones(len(self.items), dtype=float)
+            self._sqrt_weights = np.ones(len(self.items), dtype=float)
+            groups_old: dict[str, int] = {}
+            for o, _, _ in self.items:
+                oid = str(o.id)
+                groups_old[oid] = groups_old.get(oid, 0) + 1
+            self.series = {
+                oid: {"n": cnt, "n_eff": float(cnt), "weight": 1.0}
+                for oid, cnt in groups_old.items()
+            }
         self.labels = [f"{o.id} @ {t:g} h" for o, t, _, _ in self.readings]
         self.inputs_at = inputs_at or (lambda t: {})
         self.problems: list[str] = []
@@ -374,8 +505,8 @@ class Findings:
         self.last_pos_obs_nonpositive_log_reading_count: int = 0
 
     def read(self, ys: np.ndarray, present: np.ndarray, mode: str, slopes: bool = True):
-        """(each reading's log-likelihood (-inf where its prediction fails), their sum in time order, grad, rows);
-        ``mode`` is mandatory (``CURVATURE_EXPECTED_FISHER`` or ``CURVATURE_POSITIVE_OBSERVED``);
+        """(each reading's log-likelihood (-inf where its prediction fails), their (weighted on s12) sum in time order,
+        grad, rows); ``mode`` is mandatory (``CURVATURE_EXPECTED_FISHER`` or ``CURVATURE_POSITIVE_OBSERVED``);
         without ``slopes`` the grad and rows stay empty."""
         _check_curvature_mode(mode)
         n = self.c.n
@@ -385,6 +516,7 @@ class Findings:
         track_pos_obs = bool(slopes and mode == CURVATURE_POSITIVE_OBSERVED)
         zero_curv_cnt = 0
         nonpos_log_cnt = 0
+        use_weights = self.weight_mode == WEIGHT_MODE_S12
         for k, t in enumerate(self.times):
             mine = [i for i, (_, ts, _) in enumerate(self.items) if ts == t]
             if not mine:
@@ -397,24 +529,36 @@ class Findings:
                     self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
                     continue
                 value, d = lk.loglik(o, pred, r)
+                # 临时读法：约定第 9 节细则 7（835 行）写 w_m「用于总对数似然求和（w_m ell_m）、梯度（w_m grad ell_m）、曲率行（sqrt(w_m)）」；
+                # read 返回的首项 each[i] 保留单条未加权对数似然 ell_m（供 finding_logliks 的 ln_p_0 / ln_p_star 及 each() 读取），
+                # 总分 total 累加 w_m * ell_m，梯度累加 (w_m * d) * slope，两种曲率口径的行均乘 sqrt(w_m)；old 开关下不乘权、逐位不变。
                 each[i] = value
-                total += value
-                if slopes:
-                    slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
-                    grad[k] += d * slope
-                    row = information_row(o, pred, r, slope, mode)
-                    rows[k].append(row)
-                    if track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
-                        if student_t_positive_observed_is_zero(o, pred, r):
-                            zero_curv_cnt += 1
-                            if (
-                                o.noise.on == "log"
-                                and o.resolution is not None
-                                and math.isfinite(float(r.value))
-                                and float(r.value) <= 0.0
-                                and np.all(np.isfinite(row))
-                            ):
-                                nonpos_log_cnt += 1
+                if use_weights:
+                    w = float(self.weights[i])
+                    total += w * value
+                    if slopes:
+                        slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
+                        grad[k] += (w * d) * slope
+                        row = float(self._sqrt_weights[i]) * information_row(o, pred, r, slope, mode)
+                        rows[k].append(row)
+                else:
+                    total += value
+                    if slopes:
+                        slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
+                        grad[k] += d * slope
+                        row = information_row(o, pred, r, slope, mode)
+                        rows[k].append(row)
+                if slopes and track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
+                    if student_t_positive_observed_is_zero(o, pred, r):
+                        zero_curv_cnt += 1
+                        if (
+                            o.noise.on == "log"
+                            and o.resolution is not None
+                            and math.isfinite(float(r.value))
+                            and float(r.value) <= 0.0
+                            and np.all(np.isfinite(row))
+                        ):
+                            nonpos_log_cnt += 1
         if track_pos_obs:
             self.last_pos_obs_zero_curv_count = zero_curv_cnt
             self.last_pos_obs_nonpositive_log_reading_count = nonpos_log_cnt
@@ -435,7 +579,14 @@ class Findings:
         return -math.inf if self.problems else total
 
     def subset(self, keep: Sequence[int]) -> "Findings":
-        return Findings(self.c, [self.readings[i] for i in keep], self.inputs_at, self.times)
+        return Findings(
+            self.c,
+            [self.readings[i] for i in keep],
+            self.inputs_at,
+            self.times,
+            weight_mode=self.weight_mode,
+            config=self._config,
+        )
 
 
 def onset_time_prior(hz: D.Hazard, tr: D.Trajectory, offset: float = 0.0
