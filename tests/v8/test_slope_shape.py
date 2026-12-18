@@ -74,7 +74,12 @@ class OneShape(unittest.TestCase):
     def test_findings_takes_the_slope_as_it_is(self):
         readings = [(self.ob["c_reads"], 0.0, 2.0, None), (self.ob["c_expr"], 0.0, 3.0, None),
                     (self.ob["bin"], 0.0, "有", None)]
-        f = G.Findings(self.c, readings, inputs_at=lambda t: {"input.k": 0.3})
+        f = G.Findings(
+            self.c,
+            readings,
+            inputs_at=lambda t: {"input.k": 0.3},
+            weight_mode=G.WEIGHT_MODE_OLD,
+        )
         rd = f(self.y[None, :], self.present[None, :])
         self.assertEqual(f.problems, [])
         self.assertTrue(np.isfinite(rd.logp))

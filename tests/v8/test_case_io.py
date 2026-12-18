@@ -45,7 +45,7 @@ class Parse(unittest.TestCase):
         readings = ci.readings(N.observations.entries)
         self.assertEqual([(o.id, t, raw, u) for o, t, raw, u in readings],
                          [("crea", 0.0, 1.2, "mg/dL"), ("culture", 0.0, True, None), ("dipstick", 0.0, "trace", None)])
-        f = laplace_glue.Findings(N.model.compiled, readings)          # what Likelihood is built from
+        f = laplace_glue.Findings(N.model.compiled, readings, weight_mode=laplace_glue.WEIGHT_MODE_OLD)          # what Likelihood is built from
         self.assertEqual([r.kind for _, _, r in f.items], ["value", "yes", "level"])
         self.assertEqual(background.check_reported(N.model.background, ci.reported()), [])
         plan, found = treatment.read(N.model.treatments, ci.treatment_entries())

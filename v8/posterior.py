@@ -263,8 +263,8 @@ class Split(Protocol):
 
 def FindingsSplit(c, readings: Sequence[tuple], inputs_at=None):
     """laplace_glue.Findings is a ``Split`` itself (labels, each, subset); this name is kept for callers."""
-    from .laplace_glue import Findings
-    return Findings(c, readings, inputs_at)
+    from .laplace_glue import Findings, WEIGHT_MODE_OLD
+    return Findings(c, readings, inputs_at, weight_mode=WEIGHT_MODE_OLD)
 
 
 @dataclass

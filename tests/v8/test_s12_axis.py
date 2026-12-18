@@ -369,17 +369,23 @@ class LinearGaussianExact(unittest.TestCase):
         f_prop0 = d.intercept + 0.4 * float(mu_on[0]) + math.log(dt_pres) - math.log(H)
         g_prop = 0.4 * J_on[0, :].copy()
 
+        w_obs, _ = laplace_glue.compute_series_weights(
+            [(f"obs_{which}", float(t)) for which, t, _, _ in obs_specs],
+            rho_inf=float(cfg.inference["series_corr_floor"]),
+            tau_h=float(cfg.inference["series_corr_tau_h"]),
+        )
         f_obs0 = 0.0
         g_obs = np.zeros(2)
         H_ax = np.eye(2)
-        for which, t, y_read, sigma in obs_specs:
+        for idx_m, (which, t, y_read, sigma) in enumerate(obs_specs):
+            wm = float(w_obs[idx_m])
             mu_t, S_t = state_and_sens(t)
             row_idx = 0 if which == "x" else 1
             pred0 = float(mu_t[row_idx])
             s_vec = S_t[row_idx, :]
-            f_obs0 += float(stats.norm.logpdf(y_read, loc=pred0, scale=sigma))
-            g_obs += ((y_read - pred0) / (sigma ** 2)) * s_vec
-            H_ax += np.outer(s_vec, s_vec) / (sigma ** 2)
+            f_obs0 += wm * float(stats.norm.logpdf(y_read, loc=pred0, scale=sigma))
+            g_obs += wm * ((y_read - pred0) / (sigma ** 2)) * s_vec
+            H_ax += wm * np.outer(s_vec, s_vec) / (sigma ** 2)
 
         f0 = f_obs0 + f_prop0
         g0 = g_obs + g_prop
@@ -433,17 +439,23 @@ class LinearGaussianExact(unittest.TestCase):
         f_prop0 = d.intercept + 0.4 * float(p_on.y[ix]) + math.log(dt_pres) - math.log(H)
         g_prop = 0.4 * p_on.J[ix, :].copy()
 
+        w_obs, _ = laplace_glue.compute_series_weights(
+            [(f"obs_{which}", float(t)) for which, t, _, _ in obs_specs],
+            rho_inf=float(cfg.inference["series_corr_floor"]),
+            tau_h=float(cfg.inference["series_corr_tau_h"]),
+        )
         f_obs0 = 0.0
         g_obs = np.zeros(2)
         H_ax = np.eye(2)
-        for which, t, y_read, sigma in obs_specs:
+        for idx_m, (which, t, y_read, sigma) in enumerate(obs_specs):
+            wm = float(w_obs[idx_m])
             y_t, S_t = at_time[float(t)]
             cell_i = ix if which == "x" else iy
             pred0 = float(y_t[cell_i])
             s_vec = S_t[cell_i, :]
-            f_obs0 += float(stats.norm.logpdf(y_read, loc=pred0, scale=sigma))
-            g_obs += ((y_read - pred0) / (sigma ** 2)) * s_vec
-            H_ax += np.outer(s_vec, s_vec) / (sigma ** 2)
+            f_obs0 += wm * float(stats.norm.logpdf(y_read, loc=pred0, scale=sigma))
+            g_obs += wm * ((y_read - pred0) / (sigma ** 2)) * s_vec
+            H_ax += wm * np.outer(s_vec, s_vec) / (sigma ** 2)
 
         f0 = f_obs0 + f_prop0
         g0 = g_obs + g_prop
@@ -1672,22 +1684,43 @@ class ActiveAxesRequiredAndShared(unittest.TestCase):
         ell_prop = -2.0 + 0.4 * 0.0 + math.log(dt_pres) - math.log(H)
 
         f_all = SA.make_findings(base, readings)
+        w_all = f_all.weights
+        self.assertLess(float(w_all[0]), 1.0)
+        self.assertEqual(float(w_all[0]), float(w_all[1]))
+        self.assertEqual(float(w_all[2]), 1.0)
         z_all = SA.eval_zero(base, dm, cfg, inst, f_all)
         self.assertTrue(z_all.valid)
         act_all = SA.select_active(base, z_all.trajectory, f_all, cfg)
-        self.assertAlmostEqual(z_all.f0, ell_prop + sum(item_ll), places=14)
-        np.testing.assert_allclose(act_all.b, sum(item_b), rtol=0, atol=1e-14)
-        np.testing.assert_allclose(act_all.A, sum(item_A), rtol=0, atol=1e-14)
+        self.assertAlmostEqual(
+            z_all.f0, ell_prop + sum(float(w_all[m]) * item_ll[m] for m in range(len(readings))), places=14
+        )
+        np.testing.assert_allclose(
+            act_all.b, sum(float(w_all[m]) * item_b[m] for m in range(len(readings))), rtol=0, atol=1e-14
+        )
+        np.testing.assert_allclose(
+            act_all.A, sum(float(w_all[m]) * item_A[m] for m in range(len(readings))), rtol=0, atol=1e-14
+        )
 
         for drop_idx in range(len(readings)):
             keep = [k for k in range(len(readings)) if k != drop_idx]
             f_loo = f_all.subset(keep)
+            w_loo = f_loo.weights
+            if drop_idx in (0, 1):
+                np.testing.assert_array_equal(w_loo, np.ones(2, dtype=float))
+            else:
+                np.testing.assert_array_equal(w_loo, w_all[:2])
             z_loo = SA.eval_zero(base, dm, cfg, inst, f_loo)
             self.assertTrue(z_loo.valid)
             act_loo = SA.select_active(base, z_loo.trajectory, f_loo, cfg)
-            self.assertAlmostEqual(z_all.f0 - z_loo.f0, item_ll[drop_idx], places=14)
-            np.testing.assert_allclose(act_all.b - act_loo.b, item_b[drop_idx], rtol=0, atol=1e-14)
-            np.testing.assert_allclose(act_all.A - act_loo.A, item_A[drop_idx], rtol=0, atol=1e-14)
+            self.assertAlmostEqual(
+                z_loo.f0, ell_prop + sum(float(w_loo[j]) * item_ll[m] for j, m in enumerate(keep)), places=14
+            )
+            np.testing.assert_allclose(
+                act_loo.b, sum(float(w_loo[j]) * item_b[m] for j, m in enumerate(keep)), rtol=0, atol=1e-14
+            )
+            np.testing.assert_allclose(
+                act_loo.A, sum(float(w_loo[j]) * item_A[m] for j, m in enumerate(keep)), rtol=0, atol=1e-14
+            )
 
 
 class StateTimeDelayAndObsMax(unittest.TestCase):
@@ -2129,7 +2162,8 @@ class T6pPositiveObservedAxisCurvatureTests(unittest.TestCase):
 
         H_want_pos = np.eye(d_ax, dtype=float)
         H_want_ef = np.eye(d_ax, dtype=float)
-        for o_m, ts_m, r_m in findings.items:
+        for m_idx, (o_m, ts_m, r_m) in enumerate(findings.items):
+            sw_m = math.sqrt(float(findings.weights[m_idx]))
             st_m = lk.State(
                 base.c,
                 np.where(p_by_t[ts_m], y_by_t[ts_m], 0.0),
@@ -2140,11 +2174,17 @@ class T6pPositiveObservedAxisCurvatureTests(unittest.TestCase):
             )
             pred_m = lk.predict(o_m, st_m)
             slope_m = np.asarray(pred_m.slope, dtype=float)
-            row_pos = laplace_glue.information_row(
-                o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_POSITIVE_OBSERVED
+            row_pos = (
+                sw_m
+                * laplace_glue.information_row(
+                    o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_POSITIVE_OBSERVED
+                )
             ).reshape(1, base.c.n)
-            row_ef = laplace_glue.information_row(
-                o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_EXPECTED_FISHER
+            row_ef = (
+                sw_m
+                * laplace_glue.information_row(
+                    o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_EXPECTED_FISHER
+                )
             ).reshape(1, base.c.n)
             rs_pos = row_pos @ s_by_t[ts_m]
             rs_ef = row_ef @ s_by_t[ts_m]
@@ -2379,6 +2419,10 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
 
     EXTRA_OBS_YAML = (
         T6pPositiveObservedAxisCurvatureTests.STUDENT_T_OBS_YAML
+        + "  - {observation_id: st_x_b, name_ja: 学生XB, name_en: StXB, kind: continuous, reads: d.x, unit: u,\n"
+        + "     noise: {family: student_t, df: 4.0, on: linear, scale: 0.5}}\n"
+        + "  - {observation_id: st_x_c, name_ja: 学生XC, name_en: StXC, kind: continuous, reads: d.x, unit: u,\n"
+        + "     noise: {family: student_t, df: 4.0, on: linear, scale: 0.5}}\n"
         + "  - {observation_id: st_log_p_plain, name_ja: 学生対無丸, name_en: StLogPPlain, kind: continuous,\n"
         + "     reads: d.pos, unit: u, noise: {family: student_t, df: 5.0, on: log, scale: 0.25}}\n"
         + "  - {observation_id: st_const_zero_slope, name_ja: 零斜学生, name_en: StZeroSlope, kind: continuous,\n"
@@ -2535,7 +2579,14 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
         )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
-        findings = SA.make_findings(base, [(obs["st_x"], 1.0, 4.0, None)] * 3)
+        findings = SA.make_findings(
+            base,
+            [
+                (obs["st_x"], 1.0, 4.0, None),
+                (obs["st_x_b"], 1.0, 4.0, None),
+                (obs["st_x_c"], 1.0, 4.0, None),
+            ],
+        )
 
         res = SA.marginalize_node(base, dm, cfg, (), findings, ("ax_a",))
         self.assertTrue(res.valid)
@@ -2739,17 +2790,18 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
             )
             rows_ef_ts = []
             rows_pos_ts = []
-            for o_m, ts_m, r_m in findings.items:
+            for m_idx, (o_m, ts_m, r_m) in enumerate(findings.items):
                 if ts_m != ts:
                     continue
+                sw_m = math.sqrt(float(findings.weights[m_idx]))
                 pred_m = lk.predict(o_m, st_t)
                 self.assertTrue(pred_m.ok, pred_m.problem)
                 slope_m = np.asarray(pred_m.slope, dtype=float)
                 rows_ef_ts.append(
-                    laplace_glue.information_row(o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_EXPECTED_FISHER)
+                    sw_m * laplace_glue.information_row(o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_EXPECTED_FISHER)
                 )
                 rows_pos_ts.append(
-                    laplace_glue.information_row(o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_POSITIVE_OBSERVED)
+                    sw_m * laplace_glue.information_row(o_m, pred_m, r_m, slope_m, laplace_glue.CURVATURE_POSITIVE_OBSERVED)
                 )
             rk_ef = np.asarray(rows_ef_ts, dtype=float).reshape(-1, base.c.n)
             rk_pos = np.asarray(rows_pos_ts, dtype=float).reshape(-1, base.c.n)

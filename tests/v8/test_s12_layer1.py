@@ -193,7 +193,9 @@ observations:
             (o_lt, 1.0, 3.5, None),
             (o_lgr, 2.0, 2.0, None),
         ]
-        f_exact = laplace_glue.Findings(self.c, readings_exact)
+        f_exact = laplace_glue.Findings(
+            self.c, readings_exact, weight_mode=laplace_glue.WEIGHT_MODE_S12, config=self.model.config
+        )
         states_exact = {
             3.0: self._point(3.0, **{"inflam.x": -2.25}),
             0.0: self._point(0.0, **{"inflam.x": 1.4}),
@@ -206,7 +208,12 @@ observations:
 
         # Offset predictions without scale_rel: r > 0 and equals analytic formula
         for x_pred in (-5.0, -2.25, 0.0, 4.1):
-            f_one = laplace_glue.Findings(self.c, [(o_ln, 5.0, -2.25, None), (o_lr, 3.0, 1.4, None)])
+            f_one = laplace_glue.Findings(
+                self.c,
+                [(o_ln, 5.0, -2.25, None), (o_lr, 3.0, 1.4, None)],
+                weight_mode=laplace_glue.WEIGHT_MODE_S12,
+                config=self.model.config,
+            )
             r_got = L1.residuals(f_one, {3.0: self._point(3.0, **{"inflam.x": x_pred})})
             self.assertGreaterEqual(r_got[0], 0.0)
             self.assertGreaterEqual(r_got[1], 0.0)
@@ -214,7 +221,12 @@ observations:
             self.assertAlmostEqual(r_got[0], want_0, places=14)
 
         for p_pred in (0.4, 1.2, 3.5, 9.0):
-            f_log = laplace_glue.Findings(self.c, [(o_lt, 0.0, 3.5, None)])
+            f_log = laplace_glue.Findings(
+                self.c,
+                [(o_lt, 0.0, 3.5, None)],
+                weight_mode=laplace_glue.WEIGHT_MODE_S12,
+                config=self.model.config,
+            )
             r_log = L1.residuals(f_log, {0.0: self._point(0.0, **{"resp.p": p_pred})})
             self.assertGreaterEqual(r_log[0], 0.0)
 
@@ -237,6 +249,8 @@ observations:
                         (o_lt, 0.0, ">", None),
                         (o_ln, 2.0, "<-1.0", None),
                     ],
+                    weight_mode=laplace_glue.WEIGHT_MODE_S12,
+                    config=self.model.config,
                 )
                 r = L1.residuals(f, {0.0: self._point(0.0, **{"inflam.x": x_pred, "resp.p": p_pred})})
                 self.assertTrue(np.all(r >= 0.0), r)
@@ -273,6 +287,8 @@ observations:
         f_mid = laplace_glue.Findings(
             self.c,
             [(o_ord, 0.0, "trace", None), (o_ord, 1.0, "1+", None)],
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=self.model.config,
         )
         r_mid = L1.residuals(
             f_mid,
@@ -293,7 +309,9 @@ observations:
                 (o_ord, 0.0, "1+", None),
                 (o_ord, 0.0, "2+", None),
             ]
-            f_all = laplace_glue.Findings(self.c, readings)
+            f_all = laplace_glue.Findings(
+                self.c, readings, weight_mode=laplace_glue.WEIGHT_MODE_S12, config=self.model.config
+            )
             r_all = L1.residuals(f_all, {0.0: self._point(0.0, **{"inflam.x": x_val})})
             self.assertTrue(np.all(r_all >= 0.0), (x_val, r_all))
 
@@ -302,7 +320,9 @@ observations:
         o_lgr = self.obs["cont_log_res"]    # on: log, scale = 0.2, resolution = 0.5
 
         # 1) At mu == y = 4.0, r == 0.0; at mu = 3.2, sigma(3.2) = sqrt(3.56) < sqrt(5) = sigma(4.0), so r < 0!
-        f_eq = laplace_glue.Findings(self.c, [(o_sr, 0.0, 4.0, None)])
+        f_eq = laplace_glue.Findings(
+            self.c, [(o_sr, 0.0, 4.0, None)], weight_mode=laplace_glue.WEIGHT_MODE_S12, config=self.model.config
+        )
         self.assertEqual(L1.residuals(f_eq, {0.0: self._point(0.0, **{"cardio.c": 4.0})})[0], 0.0)
 
         # Geometric midpoint for cont_log_res at y = 1.0, r = 0.5 is sqrt(1.0 - 0.0625) = sqrt(0.9375) < 1.0
@@ -314,6 +334,8 @@ observations:
                 (o_lgr, 0.0, 1.0, None),
                 (self.obs["cont_log_t"], 0.0, "<0.5", None),
             ],
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=self.model.config,
         )
         pts = {0.0: self._point(0.0, **{"cardio.c": 3.2, "resp.p": mu_geom})}
         r_neg = L1.residuals(f_neg, pts)
@@ -474,7 +496,7 @@ observations:
             L1.blocks(model, obs["obs_rx_only"]),        # r = 9.0 > 2.0, B_m = 0 -> +0.0 everywhere
             L1.blocks(model, obs["obs_bg_rx_only"]),     # r = 1.2 <= 2.0, B_m = 0 -> +0.0
         ]
-        sums = L1.block_sums(r_given, B_given, 2.0)
+        sums = L1.block_sums(r_given, B_given, 2.0, np.ones(len(r_given), dtype=float))
         self.assertEqual(tuple(sums.keys()), L1.BLOCKS_10)
         self.assertAlmostEqual(sums["04_hepatobiliary_gi.yaml"], 3.0, places=15)
         self.assertAlmostEqual(sums["05_renal_electrolyte_acidbase.yaml"], 3.0, places=15)
@@ -501,7 +523,13 @@ observations:
             (obs["obs_rx_only"], 0.0, 2.5, None),
             (obs["obs_bg_rx_only"], 0.0, 1.0, None),
         ]
-        findings = laplace_glue.Findings(c, readings, inputs_at=lambda _t: {"bg.age_years": 50.0})
+        findings = laplace_glue.Findings(
+            c,
+            readings,
+            inputs_at=lambda _t: {"bg.age_years": 50.0},
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=model.config,
+        )
         rep = L1.analyze_layer1(model, findings, {0.0: pt}, model.config)
         self.assertEqual(rep.zero_block_count, 2)
         self.assertEqual(rep.zero_block_ids, ("obs_rx_only", "obs_bg_rx_only"))
@@ -662,7 +690,12 @@ intensity: {distribution: normal, mean: 0.0, sd: 1.0}
         # 1) Evidence path: Findings.__init__ raises UndeclaredObsInput (subclass of ValueError) with OBS_INPUT_UNDECLARED
         self.assertTrue(issubclass(laplace_glue.UndeclaredObsInput, ValueError))
         with self.assertRaises(laplace_glue.UndeclaredObsInput) as cm_one:
-            laplace_glue.Findings(c, [(obs["obs_undecl_tx"], 0.0, 1.0, None)])
+            laplace_glue.Findings(
+                c,
+                [(obs["obs_undecl_tx"], 0.0, 1.0, None)],
+                weight_mode=laplace_glue.WEIGHT_MODE_S12,
+                config=model.config,
+            )
         exc_one = cm_one.exception
         self.assertEqual(exc_one.stop_name, laplace_glue.OBS_INPUT_UNDECLARED)
         self.assertEqual(exc_one.items, (("obs_undecl_tx", "input.drug_unused"),))
@@ -681,6 +714,8 @@ intensity: {distribution: normal, mean: 0.0, sd: 1.0}
                     (obs["obs_undecl_tx"], 6.0, 1.5, None),
                     (obs["obs_undecl_bg"], 2.0, 2.0, None),
                 ],
+                weight_mode=laplace_glue.WEIGHT_MODE_S12,
+                config=model.config,
             )
         self.assertEqual(
             cm_two.exception.items,

@@ -158,7 +158,7 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
 
         # 3. 12.1 第 2 条：基准无病轨迹 P_H0(t_m)（z = 0）残差、10 块归属、高残差块和与 B_m = 0 清单
         clock_l1 = time.perf_counter()
-        findings = s12_axis.make_findings(base, readings)
+        findings = s12_axis.make_findings(base, readings, config=cfg)
         p_h0_traj = s12_axis._h0_reference_trajectory(base, findings)
         l1_rep = s12_layer1.analyze_layer1(model, findings, p_h0_traj, cfg)
         out["layer1"] = l1_rep.to_dict()

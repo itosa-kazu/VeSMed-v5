@@ -998,7 +998,11 @@ def evaluate_single(
     obs_readings = _extract_readings(readings)
     c_readings = _extract_readings(coarse_readings)
     coarse_equals_all = _check_coarse_subset(obs_readings, c_readings)
-    findings = readings if isinstance(readings, laplace_glue.Findings) else s12_axis.make_findings(base, obs_readings)
+    findings = (
+        readings
+        if isinstance(readings, laplace_glue.Findings)
+        else s12_axis.make_findings(base, obs_readings, config=config)
+    )
 
     if len(ds.cells) != ds.n_u * ds.n_xi:
         raise ValueError(f"{did}: 一级格数 {len(ds.cells)} 与 n_u * n_xi = {ds.n_u * ds.n_xi} 不一致")

@@ -220,7 +220,7 @@ def _run(case_path, root, people, seed, ahead, audit_budget, cache, res, progres
                 t_holder.setdefault("differ", set()).update(differ)
         return cache_in[t]
 
-    lik = laplace_glue.Findings(c, readings, inputs_at=inputs_at)
+    lik = laplace_glue.Findings(c, readings, inputs_at=inputs_at, weight_mode=laplace_glue.WEIGHT_MODE_OLD)
     t0 = min(0.0, min(lik.times))
     t_last = max(lik.times)
     ahead_t = [t_last + a for a in ahead]

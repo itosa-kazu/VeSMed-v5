@@ -1,5 +1,5 @@
-"""写法约定 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1018 行）：逐条所见理论噪声峰值 ell_max、无前推观测残差 r_m、
-10 个生理/区室块递归归属（排除 rx.*、00 与 11）以及高残差均摊块和 block_sums。
+"""写法约定 t6r 12.1 第 2 条（920–926 行）与 12.3 路 B 第一款（1035 行）：逐条所见理论噪声峰值 ell_max、无前推未加权观测残差 r_m、
+10 个生理/区室块递归归属（排除 rx.*、00 与 11）以及按 M_all 序列权 w_m^all 加权的高残差均摊块和 block_sums。
 
 本文件不执行任何 ODE 前推，所有数值门槛由调用方自 model_config.yaml 的 inference_config 读入。
 """
@@ -331,9 +331,10 @@ def block_sums(
     r: Sequence[float] | np.ndarray,
     B: Sequence[Sequence[str]],
     only_above: float,
+    weights: Sequence[float] | np.ndarray,
 ) -> dict[str, float]:
-    """约定 12.1 第 2 条（911 行）与 12.3 路 B 第一款（1018 行）：
-    对每条满足 r_m > only_above 且 B_m >= 1 的所见，将 r_m / B_m 均摊累加进所属各块（B_m = 0 不计入任何块）。"""
+    """约定 t6r 12.1 第 2 条（920–922、926 行）与 12.3 路 B 第一款（1035 行）：
+    对每条满足未加权单条 r_m > only_above 且 B_m >= 1 的所见，将 w_m^all * r_m / B_m 均摊累加进所属各块（B_m = 0 不计入任何块）。"""
     if not (isinstance(only_above, (int, float)) and not isinstance(only_above, bool) and math.isfinite(float(only_above))):
         raise ValueError(f"only_above 须为有限实数，读到 {only_above!r}")
     thresh = float(only_above)
@@ -346,6 +347,16 @@ def block_sums(
     if np.any(np.isnan(r_arr)):
         raise ValueError("残差向量 r 含 NaN")
 
+    if weights is None or isinstance(weights, bool):
+        raise ValueError(f"weights 须为一维有限正实数序列，读到 {weights!r}")
+    w_arr = np.asarray(weights, dtype=float)
+    if w_arr.ndim != 1:
+        raise ValueError(f"weights 须为一维序列，读到形状 {w_arr.shape}")
+    if len(w_arr) != len(r_arr):
+        raise ValueError(f"weights 与 r 长度须一致，读到 {len(w_arr)} 与 {len(r_arr)}")
+    if not np.all(np.isfinite(w_arr)) or np.any(w_arr <= 0.0):
+        raise ValueError("证据权向量 weights 须为有限正实数")
+
     b_dedup: list[tuple[str, ...]] = [tuple(dict.fromkeys(str(blk) for blk in bm)) for bm in B]
     seen_blocks = [blk for bm in b_dedup for blk in bm]
     if not seen_blocks or all(blk in BLOCKS_10_SET for blk in seen_blocks):
@@ -357,10 +368,11 @@ def block_sums(
         keys = tuple(dict.fromkeys(seen_blocks))
 
     buckets: dict[str, list[float]] = {k: [] for k in keys}
-    for rm_val, bm in zip(r_arr.tolist(), b_dedup):
+    for rm_val, wm_val, bm in zip(r_arr.tolist(), w_arr.tolist(), b_dedup):
         rf = float(rm_val)
+        wf = float(wm_val)
         if len(bm) >= 1 and rf > thresh:
-            share = rf / len(bm)
+            share = (wf * rf) / len(bm)
             for blk in bm:
                 buckets[blk].append(share)
 
@@ -374,6 +386,8 @@ def block_sums(
 class Layer1Report:
     """约定 12.1 第 2 条与 12.3 路 B 第一款在基准无病轨迹 P_H0 上的完整分解与计数报告（不含状态轨迹矩阵）。"""
     item_threshold_nats: float
+    weights: np.ndarray
+    series: dict[str, dict[str, Any]]
     r: np.ndarray
     ell_max: np.ndarray
     ln_p: np.ndarray
@@ -399,6 +413,14 @@ class Layer1Report:
         return {
             "item_threshold_nats": _json_num(self.item_threshold_nats),
             "findings_count": len(self.items),
+            "observation_series": {
+                oid: {
+                    "n": int(st["n"]),
+                    "n_eff": _json_num(float(st["n_eff"])),
+                    "weight": _json_num(float(st["weight"])),
+                }
+                for oid, st in self.series.items()
+            },
             "block_sums": {k: _json_num(v) for k, v in self.sums.items()},
             "zero_block_count": int(self.zero_block_count),
             "zero_block_observation_ids": list(self.zero_block_ids),
@@ -424,9 +446,16 @@ def analyze_layer1(
     states: Any,
     config: model_config.Config,
 ) -> Layer1Report:
-    """执行 12.1 第 2 条（904–911 行）与 12.3 路 B 第一款（1018 行）块和汇总，收集全部边界与临时读法计数。"""
+    """执行 12.1 第 2 条（920–926 行）与 12.3 路 B 第一款（1035 行）加权块和汇总，收集全部边界与临时读法计数。"""
+    # 临时读法：analyze_layer1 是新路（12.1 第 2 条）专用入口，强制校验传入的 findings 为 WEIGHT_MODE_S12，防止误传 old 未加权所见。
+    if findings.weight_mode != laplace_glue.WEIGHT_MODE_S12:
+        raise ValueError(
+            f"analyze_layer1 要求 findings 使用 weight_mode={laplace_glue.WEIGHT_MODE_S12!r}，读到 {findings.weight_mode!r}"
+        )
     thresh = _nonneg_real(config.inference, ITEM_THRESHOLD_KEY)
     r_vec, emax_vec, ll_vec, diag = _eval_findings_detail(findings, states)
+    w_vec = np.asarray(findings.weights, dtype=float).copy()
+    series_out = {oid: dict(st) for oid, st in findings.series.items()}
 
     b_list: list[tuple[str, ...]] = []
     zero_ids: list[str] = []
@@ -448,16 +477,19 @@ def analyze_layer1(
             unmapped_unique.update(unmapped)
 
     b_tuple = tuple(b_list)
-    sums = block_sums(r_vec, b_tuple, thresh)
+    sums = block_sums(r_vec, b_tuple, thresh, w_vec)
     above_cnt = int(sum(1 for rv in r_vec.tolist() if float(rv) > thresh))
     zero_above_skipped = int(sum(1 for rv, bm in zip(r_vec.tolist(), b_tuple) if float(rv) > thresh and len(bm) == 0))
 
+    # 临时读法：结果文件第一层 layer1.findings 每条所见带 "weight"（w_m^all），layer1.observation_series 按 observation_id
+    # 带 {"n": n, "n_eff": n_eff, "weight": w}；审计 (3) 的 high_residuals 按既有契约保持 {observation_id, t_h, residual_nats} 三键。
     items_out: list[dict[str, Any]] = []
     for idx, ((obs, ts, _), bm) in enumerate(zip(findings.items, b_tuple)):
         items_out.append({
             "index": idx,
             "observation_id": obs.id,
             "t_h": _json_num(float(ts)),
+            "weight": _json_num(float(w_vec[idx])),
             "ell_max": _json_num(float(emax_vec[idx])),
             "ln_p": _json_num(float(ll_vec[idx])),
             "residual_nats": _json_num(float(r_vec[idx])),
@@ -481,6 +513,8 @@ def analyze_layer1(
 
     return Layer1Report(
         item_threshold_nats=thresh,
+        weights=w_vec,
+        series=series_out,
         r=r_vec,
         ell_max=emax_vec,
         ln_p=ll_vec,

@@ -266,6 +266,7 @@ class PreBase:
     stats: dict = field(default_factory=dict)
     memo: dict = field(default_factory=dict)
     seconds: dict = field(default_factory=dict)
+    config: Any = None
 
     def _before_birth(self, t: float) -> None:
         if t < self.t_birth:
@@ -417,7 +418,8 @@ def pre_base(model, config, case: CaseInputs) -> PreBase:
             raise BaseStop("acute", rp.stopped, rp.halt)
     seconds["acute"] = time.perf_counter() - clock
     base = PreBase(c, sch, plan, axes, t1w, t0w - t1w, -age_t0 * HOURS_PER_YEAR, t_obs_max, limits, walk_args,
-                   post_args, start, at_t0, sex_p, notes + list(sch.skipped), replay, replay_post, stats, {}, seconds)
+                   post_args, start, at_t0, sex_p, notes + list(sch.skipped), replay, replay_post, stats, {}, seconds,
+                   config=config)
     if post_args is not None:
         base.memo[("post", t_obs_max)] = Point(t_obs_max, rp.y_end, rp.present_end.copy(), None)
     return base

@@ -211,6 +211,8 @@ class SweepResult:
     diseases: dict[str, DiseaseSweep]
     all_failed: tuple[str, ...]
     failures: dict[str, int]
+    coarse_weights: tuple[float, ...]
+    coarse_series: dict[str, dict[str, Any]]
 
     def state(self, disease_id: str, a: int, b: int, t_m: float) -> s12_base.Point:
         return state(self, disease_id, a, b, t_m)
@@ -646,7 +648,14 @@ def _prepare_coarse_case(
         return base.sch.inputs_at(c, tw)
 
     obs_input_vecs = [laplace_glue.input_vector(c, obs_inputs_at(tm)) for tm in c_times]
-    coarse_findings = laplace_glue.Findings(c, c_readings, inputs_at=obs_inputs_at, times=c_times)
+    coarse_findings = laplace_glue.Findings(
+        c,
+        c_readings,
+        inputs_at=obs_inputs_at,
+        times=c_times,
+        weight_mode=laplace_glue.WEIGHT_MODE_S12,
+        config=config,
+    )
     p_h0_points = {tm: base.p_h0(tm) for tm in c_times}
     build_onset = hypotheses.onsets_for(dm, c, lambda _did: (lambda _t: (0.0, 0.0, 0.0)))
     return _CoarseCasePrep(
@@ -1142,6 +1151,8 @@ def sweep(dm: disease.DiseaseModel, base: s12_base.PreBase,
         diseases=diseases_out,
         all_failed=tuple(failed_names),
         failures=total_failures,
+        coarse_weights=tuple(float(w) for w in coarse_findings.weights.tolist()),
+        coarse_series={oid: dict(st) for oid, st in coarse_findings.series.items()},
     )
 
 
@@ -1204,12 +1215,45 @@ def summary(result: SweepResult) -> dict[str, Any]:
             }
         per_disease[did] = entry
 
+    if len(result.coarse_weights) != len(mc.readings):
+        raise ValueError(
+            f"coarse_sweep.summary: coarse_weights 长度（{len(result.coarse_weights)}）"
+            f"与 m_coarse.readings 长度（{len(mc.readings)}）不一致"
+        )
+    if len(mc.m_coarse_indices) != len(mc.readings):
+        raise ValueError(
+            f"coarse_sweep.summary: m_coarse_indices 长度（{len(mc.m_coarse_indices)}）"
+            f"与 m_coarse.readings 长度（{len(mc.readings)}）不一致"
+        )
+    # 临时读法：结果文件 coarse_sweep 段为粗扫所见集合 M_coarse 附上逐条证据权 m_coarse_weights、逐条明细 m_coarse_findings 与按项汇总的
+    # m_coarse_observation_series（{observation_id: {n, n_eff, weight}}），与第一层全集 M_all 的 findings[*].weight、observation_series 写法一致。
+    coarse_findings_out = [
+        {
+            "index": idx,
+            "case_index": int(mc.m_coarse_indices[idx]),
+            "observation_id": str(o.id),
+            "t_h": float(likelihood.state_time(o, float(t))),
+            "weight": float(result.coarse_weights[idx]),
+        }
+        for idx, (o, t, _, _) in enumerate(mc.readings)
+    ]
+
     return {
         "t_tx_first_h": mc.t_tx_first,
         "m_sweep_count": len(mc.m_sweep_indices),
         "m_coarse_count": len(mc.m_coarse_indices),
         "m_coarse_indices": list(mc.m_coarse_indices),
         "m_coarse_times_h": list(mc.times),
+        "m_coarse_weights": [float(w) for w in result.coarse_weights],
+        "m_coarse_findings": coarse_findings_out,
+        "m_coarse_observation_series": {
+            oid: {
+                "n": int(st["n"]),
+                "n_eff": float(st["n_eff"]),
+                "weight": float(st["weight"]),
+            }
+            for oid, st in result.coarse_series.items()
+        },
         "sweep_nonempty": mc.sweep_nonempty,
         "delta_post_h": mc.delta_post,
         "diseases_count": len(result.diseases),
