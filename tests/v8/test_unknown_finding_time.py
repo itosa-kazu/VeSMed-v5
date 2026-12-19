@@ -59,7 +59,7 @@ class TestHandCalculatedUnknownTimeLikelihoodAndDerivatives(unittest.TestCase):
         y1, pr1 = _state_for_t6p(2.4, 1.5, 0.25)
         ys = np.stack([y0, y1], axis=0)
         prs = np.stack([pr0, pr1], axis=0)
-        cfg = _cfg_with(series_corr_floor=0.4, series_corr_tau_h=36.0)
+        cfg = _cfg_with(series_corr_floor=0.4, series_corr_tau_h=36.0, surprise_eps=0.0)
 
         # Check continuous normal, continuous student_t (where H_Fisher != H_pos), binary, and ordinal unknown findings
         unknown_cases = [
@@ -90,7 +90,7 @@ class TestHandCalculatedUnknownTimeLikelihoodAndDerivatives(unittest.TestCase):
                         ]
                         want_w_unk = 1.0 / (1.0 + 0.4 + G.SERIES_RIDGE)
 
-                    f = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg)
+                    f = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg, at_t0=(y0, pr0))
                     self.assertEqual(f.T, (0.0, 4.0))
                     self.assertEqual(f.times, (0.0, 4.0))
                     self.assertEqual(f.labels[-1], f"{o_unk.id} @ 时刻不明")
@@ -167,7 +167,7 @@ class TestHandCalculatedUnknownTimeLikelihoodAndDerivatives(unittest.TestCase):
 
                     # Layer-1 residual r_m = ell_m^max - ln((p_1 + p_2) / 2)
                     r_vec = L1.residuals(f, (ys, prs))
-                    want_emax = L1.ell_max(o_unk, rd_obj)
+                    want_emax = L1.ell_max(o_unk, rd_obj, config=cfg, mu0=f.mu0[2])
                     self.assertAlmostEqual(float(r_vec[2]), want_emax - want_ell_unk, places=14)
 
     def test_axis_gn_h_fisher_h_pos_and_g_ax_with_unknown_time_finding_by_hand(self):
@@ -175,7 +175,7 @@ class TestHandCalculatedUnknownTimeLikelihoodAndDerivatives(unittest.TestCase):
             "  - {observation_id: obs_tx, name_ja: 学生X, name_en: T_X, kind: continuous, reads: d.x, unit: u,\n"
             "     noise: {family: student_t, df: 4.0, on: linear, scale: 0.6}}\n"
         )
-        dm, obs = build_linear_model(rates=True, extra_obs=extra_obs)
+        dm, obs = build_linear_model(rates=True, extra_obs=extra_obs, cfg_overrides={"surprise_eps": 0.0})
         cfg = dm.model.config
         base = SB.pre_base(
             dm.model,
@@ -432,12 +432,14 @@ class TestZeroTimedFindingsAndSeriesWeights(unittest.TestCase):
                 [(o_a, t1, 1.2, None), (o_a, None, 1.8, None)],
                 weight_mode=G.WEIGHT_MODE_S12,
                 config=cfg,
+                at_t0=_state_for_t6p(1.5, 0.8),
             )
             f_two_unk = G.Findings(
                 C_T6P,
                 [(o_a, None, 1.2, None), (o_a, None, 1.8, None)],
                 weight_mode=G.WEIGHT_MODE_S12,
                 config=cfg,
+                at_t0=_state_for_t6p(1.5, 0.8),
             )
             for f_chk in (f_one_unk, f_two_unk):
                 self.assertAlmostEqual(f_chk.series[o_a.id]["n_eff"], want_neff_2, places=14)
@@ -470,6 +472,7 @@ class TestZeroTimedFindingsAndSeriesWeights(unittest.TestCase):
             ],
             weight_mode=G.WEIGHT_MODE_S12,
             config=_cfg_with(series_corr_floor=rho3, series_corr_tau_h=tau3),
+            at_t0=_state_for_t6p(1.5, 0.8),
         )
         self.assertEqual(f3.series[o_a.id]["n"], 3)
         self.assertAlmostEqual(f3.series[o_a.id]["n_eff"], want_neff_3, places=14)
@@ -640,7 +643,7 @@ class TestTimedOnlyBitForBitIdentity(unittest.TestCase):
         y1, pr1 = _state_for_t6p(2.2, 0.4, 0.3)
         ys = np.stack([y0, y1], axis=0)
         prs = np.stack([pr0, pr1], axis=0)
-        cfg = _cfg_with(series_corr_floor=0.5, series_corr_tau_h=72.0)
+        cfg = _cfg_with(series_corr_floor=0.5, series_corr_tau_h=72.0, surprise_eps=0.0)
 
         distinct_readings = [
             (OB_T6P["n_lin"], 0.0, 2.1, None),
@@ -649,7 +652,7 @@ class TestTimedOnlyBitForBitIdentity(unittest.TestCase):
             (OB_T6P["ord"], 4.0, "1+", None),
         ]
         f_old = G.Findings(C_T6P, distinct_readings, weight_mode=G.WEIGHT_MODE_OLD)
-        f_s12 = G.Findings(C_T6P, distinct_readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg)
+        f_s12 = G.Findings(C_T6P, distinct_readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg, at_t0=(y0, pr0))
         self.assertFalse(f_s12._has_unknown)
         self.assertEqual(f_s12.T, (0.0, 4.0))
         self.assertEqual(f_s12.times, f_old.times)

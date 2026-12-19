@@ -35,6 +35,7 @@ EXCLUDED_SCHEMA_FILES: frozenset[str] = frozenset({
 })
 
 ITEM_THRESHOLD_KEY = "dual_skip_high_residual_item_nats"
+_UNSET = object()
 
 
 def _json_num(v: float | None) -> float | None:
@@ -51,13 +52,23 @@ def _nonneg_real(section: Mapping[str, Any], key: str) -> float:
     return float(v)
 
 
-def ell_max(obs: observe.Observation, reading: likelihood.Reading) -> float:
-    """约定 12.1 第 2 条（907 行）：该条所见在最优预测下的理论噪声峰值 ell_m^max。
+def ell_max(
+    obs: observe.Observation,
+    reading: likelihood.Reading,
+    *,
+    config: Any | None = None,
+    mu0: float | None | object = _UNSET,
+    eps: float | None = None,
+    wide_log_sd: float | None = None,
+    wide_lin_mult: float | None = None,
+) -> float:
+    """约定 t6r 12.1 第 2 条（920–922 行）：该条所见在最优预测下的理论噪声峰值 ell_m^max。
 
-    - 连续量数值读数：取 mu = y_m 处的对数密度（写了 resolution 的取 mu = y_m 处的四舍五入区间对数概率）；
+    - 未删失连续量数值读数（含带 resolution 的）：取 mu = y_m 处的混合宽尾对数似然
+      ln[(1 - eps) p_model(y_m | mu = y_m) + eps p_wide(y_m)]；
     - 连续量单侧删失读数（"<x" / ">x"）：取区间概率上确界 ln 1 = 0.0（见下方第十九问认可注释）；
-    - 二分类（第 9 节 813 行）：阳性取 ln p_max，阴性取 ln(1 - p_min)；
-    - 有序等级（第 9 节 814 行）：首末档上确界为 1（ln 1 = 0.0），中间档在两相邻切点中点 (c_{k-1} + c_k) / 2 处取到。
+    - 二分类（第 9 节 819 行）：阳性取 ln p_max，阴性取 ln(1 - p_min)；
+    - 有序等级（第 9 节 820 行）：首末档上确界为 1（ln 1 = 0.0），中间档在两相邻切点中点 (c_{k-1} + c_k) / 2 处取到。
     """
     rd = reading if isinstance(reading, likelihood.Reading) else likelihood.reading(obs, reading)
 
@@ -82,8 +93,7 @@ def ell_max(obs: observe.Observation, reading: likelihood.Reading) -> float:
 
     if obs.kind == "continuous":
         if rd.kind in ("below", "above"):
-            # 第十九问认可：约定 12.1 第 2 条（907 行）只写「区间读数取区间概率」，未单列单侧截断 "<x" / ">x" 的最优预测点；
-            # 若取 mu = x 处的 ln 0.5 会使预测深入该侧时 r_m < 0，故此处取单侧累积概率理论上确界 ln 1 = 0.0，保证 r_m >= 0，
+            # 第十九问认可：约定 12.1 第 2 条（922 行）单侧截断 "<x" / ">x" 取单侧累积概率理论上确界 ln 1 = 0.0，保证 r_m >= 0，
             # 并在 analyze_layer1 / audit_residuals 中按 censored_ell_max_sup_zero_count 单独计数。
             return 0.0
         if rd.kind != "value" or rd.value is None:
@@ -92,14 +102,24 @@ def ell_max(obs: observe.Observation, reading: likelihood.Reading) -> float:
         if not math.isfinite(y):
             raise ValueError(f"{obs.id}: 连续量读数须为有限实数，读到 {rd.value!r}")
         if obs.noise.on == "log" and not (y > 0.0):
-            # 第十九问认可：约定第 9 节（810 行）on: log 读数恒 > 0；若直接调用时传入 y_m <= 0，避免 mu = y_m 触发 ln(0) - ln(0) = NaN：
-            # 有 resolution 且区间右界 y_m + r/2 > 0 时取 mu -> 0+ 概率上确界 ln 1 = 0.0，否则密度/概率恒为 0 取 -inf，并按 nonpositive_log_reading_count 计数。
+            # 第十九问认可：约定 12.1 第 2 条（922 行）on: log 带 resolution 且区间右界 y_m + r/2 > 0 的 y_m <= 0 读数取 0.0，
+            # 否则密度/概率恒为 0 取 -inf，并按 nonpositive_log_reading_count 计数。
             if obs.resolution is not None and (y + 0.5 * float(obs.resolution)) > 0.0:
                 return 0.0
             return -math.inf
-        # 约定 12.1 第 2 条（907 行）：连续量取 mu = y_m 处密度/区间概率（带 scale_rel 或 on: log + resolution 时亦严格取 mu = y_m，不另寻峰）。
+        if eps is None and wide_log_sd is None and wide_lin_mult is None:
+            eps_f, log_sd_f, lin_mult_f = laplace_glue._read_surprise_mixture_params(config)
+        elif eps is not None and wide_log_sd is not None and wide_lin_mult is not None:
+            if config is not None:
+                raise ValueError("ell_max 不能同时传入 config 与显式 (eps, wide_log_sd, wide_lin_mult)")
+            eps_f, log_sd_f, lin_mult_f = eps, wide_log_sd, wide_lin_mult
+        else:
+            raise ValueError("ell_max 显式传宽尾参数时须同时传 eps、wide_log_sd 与 wide_lin_mult（或直接传 config）")
+        if mu0 is _UNSET:
+            raise ValueError(f"{obs.id}: 未删失连续量 ell_max 须显式传入宽分布中心 mu0（跳过宽尾传 None），不设默认值")
+        # 约定 t6r 12.1 第 2 条（922 行）：未删失连续量取 mu = y_m 处的混合宽尾对数似然（带 scale_rel 或 on: log + resolution 时亦严格取 mu = y_m，不另寻峰）。
         pred_opt = likelihood.Prediction("continuous", y, None)
-        return float(likelihood.loglik(obs, pred_opt, rd)[0])
+        return float(likelihood.loglik_mix(obs, pred_opt, rd, eps_f, mu0, log_sd_f, lin_mult_f)[0])
 
     raise ValueError(f"{obs.id}: 未知检查种类 {obs.kind!r}")
 
@@ -166,11 +186,35 @@ def _eval_findings_detail(
     states: Any,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
     """Compute (r_vec, ell_max_vec, ll_vec, diag_counts) across ``findings.items`` without any ODE or slope evaluation."""
-    if getattr(findings, "weight_mode", None) == laplace_glue.WEIGHT_MODE_OLD:
+    w_mode = getattr(findings, "weight_mode", None)
+    if w_mode == laplace_glue.WEIGHT_MODE_OLD:
         raw_readings = getattr(findings, "readings", None)
         if raw_readings is not None:
             laplace_glue.check_known_finding_times(raw_readings)
         laplace_glue.check_known_finding_times(findings.items)
+        use_mix = False
+        eps_f, log_sd_f, lin_mult_f = 0.0, 1.0, 1.0
+        mu0_seq: Sequence[float | None] = (None,) * len(findings.items)
+    elif w_mode == laplace_glue.WEIGHT_MODE_S12:
+        use_mix = True
+        eps_raw = getattr(findings, "surprise_eps", None)
+        log_sd_raw = getattr(findings, "surprise_wide_log_sd", None)
+        lin_mult_raw = getattr(findings, "surprise_wide_lin_mult", None)
+        mu0_raw = getattr(findings, "mu0", None)
+        if eps_raw is None or log_sd_raw is None or lin_mult_raw is None or mu0_raw is None:
+            raise ValueError("WEIGHT_MODE_S12 的 Findings 缺少宽尾混合参数或 mu0")
+        if len(mu0_raw) != len(findings.items):
+            raise ValueError(f"findings.mu0 长度（{len(mu0_raw)}）与 findings.items 长度（{len(findings.items)}）不一致")
+        eps_f = float(eps_raw)
+        log_sd_f = float(log_sd_raw)
+        lin_mult_f = float(lin_mult_raw)
+        mu0_seq = mu0_raw
+    else:
+        raise ValueError(
+            f"findings.weight_mode 只认 {laplace_glue.WEIGHT_MODE_OLD!r} / {laplace_glue.WEIGHT_MODE_S12!r}，"
+            f"读到 {w_mode!r}"
+        )
+
     m_total = len(findings.items)
     if m_total == 0:
         empty = np.zeros(0, dtype=float)
@@ -221,7 +265,15 @@ def _eval_findings_detail(
         elif obs.kind == "continuous" and rd.kind == "value" and obs.noise.on == "log" and not (float(rd.value) > 0.0):
             nonpos_log_cnt += 1
 
-        emax = ell_max(obs, rd)
+        mu0_i = mu0_seq[idx]
+        emax = ell_max(
+            obs,
+            rd,
+            mu0=mu0_i,
+            eps=eps_f,
+            wide_log_sd=log_sd_f,
+            wide_lin_mult=lin_mult_f,
+        )
         where_label = f"{obs.id} @ 时刻不明" if ts is None else f"{obs.id} @ {float(ts):g} h"
         if not math.isfinite(emax):
             raise ValueError(f"{where_label}: 理论噪声峰值 ell_max = {emax!r} 非有限，无法计算残差")
@@ -232,7 +284,10 @@ def _eval_findings_detail(
             pred = likelihood.predict(obs, st, slopes=False)
             if not pred.ok:
                 raise ValueError(f"{obs.id} @ {tf:g} h: 预测算不出来：{pred.problem}")
-            ll, _ = likelihood.loglik(obs, pred, rd)
+            if use_mix:
+                ll, _, _ = likelihood.loglik_mix(obs, pred, rd, eps_f, mu0_i, log_sd_f, lin_mult_f)
+            else:
+                ll, _ = likelihood.loglik(obs, pred, rd)
             ll_f = float(ll)
             if math.isnan(ll_f) or ll_f == math.inf:
                 raise ValueError(f"{obs.id} @ {tf:g} h: 对数似然 ln p = {ll_f!r} 非法")
@@ -243,7 +298,7 @@ def _eval_findings_detail(
                 pred_k = likelihood.predict(obs, st_k, slopes=False)
                 if not pred_k.ok:
                     raise ValueError(f"{obs.id} @ 时刻不明 (t={tk:g} h): 预测算不出来：{pred_k.problem}")
-                ll_k, _ = likelihood.loglik(obs, pred_k, rd)
+                ll_k, _, _ = likelihood.loglik_mix(obs, pred_k, rd, eps_f, mu0_i, log_sd_f, lin_mult_f)
                 ll_kf = float(ll_k)
                 if math.isnan(ll_kf) or ll_kf == math.inf:
                     raise ValueError(f"{obs.id} @ 时刻不明 (t={tk:g} h): 对数似然 ln p = {ll_kf!r} 非法")

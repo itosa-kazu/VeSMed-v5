@@ -671,15 +671,32 @@ def _prepare_coarse_case(
         return base.sch.inputs_at(c, tw)
 
     obs_input_vecs = [laplace_glue.input_vector(c, obs_inputs_at(tm)) for tm in c_times]
-    coarse_findings = laplace_glue.Findings(
-        c,
-        c_readings,
-        inputs_at=obs_inputs_at,
-        times=c_times,
-        weight_mode=laplace_glue.WEIGHT_MODE_S12,
-        config=config,
-        T=c_T,
-    )
+    if (
+        isinstance(coarse_readings, laplace_glue.Findings)
+        and coarse_readings.weight_mode == laplace_glue.WEIGHT_MODE_S12
+    ):
+        coarse_findings = laplace_glue.Findings(
+            c,
+            c_readings,
+            inputs_at=obs_inputs_at,
+            times=c_times,
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=config,
+            T=c_T,
+            mu0=coarse_readings.mu0,
+            _wide_skip_meta=coarse_readings._wide_skip_meta,
+        )
+    else:
+        coarse_findings = laplace_glue.Findings(
+            c,
+            c_readings,
+            inputs_at=obs_inputs_at,
+            times=c_times,
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=config,
+            T=c_T,
+            at_t0=base.at_t0,
+        )
     p_h0_points = {tm: base.p_h0(tm) for tm in c_times}
     build_onset = hypotheses.onsets_for(dm, c, lambda _did: (lambda _t: (0.0, 0.0, 0.0)))
     return _CoarseCasePrep(

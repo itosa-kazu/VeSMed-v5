@@ -60,6 +60,10 @@ SERIES_CORR_FLOOR_KEY = "series_corr_floor"
 SERIES_CORR_TAU_H_KEY = "series_corr_tau_h"
 SERIES_RIDGE = 1.0e-9
 
+SURPRISE_EPS_KEY = "surprise_eps"
+SURPRISE_WIDE_LOG_SD_KEY = "surprise_wide_log_sd"
+SURPRISE_WIDE_LIN_MULT_KEY = "surprise_wide_lin_mult"
+
 # 所见读到未编入 c.inputs 的外部输入（bg.* / input.*）时的停名常量与异常（全仓只在这一处定义）。
 OBS_INPUT_UNDECLARED = "OBS_INPUT_UNDECLARED"
 
@@ -184,6 +188,186 @@ def _read_series_weight_params(config: Any) -> tuple[float, float]:
     if not (math.isfinite(tau) and tau > 0.0):
         raise ValueError(f"{SERIES_CORR_TAU_H_KEY} 须为有限正实数（> 0），读到 {raw_tau!r}")
     return rho, tau
+
+
+def _read_surprise_mixture_params(config: Any) -> tuple[float, float, float]:
+    if config is None:
+        raise ValueError(
+            f"weight_mode={WEIGHT_MODE_S12!r} 必须传入 config（自 inference_config 读 "
+            f"{SURPRISE_EPS_KEY}、{SURPRISE_WIDE_LOG_SD_KEY} 与 {SURPRISE_WIDE_LIN_MULT_KEY}，不设默认值）"
+        )
+    inf = getattr(config, "inference", None)
+    if not isinstance(inf, Mapping):
+        raise TypeError(f"config.inference 须为映射，读到 {type(config).__name__}")
+    for key in (SURPRISE_EPS_KEY, SURPRISE_WIDE_LOG_SD_KEY, SURPRISE_WIDE_LIN_MULT_KEY):
+        if key not in inf:
+            raise KeyError(f"config.inference 缺键 {key!r}")
+    raw_eps = inf[SURPRISE_EPS_KEY]
+    raw_log_sd = inf[SURPRISE_WIDE_LOG_SD_KEY]
+    raw_lin_mult = inf[SURPRISE_WIDE_LIN_MULT_KEY]
+    if isinstance(raw_eps, bool) or not isinstance(raw_eps, (int, float)):
+        raise ValueError(f"{SURPRISE_EPS_KEY} 须为实数（0.0 <= eps < 1.0），读到 {raw_eps!r}")
+    if isinstance(raw_log_sd, bool) or not isinstance(raw_log_sd, (int, float)):
+        raise ValueError(f"{SURPRISE_WIDE_LOG_SD_KEY} 须为有限正实数（> 0），读到 {raw_log_sd!r}")
+    if isinstance(raw_lin_mult, bool) or not isinstance(raw_lin_mult, (int, float)):
+        raise ValueError(f"{SURPRISE_WIDE_LIN_MULT_KEY} 须为有限正实数（> 0），读到 {raw_lin_mult!r}")
+    eps = float(raw_eps)
+    log_sd = float(raw_log_sd)
+    lin_mult = float(raw_lin_mult)
+    if not (math.isfinite(eps) and 0.0 <= eps < 1.0):
+        raise ValueError(f"{SURPRISE_EPS_KEY} 须满足 0.0 <= eps < 1.0，读到 {raw_eps!r}")
+    if not (math.isfinite(log_sd) and log_sd > 0.0):
+        raise ValueError(f"{SURPRISE_WIDE_LOG_SD_KEY} 须为有限正实数（> 0），读到 {raw_log_sd!r}")
+    if not (math.isfinite(lin_mult) and lin_mult > 0.0):
+        raise ValueError(f"{SURPRISE_WIDE_LIN_MULT_KEY} 须为有限正实数（> 0），读到 {raw_lin_mult!r}")
+    return eps, log_sd, lin_mult
+
+
+def _state_at_t0(c, at_t0: Any, inputs_at: Callable[[float], Mapping[str, Any]]) -> lk.State:
+    if isinstance(at_t0, lk.State):
+        if at_t0.c is not c:
+            raise ValueError("at_t0 的编译系统与 Findings.c 不一致")
+        return at_t0
+    if hasattr(at_t0, "y") and hasattr(at_t0, "present"):
+        raw_y, raw_pr = at_t0.y, at_t0.present
+    elif isinstance(at_t0, tuple) and len(at_t0) == 2:
+        raw_y, raw_pr = at_t0
+    else:
+        raise TypeError(
+            f"at_t0 须为含 (y, present) 的状态点（如 PreBase.at_t0）、(y, present) 二元组或 likelihood.State，"
+            f"读到 {type(at_t0).__name__}"
+        )
+    pr = np.asarray(raw_pr, dtype=bool)
+    y_arr = np.asarray(raw_y, dtype=float)
+    if y_arr.shape != (c.n,) or pr.shape != (c.n,):
+        raise ValueError(f"at_t0 的 (y, present) 形状须为 ({c.n},)，读到 {y_arr.shape} 与 {pr.shape}")
+    y_clean = np.where(pr, y_arr, 0.0)
+    # 临时读法：约定第 9 节细则 2（815 行）写宽分布中心 mu0 取病前就诊当刻基准状态 mu_pre(t0)（z = 0）处的该检查预测值，
+    # 未明写求该预测值所用的外部输入；此处取 Findings 在 t0（病例时钟 0.0 h）读所见用的同一套输入 inputs_at(0.0)。
+    return lk.State(c, y_clean, pr, input_vector(c, inputs_at(0.0)), slopes=False, t=0.0)
+
+
+def _compute_wide_centers(
+    c,
+    items: Sequence[tuple[Any, float | None, lk.Reading]],
+    at_t0: Any,
+    inputs_at: Callable[[float], Mapping[str, Any]],
+) -> tuple[tuple[float | None, ...], tuple[tuple[str, str | None] | None, ...]]:
+    st_t0 = _state_at_t0(c, at_t0, inputs_at)
+    mu0_list: list[float | None] = []
+    meta_list: list[tuple[str, str | None] | None] = []
+    for o, _, _ in items:
+        if o.kind != "continuous":
+            mu0_list.append(None)
+            meta_list.append(None)
+            continue
+        try:
+            raw_mu0, _ = lk.location(o, st_t0, slopes=False)
+        except lk._Stop as exc:
+            # 临时读法：约定第 9 节细则 2（816 行）只规定了 on: log 且 mu0 <= 0 或非有限时跳过宽尾并计数，
+            # 未写 mu0 在 t0 处因代数量/式子越界而算不出，或 on: linear 的 mu0 非有限时如何处理；
+            # 此处为避免无病基线 t0 处某项式子越界而中止在患病轨迹上可算的病例，同样对该条读数跳过宽尾（等价 eps = 0、gamma = 1.0），
+            # 并按原因单独计入 surprise_wide_uncomputable_count / surprise_wide_uncomputable_items 写进结果文件，不静默吞掉。
+            mu0_list.append(None)
+            meta_list.append(("t0_uncomputable", str(exc)))
+            continue
+        mf = float(raw_mu0)
+        if o.noise.on == "log":
+            if not (math.isfinite(mf) and mf > 0.0):
+                mu0_list.append(None)
+                meta_list.append(("log_nonpos_or_nonfinite", None))
+            else:
+                mu0_list.append(mf)
+                meta_list.append(None)
+        else:
+            if not math.isfinite(mf):
+                mu0_list.append(None)
+                meta_list.append(("linear_nonfinite", f"{o.id}: on: linear 在 t0 处预测值 mu0 = {mf!r} 非有限"))
+            else:
+                mu0_list.append(mf)
+                meta_list.append(None)
+    return tuple(mu0_list), tuple(meta_list)
+
+
+def _validate_given_mu0(
+    items: Sequence[tuple[Any, float | None, lk.Reading]],
+    mu0: Sequence[float | None],
+    _wide_skip_meta: Sequence[tuple[str, str | None] | None] | None = None,
+) -> tuple[tuple[float | None, ...], tuple[tuple[str, str | None] | None, ...]]:
+    if isinstance(mu0, (str, bytes)) or not isinstance(mu0, Sequence):
+        raise TypeError(f"mu0 须为长度与 readings 一致的序列，读到 {type(mu0).__name__}")
+    if len(mu0) != len(items):
+        raise ValueError(f"mu0 长度须与所见条数一致（{len(items)}），读到 {len(mu0)}")
+    if _wide_skip_meta is not None and len(_wide_skip_meta) != len(items):
+        raise ValueError(f"_wide_skip_meta 长度须与所见条数一致（{len(items)}），读到 {len(_wide_skip_meta)}")
+    mu0_list: list[float | None] = []
+    meta_list: list[tuple[str, str | None] | None] = []
+    for idx, ((o, _, _), m_val) in enumerate(zip(items, mu0)):
+        meta_i = None if _wide_skip_meta is None else _wide_skip_meta[idx]
+        if o.kind != "continuous":
+            if m_val is not None:
+                raise ValueError(f"{o.id}: 非连续所见的 mu0 须为 None，读到 {m_val!r}")
+            mu0_list.append(None)
+            meta_list.append(None)
+            continue
+        if m_val is None:
+            mu0_list.append(None)
+            if meta_i is not None:
+                meta_list.append(meta_i)
+            elif o.noise.on == "log":
+                meta_list.append(("log_nonpos_or_nonfinite", None))
+            else:
+                # 临时读法：调用方直接向 Findings 传入预计算的 mu0 序列且对 on: linear 条目显式传 None（跳过宽尾）而未附内部原因元信息时，
+                # 归入 t0 不可算 / linear 非有限跳过清单计数，不静默漏计。
+                meta_list.append(("linear_nonfinite", f"{o.id}: 调用方显式传入 mu0=None 跳过宽尾"))
+            continue
+        if isinstance(m_val, bool) or not isinstance(m_val, (int, float)):
+            raise ValueError(f"{o.id}: 连续所见的 mu0 须为实数或 None，读到 {m_val!r}")
+        mf = float(m_val)
+        if o.noise.on == "log":
+            if not (math.isfinite(mf) and mf > 0.0):
+                mu0_list.append(None)
+                meta_list.append(meta_i if meta_i is not None else ("log_nonpos_or_nonfinite", None))
+            else:
+                mu0_list.append(mf)
+                meta_list.append(None)
+        else:
+            if not math.isfinite(mf):
+                mu0_list.append(None)
+                meta_list.append(
+                    meta_i
+                    if meta_i is not None
+                    else ("linear_nonfinite", f"{o.id}: on: linear 的 mu0 = {mf!r} 非有限")
+                )
+            else:
+                mu0_list.append(mf)
+                meta_list.append(None)
+    return tuple(mu0_list), tuple(meta_list)
+
+
+def _summarize_wide_skip_meta(
+    items: Sequence[tuple[Any, float | None, lk.Reading]],
+    meta_seq: Sequence[tuple[str, str | None] | None],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[dict[str, Any], ...]]:
+    skipped_log_ids: list[str] = []
+    uncomp_ids: list[str] = []
+    uncomp_items: list[dict[str, Any]] = []
+    for idx, ((o, _, _), meta) in enumerate(zip(items, meta_seq)):
+        if meta is None:
+            continue
+        kind, reason = meta
+        oid = str(o.id)
+        if kind == "log_nonpos_or_nonfinite":
+            skipped_log_ids.append(oid)
+        else:
+            uncomp_ids.append(oid)
+            uncomp_items.append({
+                "index": idx,
+                "observation_id": oid,
+                "kind": str(kind),
+                "reason": reason,
+            })
+    return tuple(skipped_log_ids), tuple(uncomp_ids), tuple(uncomp_items)
 
 
 def compute_series_weights(
@@ -505,15 +689,26 @@ class Findings:
         weight_mode: str,
         config: Any | None = None,
         T: Sequence[float] | None = None,
+        at_t0: Any | None = None,
+        mu0: Sequence[float | None] | None = None,
+        _wide_skip_meta: Sequence[tuple[str, str | None] | None] | None = None,
     ):
         self.weight_mode = _check_weight_mode(weight_mode)
         self._config = config
         if self.weight_mode == WEIGHT_MODE_S12:
             rho_inf, tau_h = _read_series_weight_params(config)
+            eps, wide_log_sd, wide_lin_mult = _read_surprise_mixture_params(config)
         self.c, self.readings = c, list(readings)
         if self.weight_mode == WEIGHT_MODE_OLD:
             check_known_finding_times(self.readings)
         check_obs_inputs(self.c, [o for o, _, _, _ in self.readings])
+        if self.weight_mode == WEIGHT_MODE_S12:
+            if at_t0 is None and mu0 is None:
+                raise ValueError(
+                    f"weight_mode={WEIGHT_MODE_S12!r} 必须显式传入 at_t0（mu_pre(t0) 状态）或已算好的 mu0，不设默认值"
+                )
+            if at_t0 is not None and mu0 is not None:
+                raise ValueError("Findings 不能同时传入 at_t0 与 mu0")
         items_list: list[tuple[Any, float | None, lk.Reading]] = []
         for o, t, raw, unit in self.readings:
             if t is None:
@@ -534,6 +729,7 @@ class Findings:
         missing = [t for t in needed_times if t not in self.times]
         if missing:
             raise ValueError(f"times 里没有这些所见的时刻：{missing}")
+        self.inputs_at = inputs_at or (lambda t: {})
         if self.weight_mode == WEIGHT_MODE_S12:
             self.weights, self.series = compute_series_weights(
                 [(str(o.id), (None if ts is None else float(ts))) for o, ts, _ in self.items],
@@ -541,6 +737,20 @@ class Findings:
                 tau_h=tau_h,
             )
             self._sqrt_weights = np.sqrt(self.weights)
+            self.surprise_eps: float = eps
+            self.surprise_wide_log_sd: float | None = wide_log_sd
+            self.surprise_wide_lin_mult: float | None = wide_lin_mult
+            if at_t0 is not None:
+                self.mu0, self._wide_skip_meta = _compute_wide_centers(self.c, self.items, at_t0, self.inputs_at)
+            else:
+                assert mu0 is not None
+                self.mu0, self._wide_skip_meta = _validate_given_mu0(self.items, mu0, _wide_skip_meta)
+            skipped_ids, uncomp_ids, uncomp_items = _summarize_wide_skip_meta(self.items, self._wide_skip_meta)
+            self.surprise_wide_skipped_count: int = len(skipped_ids)
+            self.surprise_wide_skipped_observation_ids: tuple[str, ...] = skipped_ids
+            self.surprise_wide_uncomputable_count: int = len(uncomp_ids)
+            self.surprise_wide_uncomputable_observation_ids: tuple[str, ...] = uncomp_ids
+            self.surprise_wide_uncomputable_items: tuple[dict[str, Any], ...] = uncomp_items
         else:
             self.weights = np.ones(len(self.items), dtype=float)
             self._sqrt_weights = np.ones(len(self.items), dtype=float)
@@ -552,12 +762,21 @@ class Findings:
                 oid: {"n": cnt, "n_eff": float(cnt), "weight": 1.0}
                 for oid, cnt in groups_old.items()
             }
+            self.surprise_eps = 0.0
+            self.surprise_wide_log_sd = None
+            self.surprise_wide_lin_mult = None
+            self.mu0 = (None,) * len(self.items)
+            self._wide_skip_meta = (None,) * len(self.items)
+            self.surprise_wide_skipped_count = 0
+            self.surprise_wide_skipped_observation_ids = ()
+            self.surprise_wide_uncomputable_count = 0
+            self.surprise_wide_uncomputable_observation_ids = ()
+            self.surprise_wide_uncomputable_items = ()
         # 临时读法：带时刻所见标签沿用 "{o.id} @ {t:g} h"；时刻不明所见无数值采样时刻，写作 "{o.id} @ 时刻不明"。
         self.labels = [
             f"{o.id} @ 时刻不明" if t is None else f"{o.id} @ {t:g} h"
             for o, t, _, _ in self.readings
         ]
-        self.inputs_at = inputs_at or (lambda t: {})
         self.problems: list[str] = []
         self.last_pos_obs_zero_curv_count: int = 0
         self.last_pos_obs_nonpositive_log_reading_count: int = 0
@@ -574,7 +793,7 @@ class Findings:
         track_pos_obs = bool(slopes and mode == CURVATURE_POSITIVE_OBSERVED)
         zero_curv_cnt = 0
         nonpos_log_cnt = 0
-        use_weights = self.weight_mode == WEIGHT_MODE_S12
+        use_s12 = self.weight_mode == WEIGHT_MODE_S12
         if not self._has_unknown:
             for k, t in enumerate(self.times):
                 mine = [i for i, (_, ts, _) in enumerate(self.items) if ts == t]
@@ -587,20 +806,40 @@ class Findings:
                     if not pred.ok:
                         self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
                         continue
-                    value, d = lk.loglik(o, pred, r)
-                    # 临时读法：约定第 9 节细则 7（835 行）写 w_m「用于总对数似然求和（w_m ell_m）、梯度（w_m grad ell_m）、曲率行（sqrt(w_m)）」；
-                    # read 返回的首项 each[i] 保留单条未加权对数似然 ell_m（供 finding_logliks 的 ln_p_0 / ln_p_star 及 each() 读取），
-                    # 总分 total 累加 w_m * ell_m，梯度累加 (w_m * d) * slope，两种曲率口径的行均乘 sqrt(w_m)；old 开关下不乘权、逐位不变。
-                    each[i] = value
-                    if use_weights:
+                    # 临时读法：约定第 9 节细则 2（813-818 行）与细则 7（835 行）下，read 返回的首项 each[i] 保留新路单条未加权混合对数似然 ell_m
+                    # （供 finding_logliks 的 ln_p_0 / ln_p_star 及 each() 读取），总分 total 累加 w_m * ell_m，梯度累加 w_m * gamma_m * d_model * slope，
+                    # 两种曲率口径的行均乘 sqrt(w_m * gamma_m)；old 开关下不加宽尾、不乘权，逐位不变。
+                    if use_s12:
+                        assert self.surprise_wide_log_sd is not None and self.surprise_wide_lin_mult is not None
+                        value, d_mix, gamma = lk.loglik_mix(
+                            o,
+                            pred,
+                            r,
+                            self.surprise_eps,
+                            self.mu0[i],
+                            self.surprise_wide_log_sd,
+                            self.surprise_wide_lin_mult,
+                        )
+                        each[i] = value
                         w = float(self.weights[i])
                         total += w * value
                         if slopes:
                             slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
-                            grad[k] += (w * d) * slope
-                            row = float(self._sqrt_weights[i]) * information_row(o, pred, r, slope, mode)
+                            if (
+                                gamma == 0.0
+                                and math.isfinite(value)
+                                and np.all(np.isfinite(slope))
+                                and lk.loglik(o, pred, r)[0] == -math.inf
+                            ):
+                                row = np.zeros(n, dtype=float)
+                            else:
+                                grad[k] += (w * d_mix) * slope
+                                row_scale = float(self._sqrt_weights[i]) if gamma == 1.0 else math.sqrt(max(0.0, w * gamma))
+                                row = row_scale * information_row(o, pred, r, slope, mode)
                             rows[k].append(row)
                     else:
+                        value, d = lk.loglik(o, pred, r)
+                        each[i] = value
                         total += value
                         if slopes:
                             slope = np.asarray(pred.slope, dtype=float)      # (n,): over the cells (likelihood's one shape)
@@ -623,6 +862,7 @@ class Findings:
                 self.last_pos_obs_nonpositive_log_reading_count = nonpos_log_cnt
             return each, total, grad, rows
 
+        assert self.surprise_wide_log_sd is not None and self.surprise_wide_lin_mult is not None
         t_slots = [self.times.index(tk) for tk in self.T]
         state_cache: dict[int, lk.State] = {}
 
@@ -652,14 +892,31 @@ class Findings:
                 if not pred.ok:
                     self.problems.append(f"{o.id} @ {t:g} h: {pred.problem}")
                     continue
-                value, d = lk.loglik(o, pred, r)
+                value, d_mix, gamma = lk.loglik_mix(
+                    o,
+                    pred,
+                    r,
+                    self.surprise_eps,
+                    self.mu0[i],
+                    self.surprise_wide_log_sd,
+                    self.surprise_wide_lin_mult,
+                )
                 each[i] = value
                 w = float(self.weights[i])
                 total += w * value
                 if slopes:
                     slope = np.asarray(pred.slope, dtype=float)
-                    grad[k] += (w * d) * slope
-                    row = float(self._sqrt_weights[i]) * information_row(o, pred, r, slope, mode)
+                    if (
+                        gamma == 0.0
+                        and math.isfinite(value)
+                        and np.all(np.isfinite(slope))
+                        and lk.loglik(o, pred, r)[0] == -math.inf
+                    ):
+                        row = np.zeros(n, dtype=float)
+                    else:
+                        grad[k] += (w * d_mix) * slope
+                        row_scale = float(self._sqrt_weights[i]) if gamma == 1.0 else math.sqrt(max(0.0, w * gamma))
+                        row = row_scale * information_row(o, pred, r, slope, mode)
                     rows[k].append(row)
                 if slopes and track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
                     if student_t_positive_observed_is_zero(o, pred, r):
@@ -693,46 +950,111 @@ class Findings:
             if failed_pred:
                 continue
 
+            mu0_i = self.mu0[i]
+            w = float(self.weights[i])
+            if K == 1:
+                pred_0 = preds_k[0]
+                slot_0 = t_slots[0]
+                value, d_mix_0, gamma_0 = lk.loglik_mix(
+                    o,
+                    pred_0,
+                    r,
+                    self.surprise_eps,
+                    mu0_i,
+                    self.surprise_wide_log_sd,
+                    self.surprise_wide_lin_mult,
+                )
+                each[i] = value
+                total += w * value
+                if slopes:
+                    slope_0 = np.asarray(pred_0.slope, dtype=float)
+                    if (
+                        gamma_0 == 0.0
+                        and math.isfinite(value)
+                        and np.all(np.isfinite(slope_0))
+                        and lk.loglik(o, pred_0, r)[0] == -math.inf
+                    ):
+                        row_0 = np.zeros(n, dtype=float)
+                    else:
+                        grad[slot_0] += (w * d_mix_0) * slope_0
+                        row_scale_0 = (
+                            float(self._sqrt_weights[i])
+                            if gamma_0 == 1.0
+                            else math.sqrt(max(0.0, w * gamma_0))
+                        )
+                        row_0 = row_scale_0 * information_row(o, pred_0, r, slope_0, mode)
+                    rows[slot_0].append(row_0)
+                    if track_pos_obs and o.kind == "continuous" and o.noise.family == "student_t" and r.kind == "value":
+                        if student_t_positive_observed_is_zero(o, pred_0, r):
+                            zero_curv_cnt += 1
+                            if (
+                                o.noise.on == "log"
+                                and o.resolution is not None
+                                and math.isfinite(float(r.value))
+                                and float(r.value) <= 0.0
+                                and np.all(np.isfinite(row_0))
+                            ):
+                                nonpos_log_cnt += 1
+                continue
+
+            mix_active = o.kind == "continuous" and mu0_i is not None and self.surprise_eps > 0.0
             vals_k: list[float] = []
+            model_vals_k: list[float] = []
             ds_k: list[float] = []
             for pred_k in preds_k:
-                val_k, d_k = lk.loglik(o, pred_k, r)
-                vals_k.append(float(val_k))
+                mv_k, d_k = lk.loglik(o, pred_k, r)
+                mv_f = float(mv_k)
+                model_vals_k.append(mv_f)
                 ds_k.append(float(d_k))
+                if mix_active:
+                    vm_k, _, _ = lk.loglik_mix(
+                        o,
+                        pred_k,
+                        r,
+                        self.surprise_eps,
+                        mu0_i,
+                        self.surprise_wide_log_sd,
+                        self.surprise_wide_lin_mult,
+                    )
+                    vals_k.append(float(vm_k))
+                else:
+                    vals_k.append(mv_f)
 
-            # 临时读法：约定第 9 节细则 5 第 2 款（830 行）写 omega_{m,k} = pi_{m,k} * gamma_{m,k}（跳过宽尾时 gamma_{m,k} = 1）；
-            # 当前代码库尚未接入细则 2 连续量宽尾混合（带时刻所见亦为 gamma_m = 1），此处统一取 omega_{m,k} = pi_{m,k} = p_{m,k} / sum_j p_{m,j}。
-            if K == 1:
-                value = vals_k[0]
-                omegas = [1.0]
-            elif any(math.isnan(v) for v in vals_k):
+            if any(math.isnan(v) or math.isnan(mv) for v, mv in zip(vals_k, model_vals_k)):
                 value = math.nan
                 omegas = [math.nan] * K
             else:
                 max_v = max(vals_k)
                 if max_v == -math.inf:
                     value = -math.inf
-                    omegas = [1.0 / float(K)] * K
+                    omegas = [(1.0 - self.surprise_eps) / float(K) if mix_active else 1.0 / float(K)] * K
                 elif max_v == math.inf:
                     value = math.inf
                     omegas = [math.nan] * K
                 else:
                     exps = [math.exp(v - max_v) for v in vals_k]
                     sum_exps = float(math.fsum(exps))
-                    value = max_v + math.log(sum_exps) - log_K
-                    omegas = [e / sum_exps for e in exps]
+                    ln_sum_mix = max_v + math.log(sum_exps)
+                    value = ln_sum_mix - log_K
+                    if not mix_active:
+                        omegas = [e / sum_exps for e in exps]
+                    else:
+                        ln_1m_eps = math.log1p(-self.surprise_eps)
+                        omegas = [
+                            0.0 if mv == -math.inf else math.exp(ln_1m_eps + mv - ln_sum_mix)
+                            for mv in model_vals_k
+                        ]
 
             each[i] = value
-            w = float(self.weights[i])
             total += w * value
             if slopes:
                 all_zero_pos_curv = True
                 all_rows_finite = True
-                for slot_k, pred_k, val_k, d_k, omega_k in zip(t_slots, preds_k, vals_k, ds_k, omegas):
+                for slot_k, pred_k, mv_k, d_k, omega_k in zip(t_slots, preds_k, model_vals_k, ds_k, omegas):
                     slope_k = np.asarray(pred_k.slope, dtype=float)
-                    if val_k == -math.inf and math.isfinite(value) and omega_k == 0.0 and np.all(np.isfinite(slope_k)):
-                        # 临时读法：当某时点 p_{m,k} = 0（ell_{m,k} = -inf）而其余时点存在有限 p_{m,j} > 0 且状态导数有限时，
-                        # 按 (1 / sum_j p_{m,j}) grad p_{m,k} -> 0 的精确极限取该时点梯度贡献 0 与全零曲率行，避免 0 * inf = NaN。
+                    if mv_k == -math.inf and math.isfinite(value) and omega_k == 0.0 and np.all(np.isfinite(slope_k)):
+                        # 临时读法：当某时点 p_{m,k}^{model} = 0（ln p_{m,k}^{model} = -inf）而总混合似然有限且状态导数有限时，
+                        # 按 ((1 - eps) / sum_j p_{m,j}^{mix}) grad p_{m,k}^{model} -> 0 的精确极限取该时点梯度贡献 0 与全零曲率行，避免 0 * inf = NaN。
                         row_k = np.zeros(n, dtype=float)
                     else:
                         grad[slot_k] += (w * omega_k * d_k) * slope_k
@@ -779,6 +1101,18 @@ class Findings:
         return -math.inf if self.problems else total
 
     def subset(self, keep: Sequence[int]) -> "Findings":
+        if self.weight_mode == WEIGHT_MODE_S12:
+            return Findings(
+                self.c,
+                [self.readings[i] for i in keep],
+                self.inputs_at,
+                self.times,
+                weight_mode=self.weight_mode,
+                config=self._config,
+                T=self.T,
+                mu0=[self.mu0[i] for i in keep],
+                _wide_skip_meta=[self._wide_skip_meta[i] for i in keep],
+            )
         return Findings(
             self.c,
             [self.readings[i] for i in keep],

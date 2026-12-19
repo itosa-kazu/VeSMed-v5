@@ -8,6 +8,8 @@ import dataclasses
 import math
 import unittest
 
+import numpy as np
+
 from test_case_names import names
 from v8 import background, case_io, laplace_glue, likelihood, treatment
 
@@ -441,11 +443,13 @@ class UnknownFindingTimes(unittest.TestCase):
         self.assertIn("旧路", str(exc))
 
         # New path (weight_mode=WEIGHT_MODE_S12) builds Findings with T = (0.0,)
+        c_n = N.model.compiled
         f_s12 = laplace_glue.Findings(
-            N.model.compiled,
+            c_n,
             readings,
             weight_mode=laplace_glue.WEIGHT_MODE_S12,
             config=N.model.config,
+            at_t0=(np.ones(c_n.n, dtype=float), np.ones(c_n.n, dtype=bool)),
         )
         self.assertEqual(f_s12.T, (0.0,))
         self.assertEqual([ts for _, ts, _ in f_s12.items], [0.0, None, None])

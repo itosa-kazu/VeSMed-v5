@@ -164,6 +164,19 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
         # 3. 12.1 第 2 条：基准无病轨迹 P_H0(t_m)（z = 0）残差、10 块归属、高残差块和与 B_m = 0 清单
         clock_l1 = time.perf_counter()
         findings = s12_axis.make_findings(base, readings, config=cfg)
+        out["surprise_mixture"] = {
+            "skipped_log_nonpositive_or_nonfinite_mu0_count": int(findings.surprise_wide_skipped_count),
+            "skipped_log_nonpositive_or_nonfinite_mu0_observation_ids": list(
+                findings.surprise_wide_skipped_observation_ids
+            ),
+            "skipped_t0_uncomputable_or_linear_nonfinite_mu0_count": int(findings.surprise_wide_uncomputable_count),
+            "skipped_t0_uncomputable_or_linear_nonfinite_mu0_observation_ids": list(
+                findings.surprise_wide_uncomputable_observation_ids
+            ),
+            "skipped_t0_uncomputable_or_linear_nonfinite_mu0_items": [
+                dict(it) for it in findings.surprise_wide_uncomputable_items
+            ],
+        }
         p_h0_traj = s12_axis._h0_reference_trajectory(base, findings)
         l1_rep = s12_layer1.analyze_layer1(model, findings, p_h0_traj, cfg)
         out["layer1"] = l1_rep.to_dict()
@@ -185,7 +198,13 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
             out,
             f"12.2 按名停（{e.name}）：{e.detail}",
             EXIT_SCENARIO_B,
-            {f"axis_stop_{e.name}": 1},
+            {
+                f"axis_stop_{e.name}": 1,
+                "surprise_wide_skipped_log_mu0_count": int(findings.surprise_wide_skipped_count),
+                "surprise_wide_skipped_t0_uncomputable_or_linear_nonfinite_count": int(
+                    findings.surprise_wide_uncomputable_count
+                ),
+            },
             "12.2 第 2 条",
         )
     out["h0"] = s12_search.summarize_h0(srch.h0, elapsed_s=srch.h0_seconds)
@@ -201,6 +220,10 @@ def run(dm, res: dict, case_path=None, names=None, observations=None) -> str:
         "case_refused_background": sum(1 for r in ci.refused if r.section == "background"),
         "case_refused_treatments": sum(1 for r in ci.refused if r.section == "treatments"),
         "coarse_all_failed_diseases": len(sw.all_failed),
+        "surprise_wide_skipped_log_mu0_count": int(findings.surprise_wide_skipped_count),
+        "surprise_wide_skipped_t0_uncomputable_or_linear_nonfinite_count": int(
+            findings.surprise_wide_uncomputable_count
+        ),
     }
     for rsn, cnt in sw.failures.items():
         agg_counts[f"coarse_fail_{rsn}"] = int(cnt)

@@ -377,6 +377,7 @@ def make_findings(
         weight_mode=laplace_glue.WEIGHT_MODE_S12,
         config=cfg,
         T=T,
+        at_t0=base.at_t0,
     )
 
 

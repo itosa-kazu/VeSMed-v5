@@ -442,6 +442,159 @@ def loglik(o: Observation, pred: Prediction, r: Reading) -> tuple[float, float]:
     return float(dist.logpdf(z)) - math.log(s) - jac, _dlogpdf(o.noise, z) * dz - ds / s
 
 
+def _norm_dist():
+    d = _DISTS.get(("normal",))
+    if d is None:
+        d = _DISTS[("normal",)] = stats.norm()
+    return d
+
+
+def _wide_log_between(dist, za: float, zb: float) -> float:
+    """log(Phi(zb) - Phi(za)) on the standard normal wide distribution without losing the tails."""
+    if not (zb > za):
+        return -math.inf
+    if za > 0.0:
+        la, lb = float(dist.logsf(za)), float(dist.logsf(zb))
+        if la == -math.inf or lb >= la:
+            return -math.inf
+        return float(la + np.log1p(-np.exp(lb - la)))
+    la, lb = float(dist.logcdf(za)), float(dist.logcdf(zb))
+    if lb == -math.inf or la >= lb:
+        return -math.inf
+    return float(lb + np.log1p(-np.exp(la - lb)))
+
+
+def wide_loglik(
+    o: Observation,
+    r: Reading,
+    mu0: float,
+    wide_log_sd: float,
+    wide_lin_mult: float,
+) -> float:
+    """写法约定 t6r 第 9 节细则 2（812-818 行）：连续量参考宽分布（正态）对数似然 ln p_wide(y)。"""
+    if o.kind != "continuous":
+        raise ValueError(f"{o.id}: wide_loglik 只用于连续检查，读到 {o.kind!r}")
+    if isinstance(mu0, bool) or not isinstance(mu0, (int, float)) or not math.isfinite(float(mu0)):
+        raise ValueError(f"{o.id}: 宽分布中心 mu0 须为有限实数，读到 {mu0!r}")
+    if (
+        isinstance(wide_log_sd, bool)
+        or not isinstance(wide_log_sd, (int, float))
+        or not (math.isfinite(float(wide_log_sd)) and float(wide_log_sd) > 0.0)
+    ):
+        raise ValueError(f"surprise_wide_log_sd 须为有限正实数（> 0），读到 {wide_log_sd!r}")
+    if (
+        isinstance(wide_lin_mult, bool)
+        or not isinstance(wide_lin_mult, (int, float))
+        or not (math.isfinite(float(wide_lin_mult)) and float(wide_lin_mult) > 0.0)
+    ):
+        raise ValueError(f"surprise_wide_lin_mult 须为有限正实数（> 0），读到 {wide_lin_mult!r}")
+
+    mu0_f = float(mu0)
+    norm_dist = _norm_dist()
+    is_log = o.noise.on == "log"
+    if is_log:
+        if not (mu0_f > 0.0):
+            raise ValueError(f"{o.id}: on: log 的宽分布中心 mu0 须 > 0，读到 {mu0!r}")
+        center_g = math.log(mu0_f)
+        s_wide = float(wide_log_sd)
+    else:
+        s0, _ = _sigma(o, mu0_f)
+        center_g = mu0_f
+        s_wide = float(wide_lin_mult) * s0
+        if not (math.isfinite(s_wide) and s_wide > 0.0):
+            raise ValueError(f"{o.id}: 宽分布标准差非有限正数：{s_wide!r}")
+
+    if r.kind == "below":
+        zw = (_g(o, float(r.value)) - center_g) / s_wide
+        return float(norm_dist.logcdf(zw))
+    if r.kind == "above":
+        zw = (_g(o, float(r.value)) - center_g) / s_wide
+        return float(norm_dist.logsf(zw))
+    if r.kind != "value":
+        raise ValueError(f"{o.id}: 连续检查的读数要一个数、<数 或 >数")
+    y = float(r.value)
+    if o.resolution is not None:
+        half_res = 0.5 * float(o.resolution)
+        za = (_g(o, y - half_res) - center_g) / s_wide
+        zb = (_g(o, y + half_res) - center_g) / s_wide
+        return _wide_log_between(norm_dist, za, zb)
+    if is_log and not (y > 0.0):
+        return -math.inf
+    zw = (_g(o, y) - center_g) / s_wide
+    jac = math.log(y) if is_log else 0.0
+    return float(norm_dist.logpdf(zw)) - math.log(s_wide) - jac
+
+
+def loglik_mix(
+    o: Observation,
+    pred: Prediction,
+    r: Reading,
+    eps: float,
+    mu0: float | None,
+    wide_log_sd: float,
+    wide_lin_mult: float,
+) -> tuple[float, float, float]:
+    """写法约定 t6r 第 9 节细则 2（812-818 行）：单条读数混合宽尾对数似然。
+
+    返回 ``(ln p_mix, d ln p_mix / d pred.value = gamma * d ln p_model, gamma)``。
+    ``binary`` / ``ordinal``、``eps == 0``、显式跳过宽尾（``mu0 is None``）以及 ``on: log`` 且 ``mu0 <= 0`` 或非有限时，
+    不加宽尾（``gamma == 1.0``），前两项与 ``loglik(o, pred, r)`` 逐位相同。
+    """
+    if (
+        isinstance(eps, bool)
+        or not isinstance(eps, (int, float))
+        or not (math.isfinite(float(eps)) and 0.0 <= float(eps) < 1.0)
+    ):
+        raise ValueError(f"surprise_eps 须满足 0.0 <= eps < 1.0，读到 {eps!r}")
+    if (
+        isinstance(wide_log_sd, bool)
+        or not isinstance(wide_log_sd, (int, float))
+        or not (math.isfinite(float(wide_log_sd)) and float(wide_log_sd) > 0.0)
+    ):
+        raise ValueError(f"surprise_wide_log_sd 须为有限正实数（> 0），读到 {wide_log_sd!r}")
+    if (
+        isinstance(wide_lin_mult, bool)
+        or not isinstance(wide_lin_mult, (int, float))
+        or not (math.isfinite(float(wide_lin_mult)) and float(wide_lin_mult) > 0.0)
+    ):
+        raise ValueError(f"surprise_wide_lin_mult 须为有限正实数（> 0），读到 {wide_lin_mult!r}")
+
+    eps_f = float(eps)
+    ln_p_model, d_model = loglik(o, pred, r)
+    if o.kind != "continuous" or mu0 is None:
+        return ln_p_model, d_model, 1.0
+    if isinstance(mu0, bool) or not isinstance(mu0, (int, float)):
+        raise ValueError(f"{o.id}: 宽分布中心 mu0 须为实数或 None，读到 {mu0!r}")
+    mu0_f = float(mu0)
+    if o.noise.on == "log":
+        if not (math.isfinite(mu0_f) and mu0_f > 0.0):
+            return ln_p_model, d_model, 1.0
+    elif not math.isfinite(mu0_f):
+        raise ValueError(f"{o.id}: on: linear 的宽分布中心 mu0 须为有限实数（跳过宽尾传 None），读到 {mu0!r}")
+
+    if eps_f == 0.0:
+        return ln_p_model, d_model, 1.0
+
+    ln_p_wide = wide_loglik(o, r, mu0_f, float(wide_log_sd), float(wide_lin_mult))
+    if math.isnan(ln_p_model) or math.isnan(ln_p_wide):
+        return math.nan, math.nan, math.nan
+    a = math.log1p(-eps_f) + ln_p_model
+    b = math.log(eps_f) + ln_p_wide
+    if a == -math.inf and b == -math.inf:
+        return -math.inf, 0.0, 1.0
+    hi = a if a >= b else b
+    lo = b if a >= b else a
+    if hi == math.inf:
+        return math.inf, math.nan, math.nan
+    ln_p_mix = hi + math.log1p(math.exp(lo - hi))
+    gamma = math.exp(a - ln_p_mix)
+    if a == -math.inf and math.isfinite(ln_p_mix) and gamma == 0.0:
+        d_mix = 0.0
+    else:
+        d_mix = gamma * d_model
+    return ln_p_mix, d_mix, gamma
+
+
 def level_logprobs(o: Observation, eta: float) -> list[float]:
     return [level_loglik(o, eta, k)[0] for k in range(len(o.levels))]
 

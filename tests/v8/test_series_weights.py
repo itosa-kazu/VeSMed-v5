@@ -75,6 +75,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
                     readings,
                     weight_mode=G.WEIGHT_MODE_S12,
                     config=_cfg_with(series_corr_floor=bad_rho),
+                    at_t0=_state_for_t6p(),
                 )
         for bad_tau in (0.0, -1.0, math.nan, math.inf, False):
             with self.assertRaises(ValueError):
@@ -83,6 +84,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
                     readings,
                     weight_mode=G.WEIGHT_MODE_S12,
                     config=_cfg_with(series_corr_tau_h=bad_tau),
+                    at_t0=_state_for_t6p(),
                 )
 
         # posterior.FindingsSplit explicitly uses WEIGHT_MODE_OLD
@@ -110,9 +112,9 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
             (OB_T6P["bin"], 0.0, "有", None),
             (OB_T6P["ord"], 4.0, "2+", None),
         ]
-        cfg = _cfg_with(series_corr_floor=0.65, series_corr_tau_h=36.0)
+        cfg = _cfg_with(series_corr_floor=0.65, series_corr_tau_h=36.0, surprise_eps=0.0)
         f_old = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_OLD)
-        f_s12 = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg)
+        f_s12 = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg, at_t0=(y0, pr0))
 
         np.testing.assert_array_equal(f_s12.weights, np.ones(len(readings), dtype=float))
         for o, _, _, _ in readings:
@@ -158,7 +160,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
         o = OB_T6P["t_lin_rel"]
         cfg = _cfg_with(series_corr_floor=0.35, series_corr_tau_h=48.0)
 
-        f_single = G.Findings(C_T6P, [(o, 3.0, 2.4, None)], weight_mode=G.WEIGHT_MODE_S12, config=cfg)
+        f_single = G.Findings(C_T6P, [(o, 3.0, 2.4, None)], weight_mode=G.WEIGHT_MODE_S12, config=cfg, at_t0=(y0, pr0))
         _, tot_1, grad_1, rows_ef_1 = f_single.read(ys, prs, G.CURVATURE_EXPECTED_FISHER)
         _, _, _, rows_po_1 = f_single.read(ys, prs, G.CURVATURE_POSITIVE_OBSERVED)
         H_ef_1 = rows_ef_1[0][0][:, None] @ rows_ef_1[0][0][None, :]
@@ -171,6 +173,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
                     [(o, 3.0, 2.4, None)] * n,
                     weight_mode=G.WEIGHT_MODE_S12,
                     config=cfg,
+                    at_t0=(y0, pr0),
                 )
                 st_info = f_dup.series[o.id]
                 self.assertEqual(st_info["n"], n)
@@ -239,6 +242,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
                 [(o_a, t1, 1.5, None), (o_a, t2, 2.0, None)],
                 weight_mode=G.WEIGHT_MODE_S12,
                 config=cfg,
+                at_t0=_state_for_t6p(),
             )
             self.assertAlmostEqual(f2.series[o_a.id]["n_eff"], want_neff_2, places=14)
             self.assertAlmostEqual(f2.series[o_a.id]["weight"], want_w_2, places=14)
@@ -274,6 +278,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
             ],
             weight_mode=G.WEIGHT_MODE_S12,
             config=cfg3,
+            at_t0=_state_for_t6p(),
         )
         self.assertEqual(f3.series[o_a.id]["n"], 3)
         self.assertAlmostEqual(f3.series[o_a.id]["n_eff"], want_neff_3, places=14)
@@ -287,6 +292,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
             f3.readings,
             weight_mode=G.WEIGHT_MODE_S12,
             config=_cfg_with(series_corr_floor=0.75, series_corr_tau_h=120.0),
+            at_t0=_state_for_t6p(),
         )
         self.assertLess(f3_alt.series[o_a.id]["n_eff"], f3.series[o_a.id]["n_eff"] - 0.3)
 
@@ -303,7 +309,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
             (o_b, 20.0, 2.5, None),
             (o_c, 10.0, "有", None),
         ]
-        f_all = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg)
+        f_all = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg, at_t0=_state_for_t6p())
 
         # Drop middle reading (index 1) of o_a: o_a recomputes for (0.0, 60.0), while o_b and o_c stay identical
         keep = [0, 2, 3, 4, 5]
@@ -316,6 +322,7 @@ class TestSeriesWeightsFormulaAndSwitch(unittest.TestCase):
             [(o_a, 0.0, 1.2, None), (o_a, 60.0, 1.9, None)],
             weight_mode=G.WEIGHT_MODE_S12,
             config=cfg,
+            at_t0=_state_for_t6p(),
         )
         self.assertEqual(f_sub.series[o_a.id]["n"], 2)
         self.assertAlmostEqual(f_sub.series[o_a.id]["n_eff"], f_fresh_a.series[o_a.id]["n_eff"], places=15)
@@ -361,7 +368,7 @@ class TestCurvatureModesAndLayer1Weights(unittest.TestCase):
         y1, pr1 = _state_for_t6p(1.9, 1.1, 0.3)
         ys = np.stack([y0, y1], axis=0)
         prs = np.stack([pr0, pr1], axis=0)
-        cfg = _cfg_with(series_corr_floor=0.45, series_corr_tau_h=40.0)
+        cfg = _cfg_with(series_corr_floor=0.45, series_corr_tau_h=40.0, surprise_eps=0.0)
 
         readings = [
             (OB_T6P["t_lin"], 0.0, 1.7, None),       # student_t inlier (I_pos > 0, I_ef != I_pos)
@@ -375,7 +382,7 @@ class TestCurvatureModesAndLayer1Weights(unittest.TestCase):
             (OB_T6P["ord"], 0.0, "1+", None),        # ordinal
             (OB_T6P["ord"], 6.0, "2+", None),
         ]
-        f_s12 = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg)
+        f_s12 = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg, at_t0=(y0, pr0))
         f_old = G.Findings(C_T6P, readings, weight_mode=G.WEIGHT_MODE_OLD)
         self.assertTrue(np.all((f_s12.weights > 0.0) & (f_s12.weights < 1.0)))
 
@@ -451,6 +458,7 @@ class TestCurvatureModesAndLayer1Weights(unittest.TestCase):
                 **model.config.inference,
                 "series_corr_floor": 0.5,
                 "series_corr_tau_h": 72.0,
+                "surprise_eps": 0.0,
                 "dual_skip_high_residual_item_nats": 2.0,
                 "audit_high_residual_nats": 3.0,
             },
@@ -466,8 +474,8 @@ class TestCurvatureModesAndLayer1Weights(unittest.TestCase):
             (obs["obs_ab"], 36.0, 3.0, None),
             (obs["obs_c"], 0.0, 2.6, None),
         ]
-        findings = G.Findings(c, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg)
         pt0 = SB.Point(0.0, np.zeros(c.n, dtype=float), np.ones(c.n, dtype=bool), None)
+        findings = G.Findings(c, readings, weight_mode=G.WEIGHT_MODE_S12, config=cfg, at_t0=pt0)
         states = {0.0: pt0, 12.0: pt0, 36.0: pt0}
 
         # Old-mode findings rejected by analyze_layer1

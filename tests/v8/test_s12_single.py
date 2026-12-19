@@ -635,6 +635,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                 "refine_zoom_sub_xi": 3,
                 "ax_refine_mass_cover": 0.99,
                 "ax_refine_max_nodes": 8,
+                "surprise_eps": 0.0,
             },
         )
         cfg = dm.model.config
@@ -765,6 +766,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                 "refine_zoom_sub_xi": 2,
                 "refine_plateau_gap_nats": 60.0,
                 "refine_plateau_max_extra_cells": 2,
+                "surprise_eps": 0.0,
             },
         )
         cfg = dm.model.config
@@ -837,7 +839,8 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                                         refine_plateau_gap_nats=60.0,
                                         coarse_u_points=5, coarse_xi_points=2, refine_chronic_tail_cells=3,
                                         refine_single_cells=2, refine_sub_u=2, refine_sub_xi=2,
-                                        refine_zoom_sub_u=2, refine_zoom_sub_xi=2))
+                                        refine_zoom_sub_u=2, refine_zoom_sub_xi=2,
+                                        surprise_eps=0.0))
         res_p0 = SS.evaluate_single(dm, base_sub, sw_sub.diseases["chronic_d"], readings_sub, sw_sub.m_coarse, cfg_p0)
         self.assertEqual(res_p0.counts["plateau_extra_cells"], 0)
 
@@ -873,6 +876,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                 "refine_sub_xi": 2,
                 "refine_zoom_sub_u": 2,
                 "refine_zoom_sub_xi": 2,
+                "surprise_eps": 0.0,
             },
         )
         cfg = dm.model.config
@@ -1027,6 +1031,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                 "refine_zoom_sub_xi": 2,
                 "ax_refine_mass_cover": 0.99,
                 "ax_refine_max_nodes": 8,
+                "surprise_eps": 0.0,
             },
         )
         cfg_pw = dm_pw.model.config
@@ -1102,6 +1107,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                 "ax_refine_mass_cover": 1.0,
                 "ax_refine_max_nodes": 32,
                 "ax_gn_tol_nats": 1.0e-12,
+                "surprise_eps": 0.0,
             },
         )
         cfg_s = dm_s.model.config
@@ -1227,6 +1233,7 @@ class SingleQuadratureEndToEnd(unittest.TestCase):
                 "refine_zoom_sub_xi": 2,
                 "ax_refine_mass_cover": 0.80,
                 "ax_refine_max_nodes": 2,
+                "surprise_eps": 0.0,
             },
         )
         cfg_nl = dm_nl.model.config
@@ -1850,6 +1857,7 @@ class SingleT6nAccountingAndTieBreakTests(unittest.TestCase):
                 "refine_zoom_sub_xi": 1,
                 "ax_refine_mass_cover": 0.99,
                 "ax_refine_max_nodes": 2,
+                "surprise_eps": 0.0,
             },
         )
         cfg_fewer = dm.model.config
