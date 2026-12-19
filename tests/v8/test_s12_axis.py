@@ -209,7 +209,7 @@ class ActiveFiltering(unittest.TestCase):
         self.assertEqual(SA.delta_ax_gain(np.zeros(0), np.zeros((0, 0))), 0.0)
 
     def test_explicit_active_parameter_is_not_reselected(self):
-        dm, obs = build_linear_model(rates=False)
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"surprise_eps": 0.0})
         base = SB.pre_base(dm.model, dm.model.config, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [2.0]))
         # Strong reading on d.x: both ax_a and ax_b would be selected if re-selected.
         findings = SA.make_findings(base, [(obs["obs_x"], 2.0, 5.0, None)])
@@ -466,8 +466,8 @@ class LinearGaussianExact(unittest.TestCase):
     def test_one_step_hits_closed_form_and_three_steps_do_not_move(self):
         # 10 h chronic span so J_ax(t_init) is O(1) and z* moves O(1) (~0.8) in 1 step.
         age = 20.0 + 10.0 / H
-        dm1, obs1 = build_linear_model(rates=True, cfg_overrides={"ax_gn_steps": 1})
-        dm3, obs3 = build_linear_model(rates=True, cfg_overrides={"ax_gn_steps": 3})
+        dm1, obs1 = build_linear_model(rates=True, cfg_overrides={"ax_gn_steps": 1, "surprise_eps": 0.0})
+        dm3, obs3 = build_linear_model(rates=True, cfg_overrides={"ax_gn_steps": 3, "surprise_eps": 0.0})
         case = SB.CaseInputs(age, {"bg.sex_female": {"present": False}}, [], [-9.0, 4.0, 12.0])
         base1 = SB.pre_base(dm1.model, dm1.model.config, case)
         base3 = SB.pre_base(dm3.model, dm3.model.config, case)
@@ -511,7 +511,8 @@ class LinearGaussianExact(unittest.TestCase):
         # global error ~ (1e-8)^(2/3) = 4.6e-6 (~100x smaller than Tier 0) -> abs <= 1e-5, rel <= 1e-6.
         dm_t1, obs_t1 = build_linear_model(rates=True,
                                            cfg_overrides={"ax_gn_steps": 1, "ode_rtol_chronic": 1.0e-9,
-                                                          "ode_rtol_acute": 1.0e-8, "ode_atol_zero": 1.0e-10})
+                                                          "ode_rtol_acute": 1.0e-8, "ode_atol_zero": 1.0e-10,
+                                                          "surprise_eps": 0.0})
         base_t1 = SB.pre_base(dm_t1.model, dm_t1.model.config, case)
         ft1 = SA.make_findings(base_t1, [(obs_t1["obs_x"], -9.0, 0.8, None), (obs_t1["obs_x"], 4.0, 2.4, None),
                                          (obs_t1["obs_y"], 12.0, 0.1, None)])
@@ -527,7 +528,8 @@ class LinearGaussianExact(unittest.TestCase):
         # global error ~ (1e-11)^(2/3) = 4.6e-8 (another ~100x smaller), proving zero systematic discrepancy.
         dm_t2, obs_t2 = build_linear_model(rates=True,
                                            cfg_overrides={"ax_gn_steps": 1, "ode_rtol_chronic": 1.0e-12,
-                                                          "ode_rtol_acute": 1.0e-11, "ode_atol_zero": 1.0e-13})
+                                                          "ode_rtol_acute": 1.0e-11, "ode_atol_zero": 1.0e-13,
+                                                          "surprise_eps": 0.0})
         base_t2 = SB.pre_base(dm_t2.model, dm_t2.model.config, case)
         ft2 = SA.make_findings(base_t2, [(obs_t2["obs_x"], -9.0, 0.8, None), (obs_t2["obs_x"], 4.0, 2.4, None),
                                          (obs_t2["obs_y"], 12.0, 0.1, None)])
@@ -550,8 +552,8 @@ class LinearGaussianExact(unittest.TestCase):
         np.testing.assert_allclose(r3.ln_z_nl, r1.ln_z_nl, rtol=1e-8, atol=1e-8)
 
         # Static linear-Gaussian (zero ODE drift): 1 step exact to float64 roundoff (~1e-14), 3 steps identical.
-        dm0_1, obs0_1 = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 1})
-        dm0_3, obs0_3 = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 3})
+        dm0_1, obs0_1 = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 1, "surprise_eps": 0.0})
+        dm0_3, obs0_3 = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 3, "surprise_eps": 0.0})
         b0_1 = SB.pre_base(dm0_1.model, dm0_1.model.config, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [2.0]))
         b0_3 = SB.pre_base(dm0_3.model, dm0_3.model.config, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [2.0]))
         s0_1 = SA.marginalize_h0(b0_1, dm0_1, dm0_1.model.config,
@@ -662,7 +664,7 @@ class BacktrackingAndFullRounds(unittest.TestCase):
         )
         dm, obs = build_linear_model(
             rates=False,
-            cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4},
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4, "surprise_eps": 0.0},
             extra_files={"mechanisms/drv.yaml": drv_yaml},
         )
         base = SB.pre_base(dm.model, dm.model.config, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
@@ -698,7 +700,7 @@ class BacktrackingAndFullRounds(unittest.TestCase):
         #    [0, 0.1] crosses d.pos < 0 (STATE_OUT_OF_DOMAIN) and halves to α=0.5 where d.pos(0.1) ≈ 0.397 > 0.
         dm_ode, obs_ode = build_linear_model(
             rates=False,
-            cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4},
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4, "surprise_eps": 0.0},
             extra_mech=("  - {target: d.pos, role: signed_rate, source: d.x, kernel: linear, weight: 1.0}\n", ["d.pos"]),
         )
         base_ode = SB.pre_base(dm_ode.model, dm_ode.model.config,
@@ -715,7 +717,10 @@ class BacktrackingAndFullRounds(unittest.TestCase):
         self.assertGreater(res_ode.f_star, res_ode.f0)
 
     def test_running_full_gn_steps_adds_one_final_sensitivity_walk(self):
-        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 3, "ax_gn_backtrack_max": 4})
+        dm, obs = build_linear_model(
+            rates=False,
+            cfg_overrides={"ax_gn_steps": 3, "ax_gn_backtrack_max": 4, "surprise_eps": 0.0},
+        )
         base = SB.pre_base(dm.model, dm.model.config, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         findings = SA.make_findings(base, [(obs["obs_exp_x"], 1.0, 8.0, None)])
         res = SA.marginalize_h0(base, dm, dm.model.config, findings)
@@ -843,7 +848,12 @@ class BaseIntegrandLooAndSensitivity(unittest.TestCase):
             "    gates:\n"
             "      - {var: disease.time_since_onset_h, transform: sigmoid, midpoint: 4.0, slope: 0.5}\n"
         )
-        dm, obs = build_linear_model(rates=True, extra_diseases={"flow_d.yaml": flow_disease}, with_tx=True)
+        dm, obs = build_linear_model(
+            rates=True,
+            cfg_overrides={"surprise_eps": 0.0},
+            extra_diseases={"flow_d.yaml": flow_disease},
+            with_tx=True,
+        )
         cfg = dm.model.config
         # 10 h chronic span so J_ax(t0) stays O(1) (~0.6-0.7) under hourly -0.05 / -0.03 decay.
         case = SB.CaseInputs(
@@ -1015,7 +1025,7 @@ class DomainPreservingPhiInjection(unittest.TestCase):
             "onset_lag_h: {distribution: lognormal, median_h: 10.0, log_sd: 0.5}\n"
             "intensity: {distribution: normal, mean: 0.0, sd: 0.5}\n"
         )
-        dm, obs = load_dm(m, cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4})
+        dm, obs = load_dm(m, cfg_overrides={"ax_gn_steps": 1, "ax_gn_backtrack_max": 4, "surprise_eps": 0.0})
         cfg = dm.model.config
         # age = 20.01 -> t_traj_start = -87.66 h: finding at -200.0 h sits in the pre-t_traj_start held segment,
         # t_init = -87.66 h, propensity is read at t_onset = -10.0 h, and findings at 2.0 h read the walked state.
@@ -1580,7 +1590,7 @@ class ActiveAxesRequiredAndShared(unittest.TestCase):
             "on_onset:\n"
             "  - {var: d.x, op: add, value: 1.0, scale_with_intensity: none}\n"
         )
-        dm, obs = load_dm(m)
+        dm, obs = load_dm(m, cfg_overrides={"surprise_eps": 0.0})
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [-2.0]))
         inst = (SA.Instance("sep_d", 0.0, 0.0),)   # t_onset = -10.0 < -2.0 -> d.x(-2.0) = 1.0, d.y(-2.0) = 1.0
@@ -1619,7 +1629,7 @@ class ActiveAxesRequiredAndShared(unittest.TestCase):
             np.testing.assert_allclose(got.A, want.A, rtol=0, atol=1e-14)
 
     def test_k_ge_1_explicit_active_is_not_reselected(self):
-        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 1})
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 1, "surprise_eps": 0.0})
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         inst = (SA.Instance("lin_d", 0.0, 0.0),)
@@ -1648,7 +1658,7 @@ class ActiveAxesRequiredAndShared(unittest.TestCase):
         self.assertEqual(res_b.z_full()[0], 0.0)
 
     def test_loo_dropping_one_finding_subtracts_exact_single_item_f0_b_and_A(self):
-        dm, obs = build_linear_model(rates=False)
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"surprise_eps": 0.0})
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg,
                            SB.CaseInputs(20.01, {"bg.sex_female": {"present": False}}, [], [-12.0, -3.0, -1.0]))
@@ -1805,7 +1815,10 @@ class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
     ax_gn_tol_nats, stop_reason enumeration, round/endpoint diagnostics, and zero-walk per-finding ln p(Y_m | P) split."""
 
     def test_q_rem_half_logdet_z_norm_and_finding_loglik_split_exact(self):
-        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 3, "ax_gn_tol_nats": 1.0e-6})
+        dm, obs = build_linear_model(
+            rates=False,
+            cfg_overrides={"ax_gn_steps": 3, "ax_gn_tol_nats": 1.0e-6, "surprise_eps": 0.0},
+        )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         readings = [
@@ -1908,7 +1921,7 @@ class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
     def test_q_rem_already_within_tolerance_at_zero_stops_in_zero_steps_with_one_sens_walk(self):
         # Default config has ax_gn_tol_nats = 0.05.  At z = 0 on H0 (d.x = 0), obs_x = 0.15 (sigma = 0.5) activates
         # both axes (A_aa = 5.76 >= 0.05, A_bb = 0.64 >= 0.05) while q_rem(0) = 0.288 / 7.4 ≈ 0.038919 <= 0.05.
-        dm, obs = build_linear_model(rates=False)
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"surprise_eps": 0.0})
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         findings = SA.make_findings(base, [(obs["obs_x"], 1.0, 0.15, None)])
@@ -1949,7 +1962,7 @@ class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
     def test_multi_step_early_stop_on_q_rem_tol_uses_accepted_steps_plus_one_sens_walks(self):
         # Unaltered default config (ax_gn_steps = 12, ax_gn_tol_nats = 0.05) on nonlinear obs_exp_x = 8.0:
         # takes >= 2 accepted GN steps before q_rem drops <= 0.05, then stops immediately with 0 extra walks.
-        dm, obs = build_linear_model(rates=False)
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"surprise_eps": 0.0})
         cfg = dm.model.config
         tol = float(cfg.inference["ax_gn_tol_nats"])
         max_steps = int(cfg.inference["ax_gn_steps"])
@@ -1978,7 +1991,7 @@ class NewtonDecrementEarlyStoppingAndFindingSplit(unittest.TestCase):
     def test_max_steps_stop_reason_sens_walks_and_recorded_endpoint_q_rem(self):
         # With ax_gn_steps = 2 on obs_exp_x = 8.0, rounds 0 and 1 both have q_rem_start > 0.05, so all 2 updates run,
         # 1 endpoint sensitivity walk runs (sens_walks = 2 + 1 = 3), stop_reason == "max_steps", and q_rem_star is logged.
-        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 2})
+        dm, obs = build_linear_model(rates=False, cfg_overrides={"ax_gn_steps": 2, "surprise_eps": 0.0})
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         findings = SA.make_findings(base, [(obs["obs_exp_x"], 1.0, 8.0, None)])
@@ -2109,7 +2122,7 @@ class T6pPositiveObservedAxisCurvatureTests(unittest.TestCase):
         dm, obs = build_linear_model(
             rates=True,
             extra_obs=self.STUDENT_T_OBS_YAML,
-            cfg_overrides={"ax_gn_steps": 2, "ax_gn_tol_nats": 1.0e-9},
+            cfg_overrides={"ax_gn_steps": 2, "ax_gn_tol_nats": 1.0e-9, "surprise_eps": 0.0},
         )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [0.5, 2.0]))
@@ -2197,7 +2210,11 @@ class T6pPositiveObservedAxisCurvatureTests(unittest.TestCase):
         self.assertGreater(float(np.max(np.abs(res.H_ax - H_want_ef))), 1e-3)
 
     def test_10_active_set_and_zero_step_linear_estimate_stay_expected_fisher_while_h_ax_uses_positive_observed(self):
-        dm, obs = build_linear_model(rates=False, extra_obs=self.STUDENT_T_OBS_YAML)
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.STUDENT_T_OBS_YAML,
+            cfg_overrides={"surprise_eps": 0.0},
+        )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         # At z = 0 on H0, d.x(1.0) = 0.0; reading y = 10.0 on st_x (df = 4, scale = 0.5) has r = 20 >= sqrt(4) = 2:
@@ -2437,7 +2454,7 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
         dm, obs = build_linear_model(
             rates=False,
             extra_obs=self.EXTRA_OBS_YAML,
-            cfg_overrides={"ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9},
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9, "surprise_eps": 0.0},
         )
         cfg = dm.model.config
         self.assertEqual(cfg.inference["ax_gn_switch_q_nats"], 5.0)
@@ -2473,7 +2490,7 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
         dm, obs = build_linear_model(
             rates=False,
             extra_obs=self.EXTRA_OBS_YAML,
-            cfg_overrides={"ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9},
+            cfg_overrides={"ax_gn_steps": 1, "ax_gn_tol_nats": 1.0e-9, "surprise_eps": 0.0},
         )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
@@ -2575,7 +2592,12 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
         dm, obs = build_linear_model(
             rates=False,
             extra_obs=self.EXTRA_OBS_YAML,
-            cfg_overrides={"ax_gn_switch_q_nats": 0.70, "ax_gn_steps": 4, "ax_gn_tol_nats": 1.0e-9},
+            cfg_overrides={
+                "ax_gn_switch_q_nats": 0.70,
+                "ax_gn_steps": 4,
+                "ax_gn_tol_nats": 1.0e-9,
+                "surprise_eps": 0.0,
+            },
         )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
@@ -2638,7 +2660,12 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
             rates=False,
             extra_obs=self.EXTRA_OBS_YAML,
             extra_diseases={"sharp_stage1_d.yaml": sharp_stage1_d},
-            cfg_overrides={"ax_gn_switch_q_nats": 1.0e-12, "ax_gn_steps": 2, "ax_gn_tol_nats": 1.0e-12},
+            cfg_overrides={
+                "ax_gn_switch_q_nats": 1.0e-12,
+                "ax_gn_steps": 2,
+                "ax_gn_tol_nats": 1.0e-12,
+                "surprise_eps": 0.0,
+            },
         )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
@@ -2681,7 +2708,11 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
         self.assertGreater(float(np.max(np.abs(res_ni.H_ax - ev_ni_end.H_fisher))), 1.0)
 
     def test_5_log_with_resolution_nonpositive_reading_zero_row_endpoint_count_and_no_res_path(self):
-        dm, obs = build_linear_model(rates=False, extra_obs=self.EXTRA_OBS_YAML)
+        dm, obs = build_linear_model(
+            rates=False,
+            extra_obs=self.EXTRA_OBS_YAML,
+            cfg_overrides={"surprise_eps": 0.0},
+        )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))
         # Multi-step nonlinear run with two log+resolution non-positive readings (0.0 and -0.1 within [-0.25, 0.25) bin):
@@ -2708,7 +2739,11 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
         self.assertEqual(res_no_res.stats["failure_reason"], SA.OBSERVATION_INVALID)
 
     def test_6_h_fisher_and_h_pos_from_single_sensitivity_walk_match_hand_assembly_bit_for_bit(self):
-        dm, obs = build_linear_model(rates=True, extra_obs=self.EXTRA_OBS_YAML)
+        dm, obs = build_linear_model(
+            rates=True,
+            extra_obs=self.EXTRA_OBS_YAML,
+            cfg_overrides={"surprise_eps": 0.0},
+        )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [0.5, 2.0]))
         readings = [
@@ -2820,7 +2855,7 @@ class T6qTwoStageGaussNewtonTests(unittest.TestCase):
         dm, obs = build_linear_model(
             rates=False,
             extra_obs=self.EXTRA_OBS_YAML,
-            cfg_overrides={"ax_gn_tol_nats": 1.0e-8},
+            cfg_overrides={"ax_gn_tol_nats": 1.0e-8, "surprise_eps": 0.0},
         )
         cfg = dm.model.config
         base = SB.pre_base(dm.model, cfg, SB.CaseInputs(20.0, {"bg.sex_female": {"present": False}}, [], [1.0]))

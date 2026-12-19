@@ -405,14 +405,6 @@ observations:
             (os_.entries["marker_b"], 0.0, 2.0, None),
             (os_.entries["marker_b"], 4.0, -2.6, None),
         ]
-        findings = laplace_glue.Findings(
-            c, readings, weight_mode=laplace_glue.WEIGHT_MODE_S12, config=loaded.config
-        )
-
-        # H0 trajectory has huge residual (d.x = -10.0), while optimal single disease d_win has given rep trajectory:
-        traj_h0 = SA.NodeTrajectory(0.0, 4.0, np.array([0.0, 4.0]), np.array([[-10.0], [-10.0]]), np.ones((2, 1), dtype=bool))
-        traj_win = SA.NodeTrajectory(0.0, 4.0, np.array([0.0, 4.0]), np.array([[0.0], [0.2]]), np.ones((2, 1), dtype=bool))
-
         cfg = _cfg(
             single_min_refined=1,
             single_max_refined=5,
@@ -420,7 +412,19 @@ observations:
             single_stop_evidence_gap_nats=10.0,
             single_stop_coarse_gap_nats=10.0,
             audit_high_residual_nats=3.0,
+            surprise_eps=0.0,
         )
+        findings = laplace_glue.Findings(
+            c,
+            readings,
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=cfg,
+            at_t0=(np.zeros(c.n, dtype=float), np.ones(c.n, dtype=bool)),
+        )
+
+        # H0 trajectory has huge residual (d.x = -10.0), while optimal single disease d_win has given rep trajectory:
+        traj_h0 = SA.NodeTrajectory(0.0, 4.0, np.array([0.0, 4.0]), np.array([[-10.0], [-10.0]]), np.ones((2, 1), dtype=bool))
+        traj_win = SA.NodeTrajectory(0.0, 4.0, np.array([0.0, 4.0]), np.array([[0.0], [0.2]]), np.ones((2, 1), dtype=bool))
         coarse = {"d_win": 40.0, "d_lose": 35.0, "d_left": 12.0, "d_dead": -math.inf}
         outcomes = {
             "d_win": _outcome("d_win", 25.0, traj=traj_win),

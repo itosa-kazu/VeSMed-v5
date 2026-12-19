@@ -7,6 +7,7 @@ Given predictions, readings, states and small toy models only (no fabricated pat
 test skipped when <repo>/model is absent."""
 from __future__ import annotations
 
+import dataclasses
 import math
 import tempfile
 import unittest
@@ -180,6 +181,12 @@ observations:
             y[self.idx[name]] = float(val)
         return SB.Point(float(t), y, present, None)
 
+    def _cfg_eps0(self):
+        return dataclasses.replace(
+            self.model.config,
+            inference={**self.model.config.inference, "surprise_eps": 0.0},
+        )
+
     def test_continuous_mu_equals_y_has_zero_residual_and_other_predictions_nonnegative(self):
         o_ln = self.obs["cont_lin_norm"]
         o_lr = self.obs["cont_lin_res"]
@@ -194,7 +201,11 @@ observations:
             (o_lgr, 2.0, 2.0, None),
         ]
         f_exact = laplace_glue.Findings(
-            self.c, readings_exact, weight_mode=laplace_glue.WEIGHT_MODE_S12, config=self.model.config
+            self.c,
+            readings_exact,
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=self.model.config,
+            at_t0=self._point(0.0),
         )
         states_exact = {
             3.0: self._point(3.0, **{"inflam.x": -2.25}),
@@ -207,12 +218,14 @@ observations:
         np.testing.assert_array_equal(r_exact, np.zeros(4, dtype=float))
 
         # Offset predictions without scale_rel: r > 0 and equals analytic formula
+        cfg0 = self._cfg_eps0()
         for x_pred in (-5.0, -2.25, 0.0, 4.1):
             f_one = laplace_glue.Findings(
                 self.c,
                 [(o_ln, 5.0, -2.25, None), (o_lr, 3.0, 1.4, None)],
                 weight_mode=laplace_glue.WEIGHT_MODE_S12,
-                config=self.model.config,
+                config=cfg0,
+                at_t0=self._point(0.0),
             )
             r_got = L1.residuals(f_one, {3.0: self._point(3.0, **{"inflam.x": x_pred})})
             self.assertGreaterEqual(r_got[0], 0.0)
@@ -225,7 +238,8 @@ observations:
                 self.c,
                 [(o_lt, 0.0, 3.5, None)],
                 weight_mode=laplace_glue.WEIGHT_MODE_S12,
-                config=self.model.config,
+                config=cfg0,
+                at_t0=self._point(0.0),
             )
             r_log = L1.residuals(f_log, {0.0: self._point(0.0, **{"resp.p": p_pred})})
             self.assertGreaterEqual(r_log[0], 0.0)
@@ -240,6 +254,7 @@ observations:
         self.assertEqual(L1.ell_max(o_lt, rd_above), 0.0)
         self.assertEqual(L1.ell_max(o_ln, rd_lin_below), 0.0)
 
+        cfg0 = self._cfg_eps0()
         for p_pred in (0.05, 0.5, 2.0, 10.0, 50.0):
             for x_pred in (-20.0, -1.0, 5.0):
                 f = laplace_glue.Findings(
@@ -250,7 +265,8 @@ observations:
                         (o_ln, 2.0, "<-1.0", None),
                     ],
                     weight_mode=laplace_glue.WEIGHT_MODE_S12,
-                    config=self.model.config,
+                    config=cfg0,
+                    at_t0=self._point(0.0),
                 )
                 r = L1.residuals(f, {0.0: self._point(0.0, **{"inflam.x": x_pred, "resp.p": p_pred})})
                 self.assertTrue(np.all(r >= 0.0), r)
@@ -289,6 +305,7 @@ observations:
             [(o_ord, 0.0, "trace", None), (o_ord, 1.0, "1+", None)],
             weight_mode=laplace_glue.WEIGHT_MODE_S12,
             config=self.model.config,
+            at_t0=self._point(0.0),
         )
         r_mid = L1.residuals(
             f_mid,
@@ -310,7 +327,11 @@ observations:
                 (o_ord, 0.0, "2+", None),
             ]
             f_all = laplace_glue.Findings(
-                self.c, readings, weight_mode=laplace_glue.WEIGHT_MODE_S12, config=self.model.config
+                self.c,
+                readings,
+                weight_mode=laplace_glue.WEIGHT_MODE_S12,
+                config=self.model.config,
+                at_t0=self._point(0.0),
             )
             r_all = L1.residuals(f_all, {0.0: self._point(0.0, **{"inflam.x": x_val})})
             self.assertTrue(np.all(r_all >= 0.0), (x_val, r_all))
@@ -318,10 +339,15 @@ observations:
     def test_scale_rel_and_log_resolution_negative_residuals_not_clamped_and_counted(self):
         o_sr = self.obs["cont_scale_rel"]   # scale = 1.0, scale_rel = 0.5
         o_lgr = self.obs["cont_log_res"]    # on: log, scale = 0.2, resolution = 0.5
+        cfg0 = self._cfg_eps0()
 
         # 1) At mu == y = 4.0, r == 0.0; at mu = 3.2, sigma(3.2) = sqrt(3.56) < sqrt(5) = sigma(4.0), so r < 0!
         f_eq = laplace_glue.Findings(
-            self.c, [(o_sr, 0.0, 4.0, None)], weight_mode=laplace_glue.WEIGHT_MODE_S12, config=self.model.config
+            self.c,
+            [(o_sr, 0.0, 4.0, None)],
+            weight_mode=laplace_glue.WEIGHT_MODE_S12,
+            config=cfg0,
+            at_t0=self._point(0.0),
         )
         self.assertEqual(L1.residuals(f_eq, {0.0: self._point(0.0, **{"cardio.c": 4.0})})[0], 0.0)
 
@@ -335,7 +361,8 @@ observations:
                 (self.obs["cont_log_t"], 0.0, "<0.5", None),
             ],
             weight_mode=laplace_glue.WEIGHT_MODE_S12,
-            config=self.model.config,
+            config=cfg0,
+            at_t0=self._point(0.0),
         )
         pts = {0.0: self._point(0.0, **{"cardio.c": 3.2, "resp.p": mu_geom})}
         r_neg = L1.residuals(f_neg, pts)
@@ -346,7 +373,7 @@ observations:
         self.assertLess(r_neg[0], 0.0)   # must NOT be clamped to 0
         self.assertLess(r_neg[1], 0.0)   # log + resolution at geometric midpoint is also < 0 and not clamped
 
-        rep = L1.analyze_layer1(self.model, f_neg, pts, self.model.config)
+        rep = L1.analyze_layer1(self.model, f_neg, pts, cfg0)
         self.assertEqual(rep.negative_residual_count, 2)
         self.assertEqual(rep.negative_residual_scale_rel_count, 1)
         self.assertEqual(rep.negative_residual_log_resolution_count, 1)
@@ -529,6 +556,7 @@ observations:
             inputs_at=lambda _t: {"bg.age_years": 50.0},
             weight_mode=laplace_glue.WEIGHT_MODE_S12,
             config=model.config,
+            at_t0=pt,
         )
         rep = L1.analyze_layer1(model, findings, {0.0: pt}, model.config)
         self.assertEqual(rep.zero_block_count, 2)
@@ -695,6 +723,7 @@ intensity: {distribution: normal, mean: 0.0, sd: 1.0}
                 [(obs["obs_undecl_tx"], 0.0, 1.0, None)],
                 weight_mode=laplace_glue.WEIGHT_MODE_S12,
                 config=model.config,
+                at_t0=(np.zeros(c.n, dtype=float), np.ones(c.n, dtype=bool)),
             )
         exc_one = cm_one.exception
         self.assertEqual(exc_one.stop_name, laplace_glue.OBS_INPUT_UNDECLARED)
@@ -716,6 +745,7 @@ intensity: {distribution: normal, mean: 0.0, sd: 1.0}
                 ],
                 weight_mode=laplace_glue.WEIGHT_MODE_S12,
                 config=model.config,
+                at_t0=(np.zeros(c.n, dtype=float), np.ones(c.n, dtype=bool)),
             )
         self.assertEqual(
             cm_two.exception.items,
